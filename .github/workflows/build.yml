@@ -16,7 +16,7 @@ concurrency:
 
 jobs:
   linux:
-    name: Linux ${{ matrix.arch }} / Qt 5.12.8 / glibc 2.31
+    name: Linux ${{ matrix.arch }} / Qt 5.12.8 / glibc 2.23 bundle + 2.31 system Qt
     runs-on: ${{ matrix.runner }}
     strategy:
       fail-fast: false
@@ -26,7 +26,7 @@ jobs:
             runner: ubuntu-24.04-arm
           - arch: amd64
             runner: ubuntu-24.04
-    timeout-minutes: 45
+    timeout-minutes: 60
     steps:
       # Current stable actions, verified to use Node 24.
       - uses: actions/checkout@v7.0.1
@@ -40,7 +40,13 @@ jobs:
           test -n "$release_version" || { echo 'Cannot parse a strict X.Y.Z version from CMakeLists.txt' >&2; exit 1; }
           echo "releaseVersion=$release_version" >> "$GITHUB_OUTPUT"
 
-      - name: Native ${{ matrix.arch }} build and CTest in Ubuntu 20.04
+      - name: Cache legacy Qt 5.12.8
+        uses: actions/cache@v4
+        with:
+          path: build-qt-legacy
+          key: kylinlist-legacy-qt-${{ matrix.arch }}-${{ hashFiles('packaging/build-legacy-qt.sh', 'packaging/ci-build-legacy.sh') }}
+
+      - name: Native ${{ matrix.arch }} system-Qt build and CTest in Ubuntu 20.04
         env:
           RELEASE_VERSION: ${{ steps.release-version.outputs.releaseVersion }}
         run: |
@@ -48,6 +54,16 @@ jobs:
             -e KYLINLIST_EXPECT_VERSION="$RELEASE_VERSION" \
             -v "$PWD":/src -w /src ubuntu:20.04 \
             bash packaging/ci-build.sh
+
+      - name: Build legacy-compatible Qt bundle in Ubuntu 16.04 (glibc 2.23)
+        env:
+          RELEASE_VERSION: ${{ steps.release-version.outputs.releaseVersion }}
+        run: |
+          docker run --rm --platform linux/${{ matrix.arch }} \
+            -e KYLINLIST_EXPECT_VERSION="$RELEASE_VERSION" \
+            -e HOST_UID="$(id -u)" -e HOST_GID="$(id -g)" \
+            -v "$PWD":/src -w /src ubuntu:16.04 \
+            bash packaging/ci-build-legacy.sh
 
       - name: Install regular package with system Qt in a separate container
         run: |
@@ -60,7 +76,25 @@ jobs:
             test "$(dpkg-query -W -f="\${Status}" kylinlist)" = "install ok installed"
           '
 
-      - name: Prepare clean runtime image with base graphics dependencies only
+      - name: Prepare clean legacy runtime image (Ubuntu 16.04, no system Qt)
+        run: |
+          bundles=(dist/kylinlist_*_${{ matrix.arch }}_bundle.deb)
+          test "${#bundles[@]}" -eq 1
+          docker run --name kylinlist-legacy-runtime-base --platform linux/${{ matrix.arch }} \
+            -v "$PWD":/src:ro -w /src ubuntu:16.04 \
+            bash packaging/test-bundle.sh --prepare "${bundles[0]}"
+          docker commit kylinlist-legacy-runtime-base kylinlist-legacy-runtime:test
+          docker rm kylinlist-legacy-runtime-base
+
+      - name: Offline install, ELF closure and X11 smoke on legacy glibc 2.23
+        run: |
+          bundles=(dist/kylinlist_*_${{ matrix.arch }}_bundle.deb)
+          test "${#bundles[@]}" -eq 1
+          docker run --rm --platform linux/${{ matrix.arch }} --network none \
+            -v "$PWD":/src:ro -w /src kylinlist-legacy-runtime:test \
+            bash packaging/test-bundle.sh "${bundles[0]}"
+
+      - name: Prepare clean forward-compatibility runtime image (Ubuntu 20.04)
         run: |
           bundles=(dist/kylinlist_*_${{ matrix.arch }}_bundle.deb)
           test "${#bundles[@]}" -eq 1
@@ -70,7 +104,7 @@ jobs:
           docker commit kylinlist-runtime-base kylinlist-runtime:test
           docker rm kylinlist-runtime-base
 
-      - name: Offline dpkg install, every ELF dependency and real X11 app smoke
+      - name: Offline bundle install and X11 smoke on newer glibc
         run: |
           bundles=(dist/kylinlist_*_${{ matrix.arch }}_bundle.deb)
           test "${#bundles[@]}" -eq 1

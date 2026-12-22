@@ -1,5 +1,6 @@
 #!/usr/bin/env bash
-# Runtime validation in a NEW ubuntu:20.04 container, with no system Qt.
+# Runtime validation in a clean Ubuntu container (16.04 or 20.04), with no
+# system Qt installed.
 # Phase 1: --prepare FILE.deb installs only the declared base graphics/runtime
 #          dependencies and validation tools. Commit this container to an image.
 # Phase 2: run that image with --network none, then execute FILE.deb validation.
@@ -31,9 +32,25 @@ assert_no_system_qt() {
 assert_no_system_qt
 if [[ "$PREPARE" == yes ]]; then
     bash packaging/prepare-ci-apt.sh
-    # Expand only package names from our generated, single-choice Depends field.
-    [[ "$DEPENDENCIES" != *'|'* ]] || die 'Alternative dependencies require explicit test preparation'
-    BASE_PACKAGES="$(printf '%s\n' "$DEPENDENCIES" | sed -E 's/\([^)]*\)//g; s/,/ /g')"
+    # Expand package names; for OR groups choose the first alternative that
+    # this distribution actually provides (focal ships libgcc-s1, Ubuntu 16.04
+    # and older Kylin systems ship libgcc1).
+    BASE_PACKAGES=""
+    while IFS= read -r group; do
+        [[ -n "${group//[[:space:]]/}" ]] || continue
+        IFS='|' read -r -a alternatives <<< "$group"
+        chosen=""
+        for alternative in "${alternatives[@]}"; do
+            name="$(printf '%s\n' "$alternative" \
+                | sed -E 's/^[[:space:]]+//; s/[[:space:]]+$//; s/[[:space:]]*\([^)]*\)//g; s/[[:space:]]+$//')"
+            if apt-cache show "$name" >/dev/null 2>&1; then
+                chosen="$name"
+                break
+            fi
+        done
+        [[ -n "$chosen" ]] || die "No available alternative in dependency group: $group"
+        BASE_PACKAGES+="$chosen "
+    done < <(printf '%s\n' "$DEPENDENCIES" | tr ',' '\n')
     # shellcheck disable=SC2086
     apt-get install -y --no-install-recommends $BASE_PACKAGES \
         binutils file xvfb xauth dbus-x11 fonts-dejavu-core fonts-wqy-microhei
