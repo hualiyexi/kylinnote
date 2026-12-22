@@ -21,6 +21,7 @@
 #include <QSqlQuery>
 #include <QSqlRecord>
 #include <QTemporaryDir>
+#include <QVariantMap>
 #include <QtEndian>
 #include <QtTest>
 #include <algorithm>
@@ -76,6 +77,70 @@ QVariant scalar(const QString &sql)
     QSqlQuery query(Database::instance().connection());
     if (query.exec(sql) && query.next()) return query.value(0);
     qWarning() << sql << query.lastError().text(); return QVariant();
+}
+QList<QVariantMap> pragmaRows(QSqlDatabase db, const QString &pragma)
+{
+    QList<QVariantMap> rows;
+    QSqlQuery query(db);
+    if (!query.exec(pragma)) {
+        qWarning() << pragma << query.lastError().text();
+        return rows;
+    }
+    while (query.next()) {
+        QVariantMap row;
+        const QSqlRecord record = query.record();
+        for (int i = 0; i < record.count(); ++i) row.insert(record.fieldName(i).toLower(), query.value(i));
+        rows.append(row);
+    }
+    return rows;
+}
+QList<QVariantMap> pragmaRows(const QString &pragma)
+{
+    return pragmaRows(Database::instance().connection(), pragma);
+}
+QList<QVariantMap> inspectPragmaRows(const QString &path, const QString &pragma)
+{
+    const QString name = QStringLiteral("pragma_%1").arg(++connectionCounter);
+    QList<QVariantMap> rows;
+    {
+        QSqlDatabase db = QSqlDatabase::addDatabase(QStringLiteral("QSQLITE"), name);
+        db.setDatabaseName(path);
+        if (db.open()) rows = pragmaRows(db, pragma);
+        else qWarning() << db.lastError().text();
+        db.close();
+    }
+    QSqlDatabase::removeDatabase(name);
+    return rows;
+}
+QList<QVariantMap> tableInfo(const QString &table)
+{
+    return pragmaRows(QStringLiteral("PRAGMA table_info('%1')").arg(table));
+}
+QList<QVariantMap> tableInfoAt(const QString &path, const QString &table)
+{
+    return inspectPragmaRows(path, QStringLiteral("PRAGMA table_info('%1')").arg(table));
+}
+QList<QVariantMap> foreignKeyInfo(const QString &table)
+{
+    return pragmaRows(QStringLiteral("PRAGMA foreign_key_list('%1')").arg(table));
+}
+// SQLite 3.11 (Ubuntu 16.04 / early Kylin) has no table-valued pragma
+// functions; use PRAGMA statements and count their rows in C++ instead.
+int columnMatchCount(const QList<QVariantMap> &rows, const QStringList &names = QStringList(),
+                     bool requireNotNull = false)
+{
+    int count = 0;
+    for (const QVariantMap &row : rows) {
+        const QString name = row.value(QStringLiteral("name")).toString();
+        if (!names.isEmpty() && !names.contains(name)) continue;
+        if (requireNotNull && row.value(QStringLiteral("notnull")).toInt() != 1) continue;
+        ++count;
+    }
+    return count;
+}
+int pragmaRowCount(const QString &pragma)
+{
+    return pragmaRows(pragma).size();
 }
 QList<QVariantList> queryRows(const QString &sql)
 {
@@ -398,26 +463,45 @@ void TaskTests::freshSchemaNeverMigratesLegacy()
     for (const char *table : removedTables)
         QCOMPARE(scalar(QStringLiteral("SELECT COUNT(*) FROM sqlite_master WHERE type='table' AND name='%1'").arg(QLatin1String(table))).toInt(), 0);
     QCOMPARE(scalar(QStringLiteral("SELECT COUNT(*) FROM sqlite_master WHERE sql LIKE '%workspace_id%' OR sql LIKE '%task_id%'")).toInt(), 0);
-    QCOMPARE(scalar(QStringLiteral("SELECT COUNT(*) FROM pragma_table_info('entities') WHERE name IN ('favorite','content_format','description','workspace_id')")).toInt(), 0);
-    QCOMPARE(scalar(QStringLiteral("SELECT COUNT(*) FROM pragma_table_info('entities') WHERE name IN ('kind','body_markdown','sort_order','pinned_at_utc_ms')")).toInt(), 4);
-    QCOMPARE(scalar(QStringLiteral("SELECT COUNT(*) FROM pragma_table_info('folders') WHERE name='parent_id'")).toInt(), 0);
-    QCOMPARE(scalar(QStringLiteral("SELECT COUNT(*) FROM pragma_table_info('lists') WHERE name='kind'")).toInt(), 1);
-    QCOMPARE(scalar(QStringLiteral("SELECT COUNT(*) FROM pragma_table_info('lists') WHERE name IN ('icon','color','archived_at_utc_ms')")).toInt(), 3);
-    QCOMPARE(scalar(QStringLiteral("SELECT COUNT(*) FROM pragma_table_info('lists') WHERE name IN ('icon','color','archived_at_utc_ms') AND \"notnull\"=1")).toInt(), 3);
-    QCOMPARE(scalar(QStringLiteral("SELECT COUNT(*) FROM pragma_table_info('folders') WHERE name='icon'")).toInt(), 1);       // v7：文件夹图标
-    QCOMPARE(scalar(QStringLiteral("SELECT COUNT(*) FROM pragma_table_info('folders') WHERE name='icon' AND \"notnull\"=1")).toInt(), 1);
+    const QList<QVariantMap> entityColumns = tableInfo(QStringLiteral("entities"));
+    const QList<QVariantMap> folderColumns = tableInfo(QStringLiteral("folders"));
+    const QList<QVariantMap> listColumns = tableInfo(QStringLiteral("lists"));
+    QCOMPARE(columnMatchCount(entityColumns, QStringList() << QStringLiteral("favorite") << QStringLiteral("content_format")
+                                                          << QStringLiteral("description") << QStringLiteral("workspace_id")), 0);
+    QCOMPARE(columnMatchCount(entityColumns, QStringList() << QStringLiteral("kind") << QStringLiteral("body_markdown")
+                                                          << QStringLiteral("sort_order") << QStringLiteral("pinned_at_utc_ms")), 4);
+    QCOMPARE(columnMatchCount(folderColumns, QStringList() << QStringLiteral("parent_id")), 0);
+    QCOMPARE(columnMatchCount(listColumns, QStringList() << QStringLiteral("kind")), 1);
+    const QStringList listAppearance = QStringList() << QStringLiteral("icon") << QStringLiteral("color")
+                                                    << QStringLiteral("archived_at_utc_ms");
+    QCOMPARE(columnMatchCount(listColumns, listAppearance), 3);
+    QCOMPARE(columnMatchCount(listColumns, listAppearance, true), 3);
+    QCOMPARE(columnMatchCount(folderColumns, QStringList() << QStringLiteral("icon")), 1);       // v7：文件夹图标
+    QCOMPARE(columnMatchCount(folderColumns, QStringList() << QStringLiteral("icon"), true), 1);
     QSqlQuery invalidFolderIcon(Database::instance().connection());
     invalidFolderIcon.prepare(QStringLiteral("INSERT INTO folders(id,name,icon,created_at_utc_ms,updated_at_utc_ms) VALUES(?,'超长文件夹图标','%1',1,1)")
                                 .arg(QString(17, QChar(0x4E2D))));
     invalidFolderIcon.addBindValue(newUuid()); QVERIFY(!invalidFolderIcon.exec());
     QCOMPARE(scalar(QStringLiteral("SELECT COUNT(*) FROM sqlite_master WHERE type='trigger' AND name='prevent_inbox_archive'")).toInt(), 1);
     QCOMPARE(scalar(QStringLiteral("SELECT COUNT(*) FROM sqlite_master WHERE type='trigger' AND name LIKE 'prevent_inbox%'")).toInt(), 3);
-    QCOMPARE(scalar(QStringLiteral("SELECT COUNT(*) FROM pragma_table_info('reminders') WHERE name='kind'")).toInt(), 0);
-    QCOMPARE(scalar(QStringLiteral("SELECT COUNT(*) FROM pragma_table_info('entity_events') WHERE name IN ('revision','server_revision')")).toInt(), 0);
-    QCOMPARE(scalar(QStringLiteral("SELECT COUNT(*) FROM pragma_foreign_key_list('entity_events')")).toInt(), 0);
-    QCOMPARE(scalar(QStringLiteral("SELECT COUNT(*) FROM pragma_foreign_key_list('reminders')")).toInt(), 1);
-    QCOMPARE(scalar(QStringLiteral("SELECT COUNT(*) FROM pragma_foreign_key_list('reminders') WHERE \"from\"='entity_id' AND \"table\"='entities'")).toInt(), 1);
-    QCOMPARE(scalar(QStringLiteral("SELECT COUNT(DISTINCT \"from\") FROM pragma_foreign_key_list('entities') WHERE \"from\" IN ('parent_id','kind')")).toInt(), 2);
+    QCOMPARE(columnMatchCount(tableInfo(QStringLiteral("reminders")), QStringList() << QStringLiteral("kind")), 0);
+    QCOMPARE(columnMatchCount(tableInfo(QStringLiteral("entity_events")),
+                              QStringList() << QStringLiteral("revision") << QStringLiteral("server_revision")), 0);
+    QCOMPARE(foreignKeyInfo(QStringLiteral("entity_events")).size(), 0);
+    const QList<QVariantMap> reminderKeys = foreignKeyInfo(QStringLiteral("reminders"));
+    QCOMPARE(reminderKeys.size(), 1);
+    int reminderEntityKeys = 0;
+    for (const QVariantMap &row : reminderKeys) {
+        if (row.value(QStringLiteral("from")).toString() == QStringLiteral("entity_id")
+            && row.value(QStringLiteral("table")).toString() == QStringLiteral("entities")) ++reminderEntityKeys;
+    }
+    QCOMPARE(reminderEntityKeys, 1);
+    QSet<QString> entityKeySources;
+    for (const QVariantMap &row : foreignKeyInfo(QStringLiteral("entities"))) {
+        const QString source = row.value(QStringLiteral("from")).toString();
+        if (source == QStringLiteral("parent_id") || source == QStringLiteral("kind")) entityKeySources.insert(source);
+    }
+    QCOMPARE(entityKeySources.size(), 2);
     QCOMPARE(scalar(QStringLiteral("SELECT value FROM local_meta WHERE key='default_timezone'")).toString(), QStringLiteral("Asia/Shanghai"));
     QCOMPARE(scalar(QStringLiteral("SELECT COUNT(*) FROM local_meta WHERE key='default_workspace_id'")).toInt(), 0);
     QVERIFY(isUuid(scalar(QStringLiteral("SELECT value FROM local_meta WHERE key='installation_id'")).toString()));
@@ -449,12 +533,14 @@ void TaskTests::freshSchemaNeverMigratesLegacy()
     QSqlQuery secondInbox(Database::instance().connection());
     secondInbox.prepare(QStringLiteral("INSERT INTO lists(id,name,is_inbox,created_at_utc_ms,updated_at_utc_ms) VALUES(?,'第二收集箱',1,1,1)"));
     secondInbox.addBindValue(newUuid()); QVERIFY(!secondInbox.exec());
-    QCOMPARE(scalar(QStringLiteral("SELECT COUNT(*) FROM pragma_table_info('entities') WHERE name='pinned'")).toInt(), 0);
-    QCOMPARE(scalar(QStringLiteral("SELECT COUNT(*) FROM pragma_table_info('outbox') WHERE name IN ('batch_id','base_server_revision')")).toInt(), 2);
+    QCOMPARE(columnMatchCount(tableInfo(QStringLiteral("entities")), QStringList() << QStringLiteral("pinned")), 0);
+    QCOMPARE(columnMatchCount(tableInfo(QStringLiteral("outbox")),
+                              QStringList() << QStringLiteral("batch_id") << QStringLiteral("base_server_revision")), 2);
     const char *versioned[] = {"folders","lists","sections","recurrence_series","entities","recurrence_links",
         "checklist_items","tags","entity_tags","reminders","attachments","sync_bindings","view_defs"};
     for (const char *table : versioned)
-        QCOMPARE(scalar(QStringLiteral("SELECT COUNT(*) FROM pragma_table_info('%1') WHERE name IN ('revision','server_revision')").arg(QLatin1String(table))).toInt(), 2);
+        QCOMPARE(columnMatchCount(tableInfo(QLatin1String(table)),
+                                  QStringList() << QStringLiteral("revision") << QStringLiteral("server_revision")), 2);
     const QString filter = newUuid();
     QVERIFY(execute(QStringLiteral("INSERT INTO view_defs(id,name,spec_json,created_at_utc_ms,updated_at_utc_ms) VALUES('%1','全部','{\"view\":\"all\"}',1,1)").arg(filter)));
     const QString orphanEvent = newUuid();
@@ -467,7 +553,7 @@ void TaskTests::freshSchemaNeverMigratesLegacy()
     QCOMPARE(scalar(QStringLiteral("PRAGMA foreign_keys")).toInt(), 1);
     QCOMPARE(scalar(QStringLiteral("PRAGMA busy_timeout")).toInt(), 5000);
     QCOMPARE(scalar(QStringLiteral("PRAGMA journal_mode")).toString().toLower(), QStringLiteral("wal"));
-    QCOMPARE(scalar(QStringLiteral("SELECT COUNT(*) FROM pragma_foreign_key_check")).toInt(), 0);
+    QCOMPARE(pragmaRowCount(QStringLiteral("PRAGMA foreign_key_check")), 0);
     QCOMPARE(scalar(QStringLiteral("PRAGMA integrity_check")).toString(), QStringLiteral("ok"));
 }
 
@@ -524,8 +610,10 @@ void TaskTests::migratesV5ToV7Atomically()
     QString error;
     QVERIFY2(Database::instance().openAt(v5, &error), qPrintable(error));   // 打开即迁移
     QCOMPARE(inspect(v5, QStringLiteral("PRAGMA user_version")).toInt(), 7);
-    QCOMPARE(inspect(v5, QStringLiteral("SELECT COUNT(*) FROM pragma_table_info('lists') WHERE name IN ('icon','color','archived_at_utc_ms')")).toInt(), 3);
-    QCOMPARE(inspect(v5, QStringLiteral("SELECT COUNT(*) FROM pragma_table_info('folders') WHERE name='icon'")).toInt(), 1);
+    QCOMPARE(columnMatchCount(tableInfoAt(v5, QStringLiteral("lists")),
+                              QStringList() << QStringLiteral("icon") << QStringLiteral("color")
+                                            << QStringLiteral("archived_at_utc_ms")), 3);
+    QCOMPARE(columnMatchCount(tableInfoAt(v5, QStringLiteral("folders")), QStringList() << QStringLiteral("icon")), 1);
     QCOMPARE(inspect(v5, QStringLiteral("SELECT icon FROM folders")).toString(), QString());
     QCOMPARE(inspect(v5, QStringLiteral("SELECT icon FROM lists")).toString(), QString());
     QCOMPARE(inspect(v5, QStringLiteral("SELECT color FROM lists")).toString(), QString());
@@ -564,7 +652,7 @@ void TaskTests::migratesV5ToV7Atomically()
     QVERIFY(!Database::instance().openAt(broken, &error));
     QVERIFY(!error.isEmpty());
     QCOMPARE(inspect(broken, QStringLiteral("PRAGMA user_version")).toInt(), 5);
-    QCOMPARE(inspect(broken, QStringLiteral("SELECT COUNT(*) FROM pragma_table_info('lists') WHERE name='icon'")).toInt(), 0);
+    QCOMPARE(columnMatchCount(tableInfoAt(broken, QStringLiteral("lists")), QStringList() << QStringLiteral("icon")), 0);
     QCOMPARE(inspect(broken, QStringLiteral("SELECT name FROM lists WHERE is_inbox=1")).toString(), QStringLiteral("收集箱"));
     QVERIFY(!Database::instance().isOpen());
 }
@@ -591,7 +679,7 @@ void TaskTests::migratesV6ToV7Atomically()
     QString error;
     QVERIFY2(Database::instance().openAt(v6, &error), qPrintable(error));   // 打开即迁移
     QCOMPARE(inspect(v6, QStringLiteral("PRAGMA user_version")).toInt(), 7);
-    QCOMPARE(inspect(v6, QStringLiteral("SELECT COUNT(*) FROM pragma_table_info('folders') WHERE name='icon'")).toInt(), 1);
+    QCOMPARE(columnMatchCount(tableInfoAt(v6, QStringLiteral("folders")), QStringList() << QStringLiteral("icon")), 1);
     QCOMPARE(inspect(v6, QStringLiteral("SELECT icon FROM folders WHERE id='%1'").arg(folder)).toString(), QString());
     QCOMPARE(inspect(v6, QStringLiteral("SELECT icon FROM lists WHERE id='%1'").arg(list)).toString(), QStringLiteral("🏠"));
     QCOMPARE(inspect(v6, QStringLiteral("SELECT color FROM lists WHERE id='%1'").arg(list)).toString(), QStringLiteral("#112233"));
@@ -1259,7 +1347,9 @@ void TaskTests::taskAutosaveValidationAndTransactions()
     Entity persisted = store.entity(id); QCOMPARE(persisted.title, task.title); QCOMPARE(persisted.geometry, task.geometry);
     QCOMPARE(persisted.color, NoteColor::Purple); QCOMPARE(persisted.layer, NoteLayer::OnTop);
     QCOMPARE(scalar(QStringLiteral("SELECT COUNT(*) FROM desktop_notes WHERE entity_id='%1'").arg(id)).toInt(), 1);
-    QCOMPARE(scalar(QStringLiteral("SELECT COUNT(*) FROM pragma_table_info('entities') WHERE name IN ('geometry','color','z_order','layer')")).toInt(), 0);
+    QCOMPARE(columnMatchCount(tableInfo(QStringLiteral("entities")),
+                              QStringList() << QStringLiteral("geometry") << QStringLiteral("color")
+                                            << QStringLiteral("z_order") << QStringLiteral("layer")), 0);
     Entity invalid = persisted; invalid.priority = 4; QSignalSpy reset(&store, &TaskStore::tasksReset);
     QVERIFY(!store.saveTask(invalid)); QCOMPARE(reset.count(), 0); QCOMPARE(store.entity(id).priority, 0);
     invalid = persisted; invalid.sortOrder = -1; QVERIFY(!store.saveTask(invalid));

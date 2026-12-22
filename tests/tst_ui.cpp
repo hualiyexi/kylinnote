@@ -3778,7 +3778,12 @@ private slots:
         }
         QVERIFY(add && separator);
         const QRect addRect = menu->actionGeometry(add);
-        QCOMPARE(addRect.height(), 34);
+        // 行高 = 上下 7px 内边距 + max(QSS min-height 18px, 当前字体行高)。
+        // 不同目标系统的菜单字体行高不同（Windows/Ubuntu 20.04 为 20px），
+        // 不在断言里固定写死某一个字体环境的像素值。
+        const int menuTextHeight = menu->fontMetrics().height();
+        QVERIFY2(menuTextHeight >= 12 && menuTextHeight <= 24, qPrintable(QString::number(menuTextHeight)));
+        QCOMPARE(addRect.height(), qMax(18, menuTextHeight) + 14);
         QCOMPARE(addRect.left(), card.left() + 4);
         QCOMPARE(addRect.right(), card.right() - 4);
         QCOMPARE(add->icon().actualSize(QSize(18, 18)), QSize(18, 18));
