@@ -28,3 +28,12 @@
 ## Qt
 
 Qt is used under its applicable open-source licensing terms. Offline distributions include the dynamically linked Qt libraries and plugins plus applicable notices. See https://www.qt.io/licensing/open-source-lgpl-obligations and https://code.qt.io/ for source code. Build versions and platform dependencies are documented in `docs/building.md`.
+
+## fcitx-qt5 1.2.4 input-context plugin
+
+- Upstream: https://github.com/fcitx/fcitx-qt5
+- Tag: `1.2.4`
+- Bundled file: `libfcitxplatforminputcontextplugin.so` (built from the upstream `platforminputcontext` directory with `ENABLE_LIBRARY=OFF` during the legacy bundle build).
+- Copyright © 2011–2017 CSSlayer and contributors.
+- License: BSD-3-Clause per the headers of the `platforminputcontext` sources; upstream also ships GPL-2.0 for other components in `COPYING` and `COPYING.BSD`.
+- Purpose: fcitx input method support for early Kylin desktops in the legacy-compatible Qt bundle; loaded dynamically by Qt as a platform input-context plugin.

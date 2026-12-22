@@ -1,6 +1,8 @@
 #!/usr/bin/env bash
-# Build in Ubuntu 20.04 with its Qt 5.12.8. --arch verifies the host and ELF
-# architecture; it is not a cross-compilation switch. Caches are mode-specific.
+# Build with Qt 5.12.8 (Ubuntu 20.04 system Qt for the small package, or the
+# legacy prefix from build-legacy-qt.sh for the bundle). --arch verifies the
+# host and ELF architecture; it is not a cross-compilation switch. Caches are
+# mode-specific.
 set -euo pipefail
 
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
@@ -93,7 +95,7 @@ fi
 QMAKE="$(command -v -- "$QMAKE" || true)"
 [[ -n "$QMAKE" && -x "$QMAKE" ]] || die 'qmake is required (install qt5-qmake)'
 QT_VERSION="$("$QMAKE" -query QT_VERSION)"
-[[ "$QT_VERSION" == 5.12.8 ]] || die "Packaging uses Qt 5.12.8; found $QT_VERSION. Use Ubuntu 20.04."
+[[ "$QT_VERSION" == 5.12.8 ]] || die "Packaging uses Qt 5.12.8; found $QT_VERSION. Install Qt 5.12.8 or use packaging/build-legacy-qt.sh."
 QT_PREFIX="${QT_PREFIX:-$("$QMAKE" -query QT_INSTALL_PREFIX)}"
 QT_LIB_DIR="$("$QMAKE" -query QT_INSTALL_LIBS)"
 PLUGIN_SRC="$("$QMAKE" -query QT_INSTALL_PLUGINS)"
@@ -198,6 +200,19 @@ is_system_library() {
 needed_libraries() {
     LC_ALL=C readelf -d "$1" | sed -n 's/.*(NEEDED).*\[\(.*\)\].*/\1/p'
 }
+# Declare the glibc floor the ELF files actually reference. Unconditionally
+# copying the build host's glibc version (2.31) blocks older Kylin images even
+# when every binary only needs an older ABI.
+max_glibc_requirement() {
+    local elf glibc versions=""
+    while IFS= read -r -d '' elf; do
+        readelf -h "$elf" >/dev/null 2>&1 || continue
+        glibc="$(LC_ALL=C readelf --version-info "$elf" 2>/dev/null \
+            | grep -oE 'GLIBC_[0-9]+(\.[0-9]+)*' | sed 's/^GLIBC_//' || true)"
+        [[ -z "$glibc" ]] || versions+="$glibc"$'\n'
+    done < <(find "$@" -type f -print0)
+    printf '%s' "$versions" | sort -Vu | tail -n1
+}
 
 if [[ "$BUNDLE_QT" == ON ]]; then
     LIBDIR="$STAGING$INSTALL_PREFIX/lib/kylinlist"
@@ -209,6 +224,19 @@ if [[ "$BUNDLE_QT" == ON ]]; then
         [[ -f "$PLUGIN_SRC/$plugin" ]] || die "Required Qt plugin missing: $plugin (install libqt5sql5-sqlite and libqt5svg5)"
         install -D -m 0644 "$PLUGIN_SRC/$plugin" "$LIBDIR/plugins/$plugin"
     done
+    # Optional but important for desktop parity: input method contexts and
+    # common image formats. Copy them from the same Qt build when available so
+    # the bundled runtime does not depend on system plugin versions. fcitx is
+    # the default input framework on early Kylin desktops.
+    for plugin in \
+        platforminputcontexts/libcomposeplatforminputcontextplugin.so \
+        platforminputcontexts/libibusplatforminputcontextplugin.so \
+        platforminputcontexts/libfcitxplatforminputcontextplugin.so \
+        imageformats/libqgif.so imageformats/libqico.so imageformats/libqjpeg.so; do
+        if [[ -f "$PLUGIN_SRC/$plugin" ]]; then
+            install -D -m 0644 "$PLUGIN_SRC/$plugin" "$LIBDIR/plugins/$plugin"
+        fi
+    done
     # GLX integration is loaded dynamically rather than through DT_NEEDED.
     if [[ -f "$PLUGIN_SRC/xcbglintegrations/libqxcb-glx-integration.so" ]]; then
         install -D -m 0644 "$PLUGIN_SRC/xcbglintegrations/libqxcb-glx-integration.so" \
@@ -216,13 +244,18 @@ if [[ "$BUNDLE_QT" == ON ]]; then
     fi
 
     collect_dependencies() {
-        local elf="$1" output line path soname
+        local elf="$1" output needed line path soname
         output="$(LC_ALL=C LD_LIBRARY_PATH="$LIBDIR:$QT_LIB_DIR" ldd "$elf")" || die "ldd failed: $elf"
         [[ "$output" != *'not found'* ]] || die "Unresolved dependency on build host: $elf\n$output"
+        needed="$(needed_libraries "$elf")"
         while IFS= read -r line; do
             [[ "$line" =~ ^[[:space:]]*([^[:space:]]+)[[:space:]]+\=\>[[:space:]]+(/.*)[[:space:]]+\(0x[[:xdigit:]]+\)$ ]] || continue
             soname="${BASH_REMATCH[1]}"; path="${BASH_REMATCH[2]}"
-            if ! is_system_library "$soname" && [[ ! -e "$LIBDIR/$soname" ]]; then
+            # ldd prints transitive dependencies too; only copy libraries this
+            # ELF directly needs. Transitive dependencies of allowed system
+            # libraries stay with the target system instead of shadowing it.
+            if ! is_system_library "$soname" && [[ ! -e "$LIBDIR/$soname" ]] \
+                && printf '%s\n' "$needed" | grep -qxF -- "$soname"; then
                 cp -L -- "$path" "$LIBDIR/$soname"
             fi
         done <<< "$output"
@@ -252,14 +285,23 @@ if [[ "$BUNDLE_QT" == ON ]]; then
         if [[ "$DO_STRIP" == yes ]]; then strip --strip-unneeded "$elf"; fi
     done < <(find "$LIBDIR" -type f -print0)
 
+    REQUIRED_GLIBC="$(max_glibc_requirement "$STAGING$INSTALL_PREFIX")"
+    [[ -n "$REQUIRED_GLIBC" ]] || die 'Cannot determine required glibc version for bundle'
     # These are preinstalled/base graphic dependencies on the target, never Qt.
     # The clean runtime test installs this explicit list BEFORE going offline.
-    DEPENDS='libc6 (>= 2.31), libstdc++6, libgcc-s1, tzdata, libx11-6, libx11-xcb1, libxext6, libxrender1, libxi6, libsm6, libice6, libxcb1, libxcb-glx0, libxcb-icccm4, libxcb-image0, libxcb-keysyms1, libxcb-randr0, libxcb-render-util0, libxcb-render0, libxcb-shape0, libxcb-shm0, libxcb-sync1, libxcb-xfixes0, libxcb-xinerama0, libxcb-xinput0, libxcb-xkb1, libxkbcommon0, libxkbcommon-x11-0, libgl1, libegl1, libfontconfig1, libfreetype6, libglib2.0-0, libdbus-1-3, zlib1g'
+    # Older Kylin ships libgcc1 while Ubuntu 20.04 renamed it to libgcc-s1.
+    # The legacy Qt build has no OpenGL and disables xcb-xinput, so libGL,
+    # libEGL and libxcb-xinput0 must not be required on old systems. Qt 5.12.8
+    # and the C++14 app reference GLIBCXX_3.4.21 (GCC 5.1+), so declare a
+    # matching libstdc++ floor instead of failing later at startup.
+    DEPENDS="libc6 (>= $REQUIRED_GLIBC), libstdc++6 (>= 5.1), libgcc-s1 | libgcc1, tzdata, libx11-6, libx11-xcb1, libxrender1, libxcb1, libxcb-icccm4, libxcb-image0, libxcb-keysyms1, libxcb-randr0, libxcb-render-util0, libxcb-render0, libxcb-shape0, libxcb-shm0, libxcb-sync1, libxcb-xfixes0, libxcb-xinerama0, libxcb-xkb1, libxkbcommon0, libxkbcommon-x11-0, libfontconfig1, libfreetype6, libglib2.0-0, libdbus-1-3, zlib1g"
 else
     BIN="$STAGING$INSTALL_PREFIX/bin/kylinlist"
     verify_architecture "$BIN"
+    REQUIRED_GLIBC="$(max_glibc_requirement "$BIN")"
+    [[ -n "$REQUIRED_GLIBC" ]] || die 'Cannot determine required glibc version'
     QT_DEPENDS="libqt5core5a (>= $QT_VERSION), libqt5gui5 (>= $QT_VERSION), libqt5widgets5 (>= $QT_VERSION), libqt5sql5 (>= $QT_VERSION), libqt5network5 (>= $QT_VERSION), libqt5dbus5 (>= $QT_VERSION), libqt5sql5-sqlite (>= $QT_VERSION), libqt5svg5 (>= $QT_VERSION)"
-    DEPENDS="libc6 (>= 2.31), libstdc++6, libgcc-s1, libx11-6, tzdata, $QT_DEPENDS"
+    DEPENDS="libc6 (>= $REQUIRED_GLIBC), libstdc++6, libgcc-s1 | libgcc1, libx11-6, tzdata, $QT_DEPENDS"
     if [[ "$USE_SHLIBDEPS" == yes ]]; then
         command -v dpkg-shlibdeps >/dev/null || die 'Install dpkg-dev for --shlibdeps'
         # dpkg-shlibdeps expects debian/control in its working directory. Keep
@@ -269,7 +311,9 @@ else
         printf 'Source: kylinlist\nSection: utils\nPriority: optional\nMaintainer: KylinList <kylinlist@localhost>\n\nPackage: kylinlist\nArchitecture: any\nDescription: Local tasks and checklists\n' > "$STAGING_ROOT/debian/control"
         DEPS="$(cd "$STAGING_ROOT" && dpkg-shlibdeps -O -e"$BIN")" || die 'dpkg-shlibdeps failed'
         [[ "$DEPS" == shlibs:Depends=* && -n "${DEPS#shlibs:Depends=}" ]] || die 'dpkg-shlibdeps returned no dependencies'
-        DEPENDS="${DEPS#shlibs:Depends=}, tzdata, $QT_DEPENDS"
+        DEPS="${DEPS#shlibs:Depends=}"
+        DEPS="$(printf '%s\n' "$DEPS" | sed -E 's/libgcc-s1( \([^)]*\))?/libgcc-s1 | libgcc1/g')"
+        DEPENDS="$DEPS, tzdata, $QT_DEPENDS"
     fi
     if [[ "$DO_STRIP" == yes ]]; then strip --strip-unneeded "$BIN"; fi
 fi
@@ -281,7 +325,13 @@ printf 'Installed-Size: %s\n' "$INSTALLED_SIZE" >> "$STAGING/DEBIAN/control"
 export TMPDIR="$TEST_ENV/tmp"
 OUTPUT_TMP="$(mktemp -d "$OUTPUT_DIR/.${PKG_NAME}.XXXXXXXX")"
 TEMP_PACKAGE="$OUTPUT_TMP/$PKG_NAME.deb"
-dpkg-deb -Zxz --build --root-owner-group "$STAGING" "$TEMP_PACKAGE"
+# dpkg 1.18 (Ubuntu 16.04) predates --root-owner-group, but the legacy build
+# container is root and all staged files are already owned by root.
+DPKG_DEB_ARGS=(-Zxz --build)
+if dpkg-deb --help 2>&1 | grep -q -- '--root-owner-group'; then
+    DPKG_DEB_ARGS+=(--root-owner-group)
+fi
+dpkg-deb "${DPKG_DEB_ARGS[@]}" "$STAGING" "$TEMP_PACKAGE"
 [[ "$(dpkg-deb -f "$TEMP_PACKAGE" Architecture)" == "$ARCH" ]] || die 'Package architecture mismatch'
 [[ "$(dpkg-deb -f "$TEMP_PACKAGE" Version)" == "$VERSION" ]] || die 'Package version mismatch'
 INFO_CHECK_ROOT="$(mktemp -d "$TEST_ENV/tmp/.install-info.XXXXXXXX")"

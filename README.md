@@ -4,7 +4,7 @@
 
 面向离线办公环境的个人任务与清单软件。统一管理任务、子任务、时间与多提醒，支持将需要关注的任务贴到桌面。桌面便签只是任务的展示方式，不是独立的数据对象。采用原生 Qt Widgets，不依赖浏览器、账号或云服务。
 
-主要目标是 **银河麒麟 V10 SP1 / 飞腾 FT-2000 / ARM64**，Windows x64 用于开发预览。Linux 固定在 **Ubuntu 20.04** 中构建，两端均使用 **Qt 5.12.8**。更名前的系统 Qt 小包已在麒麟 SP1 2503 x86_64 虚拟机实测可用；当前 KylinList 新库版本及飞腾 ARM64 真机仍待用户试用。已确认的环境与日常做法见[兼容性基线](docs/kylin-development-workflow.md)。
+主要目标是 **银河麒麟 V10 系列 / 飞腾 FT-2000 / ARM64**，Windows x64 用于开发预览。Linux 系统 Qt 小包固定在 **Ubuntu 20.04**（glibc 2.31）构建；兼容旧版麒麟的 bundle 固定在 **Ubuntu 16.04**（glibc 2.23、Python 3.5.x 用户态一档）从源码构建 Qt 5.12.8，两端均使用 **Qt 5.12.8**。更名前的系统 Qt 小包已在麒麟 SP1 2503 x86_64 虚拟机实测可用；当前 KylinList 新库版本及飞腾 ARM64 真机仍待用户试用。已确认的环境与日常做法见[兼容性基线](docs/kylin-development-workflow.md)。
 
 ## 可以做什么
 
@@ -33,10 +33,10 @@
 
 | 平台 | 安装包 | 使用方式 |
 |---|---|---|
-| 麒麟 ARM64（默认选择） | `kylinlist_<版本>_arm64.deb` | 复用系统 Qt 5.12.8 或更新的 Qt 5，约几百 KB；`sudo apt install ./文件名.deb` |
-| 缺少 Qt 的 ARM64 离线机 | `kylinlist_<版本>_arm64_bundle.deb` | 携带 Qt 及 SQLite/xcb/SVG 插件，约十几 MB；`sudo dpkg -i 文件名.deb` |
-| 麒麟 x86_64 / x86 虚拟机 | `kylinlist_<版本>_amd64.deb` | 复用系统 Qt；`sudo apt install ./文件名.deb` |
-| 缺少 Qt 的 x86_64 离线机 | `kylinlist_<版本>_amd64_bundle.deb` | 携带 Qt 及插件；`sudo dpkg -i 文件名.deb` |
+| 麒麟 ARM64（较新系统，已装兼容 Qt） | `kylinlist_<版本>_arm64.deb` | 复用系统 Qt 5.12.8 或更新的 Qt 5，约几百 KB；`sudo apt install ./文件名.deb` |
+| 旧版麒麟 ARM64 / 缺少 Qt 的离线机 | `kylinlist_<版本>_arm64_bundle.deb` | 携带 Qt、SQLite/xcb/SVG 与输入法插件，约 18 MB；`sudo apt install ./文件名.deb` 或依赖已齐时 `sudo dpkg -i 文件名.deb` |
+| 麒麟 x86_64（较新系统，已装兼容 Qt） | `kylinlist_<版本>_amd64.deb` | 复用系统 Qt；`sudo apt install ./文件名.deb` |
+| 旧版麒麟 x86_64 / 缺少 Qt 的离线机 | `kylinlist_<版本>_amd64_bundle.deb` | 携带 Qt 及插件，约 18 MB；`sudo apt install ./文件名.deb` 或依赖已齐时 `sudo dpkg -i 文件名.deb` |
 | Windows x64 | `KylinList-<版本>-Windows-x64-Setup.exe` | 当前用户安装到 `%LOCALAPPDATA%\Programs\KylinList`，无需目标机器另装 Qt |
 | Windows x64 | `KylinList-<版本>-Windows-x64.zip` | 解压到可写目录运行 `kylinlist.exe` |
 

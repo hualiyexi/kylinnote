@@ -1,6 +1,6 @@
 # 构建、测试与离线打包
 
-KylinList 使用 C++14、Qt Widgets、Qt Sql/SQLite 和 Qt Network。Linux 固定在 Ubuntu 20.04 容器中构建，使用发行版的 Qt 5.12.8；Windows 同样使用 Qt 5.12.8，搭配 MinGW 7.3 x64。Markdown 解析器 MD4C 0.5.2 已随源码附带。
+KylinList 使用 C++14、Qt Widgets、Qt Sql/SQLite 和 Qt Network。Linux 系统 Qt 小包固定在 Ubuntu 20.04 容器中构建，使用发行版的 Qt 5.12.8；旧版银河麒麟（Python 3.5.x 用户态一档）使用的 bundle 固定在 Ubuntu 16.04 容器中构建，Qt 5.12.8 从源码编译。Windows 同样使用 Qt 5.12.8，搭配 MinGW 7.3 x64。Markdown 解析器 MD4C 0.5.2 已随源码附带。
 
 ## 日常优先使用 CI 产物
 
@@ -10,7 +10,7 @@ KylinList 使用 C++14、Qt Widgets、Qt Sql/SQLite 和 Qt Network。Linux 固�
 - `kylinlist-linux-amd64`：x86_64 麒麟或 x86 虚拟机使用，同样包含系统 Qt 小包和 bundle。
 - `kylinlist-windows-x64`：包含安装 EXE 和便携 ZIP。
 
-麒麟默认选择没有 `_bundle` 后缀的几百 KB 小包。安装命令为 `sudo apt install ./kylinlist_<版本>_<架构>.deb`，架构填 `arm64` 或 `amd64`；系统依赖已齐时也可离线 `sudo dpkg -i 文件名.deb`。目标机无需 qmake 或开发工具。Artifacts 保留 14 天；`v*` 标签对应的三个构建目标全部通过后，产物会放入 [Releases](https://github.com/hualiyexi/kylinnote/releases)。
+旧版银河麒麟请优先安装自带 Qt 5.12.8 的 `kylinlist_<版本>_<架构>_bundle.deb`；较新麒麟可选没有 `_bundle` 后缀的系统 Qt 小包。安装命令为 `sudo apt install ./kylinlist_<版本>_<架构>[_bundle].deb`，架构填 `arm64` 或 `amd64`；基础系统依赖已齐时，也可离线用 `sudo dpkg -i 文件名.deb`。目标机无需 qmake 或开发工具。Artifacts 保留 14 天；`v*` 标签对应的三个构建目标全部通过后，产物会放入 [Releases](https://github.com/hualiyexi/kylinnote/releases)。
 
 具体环境、已验证结果及何时需要重新检查见[兼容性基线](kylin-development-workflow.md)。**部署用客户端安装包只从上述 GitHub CI 获取，不在开发机本地编译。**日常内网发布可直接用 `python -I kylinlist-deploy/fetch_ci_release.py <RUN_ID> <新目录>` 下载并核验完整 `kylinlist-update-bundle`，再用 `bash kylinlist-deploy/package.sh <目录>` 生成自动发布的 incoming；详见[更新流程](updates.md)与 `kylinlist-deploy/README.txt`。以下本地构建命令只用于开发、兼容性诊断或单独测试，不是日常发布步骤。
 
@@ -188,7 +188,9 @@ bash packaging/build-deb.sh --arch amd64 --bundle-qt
 
 脚本核对构建环境与包内 ELF 的架构；`--arch` 不能转换 CPU 指令。ARM64 用于目标机，amd64 用于 x86 麒麟虚拟机。系统包和 bundle 使用独立的构建目录，避免缓存混用。打包入口要求 Qt 5.12.8，直接查询系统 qmake 的版本与插件路径。
 
-常规包依赖目标机系统 Qt；bundle 将 Qt 和非基础运行库放在 `/usr/lib/kylinlist`，`/usr/bin/kylinlist` 启动包装脚本设置路径。必须携带 xcb、SQLite、SVG 图片及 SVG 图标插件。依赖闭合检查读取每个 ELF 的 `DT_NEEDED`，要求它实际存在于 bundle 内，或属于明确的基础系统库列表；构建机恰好装有 Qt 不会让遗漏通过。
+常规包依赖目标机系统 Qt；bundle 将 Qt 和非基础运行库放在 `/usr/lib/kylinlist`，`/usr/bin/kylinlist` 启动包装脚本设置路径。必须携带 xcb、SQLite、SVG 图片及 SVG 图标插件；旧版兼容 bundle 还携带 fcitx、ibus、compose 输入法插件和 GIF/ICO/JPEG 图片插件。依赖闭合检查读取每个 ELF 的 `DT_NEEDED`，要求它实际存在于 bundle 内，或属于明确的基础系统库列表；构建机恰好装有 Qt 不会让遗漏通过。
+
+旧版麒麟兼容 bundle 必须在 `ubuntu:16.04` 中构建，不能直接使用 Ubuntu 20.04 的 Qt 包：`packaging/ci-build-legacy.sh` 会安装构建工具、时区数据与 `extra-cmake-modules`，下载校验固定 SHA-256 的 qtbase / qtsvg 5.12.8 及 fcitx-qt5 1.2.4 源码，由 `packaging/build-legacy-qt.sh` 在 glibc 2.23 / GCC 5 上编译 Qt 和 fcitx 输入法插件；`-no-opengl` 与 Ubuntu 16.04 缺少 `libxcb-xinput-dev` 使 bundle 不依赖 `libGL` / `libEGL` / `libxcb-xinput0`。系统 Qt 小包仍由 `packaging/ci-build.sh` 在 Ubuntu 20.04 中构建。旧版基线的 SQLite 3.11 不支持表值 pragma 函数，因此测试统一通过 `PRAGMA table_info/foreign_key_list` 语句读取 schema 信息，确保测试本身也能在旧系统基线运行。
 
 本机已有两份可复用的构建镜像：`kylinlist-builder:focal`（amd64）和 `kylinlist-builder:focal-arm64`（arm64）。它们是在 Ubuntu 20.04 上安装编译器、CMake、Qt 等依赖后保存的本地镜像。Windows PowerShell 下可直接构建小包：
 
@@ -201,41 +203,44 @@ docker run --rm --platform linux/arm64 `
 
 测试 x86 麒麟虚拟机时，将平台改为 `linux/amd64`、镜像改为 `kylinlist-builder:focal`、架构改为 `amd64`。脚本拒绝覆盖同名 deb 或校验文件；重建同版本时可用新的 `--output-dir`。Git Bash 执行带 `/src` 等容器路径的 Docker 命令时，需在 `docker` 前加 `MSYS_NO_PATHCONV=1`，避免路径被转换成 Windows 路径。
 
-没有本地构建镜像时，完整 CI 构建会在 Ubuntu 20.04 中安装所需依赖并生成两个包：
+没有本地构建镜像时，完整 Linux 构建分两个容器执行：Ubuntu 20.04 产出系统 Qt 小包，Ubuntu 16.04 产出旧版兼容 bundle：
 
 ```powershell
 docker run --rm --platform linux/arm64 `
   --mount "type=bind,source=$PWD,target=/src" --workdir /src `
   ubuntu:20.04 bash packaging/ci-build.sh
+docker run --rm --platform linux/arm64 `
+  --mount "type=bind,source=$PWD,target=/src" --workdir /src `
+  ubuntu:16.04 bash packaging/ci-build-legacy.sh
 ```
 
-ARM64 容器在 Windows x64 上通过 Docker 的模拟能力运行，CI 则为 ARM64 与 amd64 分别使用对应架构的原生 runner。上面的完整 CI 命令也可将平台改为 `linux/amd64`；`ci-build.sh` 根据容器内的原生架构选择打包参数，两种架构都生成普通包与 bundle。deb 使用 xz 压缩，默认声明 glibc 2.31 和 Qt 5.12.8 的依赖下限；脚本不再生成逐文件 ABI 报告。具体实测状态见[兼容性基线](kylin-development-workflow.md)。
+ARM64 容器在 Windows x64 上通过 Docker 的模拟能力运行，CI 则为 ARM64 与 amd64 分别使用对应架构的原生 runner。上面的命令也可将平台改为 `linux/amd64`；两个脚本根据容器内的原生架构选择打包参数。`build-deb.sh` 从 ELF 实际 `GLIBC_*` 符号计算 `libc6` 下限，`libgcc` 使用 `libgcc-s1 | libgcc1` 备选依赖；系统小包与 bundle 的构建基线分别为 glibc 2.31 与 2.23（legacy bundle 实测 `libc6 (>= 2.17)`，并要求目标机 `libstdc++6` 至少为 GCC 5.1 / `GLIBCXX_3.4.21`）。具体实测状态见[兼容性基线](kylin-development-workflow.md)。
 
 ## bundle 的自动安装启动测试
 
-此流程已由 CI 执行；日常开发直接下载产物即可。修改 bundle 打包逻辑后，需要本地复现时可用以下命令。测试在独立、没有系统 Qt 的 Ubuntu 20.04 容器中进行，避免构建环境掩盖漏包；准备基础依赖后，断网安装并启动应用。
+此流程已由 CI 执行；日常开发直接下载产物即可。修改 bundle 打包逻辑后，需要本地复现时可用以下命令。测试在独立、没有系统 Qt 的 Ubuntu 16.04 容器中进行（模拟旧版麒麟的用户态），避免构建环境掩盖漏包；准备基础依赖后，断网安装并启动应用。CI 还会在 Ubuntu 20.04 容器中验证同一 bundle 对较新系统的向前兼容。
 
 ```bash
-bundle=dist/kylinlist_1.1.0_arm64_bundle.deb
-docker run --name kylinlist-runtime-base --platform linux/arm64 \
-  -v "$PWD":/src:ro -w /src ubuntu:20.04 \
+bundle=dist/kylinlist_1.3.0_arm64_bundle.deb
+docker run --name kylinlist-legacy-runtime-base --platform linux/arm64 \
+  -v "$PWD":/src:ro -w /src ubuntu:16.04 \
   bash packaging/test-bundle.sh --prepare "$bundle"
-docker commit kylinlist-runtime-base kylinlist-runtime:test
-docker rm kylinlist-runtime-base
+docker commit kylinlist-legacy-runtime-base kylinlist-legacy-runtime:test
+docker rm kylinlist-legacy-runtime-base
 docker run --rm --platform linux/arm64 --network none \
-  -v "$PWD":/src:ro -w /src kylinlist-runtime:test \
+  -v "$PWD":/src:ro -w /src kylinlist-legacy-runtime:test \
   bash packaging/test-bundle.sh "$bundle"
 ```
 
-准备阶段安装基础图形依赖和 `tzdata` 时区数据；运行阶段断网执行 `dpkg -i`，检查包内动态库解析。随后通过 Xvfb 启动应用，要求 `--smoke-test` 正常退出、SQLite 数据库已创建，且实际加载了 xcb 和 SQLite 插件。
+准备阶段安装基础图形依赖、`tzdata` 时区数据（Qt `QTimeZone` 与默认 `Asia/Shanghai` 依赖它）以及验证工具；运行阶段断网执行 `dpkg -i`，检查包内动态库解析。随后通过 Xvfb 启动应用，要求 `--smoke-test` 正常退出、SQLite 数据库已创建，且实际加载了 xcb 和 SQLite 插件。
 
 ## CI 与发布
 
-GitHub Actions 的 Linux ARM64、Linux amd64 与 Windows x64 三个构建目标并行执行，均运行 CTest。Linux 两个架构各自使用原生 runner，在 Ubuntu 20.04 容器中产出系统 Qt 小包与 bundle，保留独立容器中的普通包安装检查，以及无系统 Qt 环境中的 bundle 断网安装与 X11 启动测试；对应 Artifacts 为 `kylinlist-linux-arm64` 和 `kylinlist-linux-amd64`。Windows 产出便携 ZIP 和当前用户安装 EXE，上传到 `kylinlist-windows-x64`。
+GitHub Actions 的 Linux ARM64、Linux amd64 与 Windows x64 三个构建目标并行执行，均运行 CTest。Linux 两个架构各自使用原生 runner：Ubuntu 20.04 容器构建系统 Qt 小包，Ubuntu 16.04 容器从源码构建 Qt 5.12.8 并产出旧版兼容 bundle；随后分别验证系统小包安装、Ubuntu 16.04 无系统 Qt 环境中的 bundle 断网安装与 X11 启动，以及 Ubuntu 20.04 中的 bundle 向前兼容。对应 Artifacts 为 `kylinlist-linux-arm64` 和 `kylinlist-linux-amd64`。Windows 产出便携 ZIP 和当前用户安装 EXE，上传到 `kylinlist-windows-x64`。
 
 默认令牌仅有 `contents: read`。只有已有 `v*` 标签触发、且两个 Linux 架构和 Windows 的打包 job 都成功后，独立 release job 才获得 `contents: write` 并上传该次产物；普通分支上的 push、PR、手工运行不会创建 Release，也不会自动创建标签。
 
-Qt 的 LGPLv3 文本、MD4C MIT 许可证及第三方说明会随包保留。Qt 对应版本源代码可从 https://code.qt.io/ 获取；组件版本与源地址见仓库根的第三方说明。
+Qt 的 LGPLv3 文本、MD4C MIT 许可证及第三方说明会随包保留。Qt 对应版本源代码可从 https://code.qt.io/ 获取；fcitx-qt5 平台输入法插件的版本、许可证与源地址，以及其他组件信息见仓库根的 `THIRD_PARTY.md`。
 
 三个构建目标全部通过后，`update-bundle` 作业运行 `packaging/generate-update-manifest.py`，把六个安装包汇总为内网更新发布目录并上传为 `kylinlist-update-bundle`；`v*` 标签构建还会校验标签与 `CMakeLists.txt` 项目版本严格一致。本地只验证单架构时，可对已有产物单独运行生成器：
 
