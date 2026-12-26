@@ -147,6 +147,15 @@ try {
     }
     Invoke-Checked $CMake @('--install', $BuildDir, '--config', $Configuration, '--prefix', $StageDir)
     $App = Join-Path $StageDir 'kylinlist.exe'
+    $WebRoot = Join-Path $StageDir 'web'
+    if (-not (Test-Path -LiteralPath (Join-Path $WebRoot 'index.html') -PathType Leaf)) {
+        throw 'Portable deployment is missing web/index.html'
+    }
+    foreach ($Extension in @('js', 'css')) {
+        $Asset = Get-ChildItem -LiteralPath (Join-Path $WebRoot 'assets') -Filter "*.$Extension" -File |
+            Select-Object -First 1
+        if (-not $Asset) { throw "Portable deployment is missing web/assets/*.$Extension" }
+    }
     foreach ($LicenseFile in @('LICENSE', 'LICENSE.LGPL3', 'LICENSE.LGPLv3', 'COPYING', 'COPYING.LIB')) {
         $SourceLicense = Join-Path $QtRoot $LicenseFile
         if (Test-Path -LiteralPath $SourceLicense) {

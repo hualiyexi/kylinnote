@@ -29,6 +29,7 @@
 .priorities button[aria-pressed='true'] { background: var(--tint); }
 .priorities button .icon { color: inherit; margin-right: 0; }
 .list-name { max-width: 50%; justify-content: flex-start; padding: 4px 6px; }
+.section-assignment { flex: none; max-width: 110px; height: 30px; color: var(--muted); }
 .close-detail, .overlay-error { display: none; }
 .schedule { padding: 4px; border-radius: 6px; white-space: nowrap; }
 .schedule.overdue { color: var(--danger); }

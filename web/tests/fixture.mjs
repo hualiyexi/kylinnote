@@ -20,7 +20,8 @@ export function fixture() {
   add('取回维修的自行车', 'home')
   add('走访记录', 'notes', { body: '请把纸质记录按日期归档。' })
   add('上周归档', 'work', { completed: true })
-  const snapshot = { lists, tasks, inboxId: 'inbox' }
+  const snapshot = { lists, tasks, folders: [], sections: [], inboxId: 'inbox' }
+  const settings = { autostart: false, autostartWritable: true }
   const calls = []
   const respond = (value, status = 200) => new Response(JSON.stringify(value), {
     status, headers: { 'Content-Type': 'application/json' },
@@ -32,6 +33,45 @@ export function fixture() {
     if (headers.get('Authorization') !== 'Bearer fixture-only') return respond({ error: '会话失效' }, 401)
     const [type, id, operation, subId] = path.slice('/api/v1/'.length).split('/').map(decodeURIComponent)
     if (method === 'GET' && path === '/api/v1/tasks') return respond(snapshot)
+    if (path === '/api/v1/settings') {
+      if (method === 'GET') return respond({ settings: { ...settings } })
+      if (method === 'PUT') {
+        settings.autostart = body.autostart
+        return respond({ settings: { ...settings } })
+      }
+    }
+    if (type === 'folders') {
+      if (method === 'POST') {
+        const folder = { id: `f${++serial}`, revision: '1', name: body.name, icon: body.icon, sortOrder: 0 }
+        snapshot.folders.push(folder)
+        return respond({ folder }, 201)
+      }
+      const folder = snapshot.folders.find(item => item.id === id)
+      if (!folder || folder.revision !== body.revision) return respond({ error: '文件夹已改变' }, 409)
+      if (method === 'DELETE') {
+        snapshot.folders = snapshot.folders.filter(item => item.id !== id)
+        for (const list of lists) if (list.folderId === id) list.folderId = null
+        return respond(snapshot)
+      }
+      Object.assign(folder, body, { revision: String(Number(folder.revision) + 1) })
+      return respond({ folder })
+    }
+    if (type === 'sections') {
+      if (method === 'POST') {
+        const section = { id: `s${++serial}`, revision: '1', listId: body.listId, name: body.name, sortOrder: 0 }
+        snapshot.sections.push(section)
+        return respond({ section }, 201)
+      }
+      const section = snapshot.sections.find(item => item.id === id)
+      if (!section || section.revision !== body.revision) return respond({ error: '分区已改变' }, 409)
+      if (method === 'DELETE') {
+        snapshot.sections = snapshot.sections.filter(item => item.id !== id)
+        for (const task of tasks) if (task.sectionId === id) task.sectionId = null
+        return respond(snapshot)
+      }
+      Object.assign(section, body, { revision: String(Number(section.revision) + 1) })
+      return respond({ section })
+    }
     if (type === 'lists') {
       if (method === 'POST') {
         const list = { ...body, id: `l${++serial}`, revision: '1', archived: false }
@@ -50,6 +90,14 @@ export function fixture() {
     }
     const task = tasks.find(item => item.id === id)
     if (!task) return respond({ error: '任务不存在' }, 404)
+    if (operation === 'drop') {
+      for (const [index, id] of body.orderedIds.entries()) {
+        const item = tasks.find(row => row.id === id)
+        item.sortOrder = index
+        item.revision = String(BigInt(item.revision) + 1n)
+      }
+      return respond(snapshot)
+    }
     if (operation === 'checklist') {
       if (body.revision !== task.revision) return respond({ error: '任务已被修改' }, 409)
       task.checklist ??= []

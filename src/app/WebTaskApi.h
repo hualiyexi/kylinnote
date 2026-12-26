@@ -17,6 +17,7 @@ class WebTaskApi : public QObject
 public:
     explicit WebTaskApi(TaskStore *store, QObject *parent = nullptr);
     void setDesktopHandler(std::function<bool(const QString &, bool)> handler);
+    void setSettingsHandler(std::function<QJsonObject(const QByteArray &, const QJsonObject &, int *)> handler);
     QJsonObject handle(const QByteArray &method, const QString &path, const QJsonObject &body, int *status);
 
 signals:
@@ -26,6 +27,7 @@ signals:
 private:
     QPointer<TaskStore> m_store;
     std::function<bool(const QString &, bool)> m_desktopHandler;
+    std::function<QJsonObject(const QByteArray &, const QJsonObject &, int *)> m_settingsHandler;
 };
 
 } // namespace kl

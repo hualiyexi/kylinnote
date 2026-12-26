@@ -162,6 +162,28 @@ bool KylinListApp::startWeb(QString* error) {
             task.geometry.isValid() ? task.geometry : ScreenFit::defaultGeometry(m_notes->count()),
             task.zOrder, note.id.isEmpty() ? Settings::instance().defaultLayer() : task.layer, open);
     });
+    api->setSettingsHandler([this](const QByteArray& method, const QJsonObject& body, int* status) {
+        const auto current = [this] {
+            // Isolated runs neither inspect nor change the real login entry.
+            return QJsonObject{{QStringLiteral("settings"), QJsonObject{
+                {QStringLiteral("autostart"), !m_isolatedRun && Autostart::isInstalled()},
+                {QStringLiteral("autostartWritable"), !m_isolatedRun}}}};
+        };
+        if (method == "GET") return current();
+        if (m_isolatedRun) {
+            *status = 409;
+            return QJsonObject{{QStringLiteral("error"), QStringLiteral("隔离预览不会修改真实自启动项。")}};
+        }
+        QString error;
+        if (!Autostart::setEnabled(body.value(QStringLiteral("autostart")).toBool(), &error)) {
+            *status = 500;
+            return QJsonObject{{QStringLiteral("error"), QStringLiteral("开机自启设置保存失败，请检查系统权限后重试。")}};
+        }
+        // A successful manual choice must never be undone by first-run defaults.
+        Settings::instance().setAutostartInitialized(true);
+        Settings::instance().sync();
+        return current();
+    });
     m_web->setHandler([this, api](const QByteArray& method, const QString& path,
                                   const QJsonObject& body, int* status) {
         if (m_restoring || m_shutdown || m_updateBusy || (method != "GET" && !m_notes->flushAll())) {

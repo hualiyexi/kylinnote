@@ -9,6 +9,10 @@ import TaskPane from './TaskPane.vue'
 import MonthView from './MonthView.vue'
 import DetailPane from './DetailPane.vue'
 import ListDialog from './ListDialog.vue'
+import SettingsDialog from './SettingsDialog.vue'
+import FolderDialog from './FolderDialog.vue'
+import SectionDialog from './SectionDialog.vue'
+import UndoToast from './UndoToast.vue'
 
 const props = defineProps<{ quick: boolean }>()
 const store = useTasks()
@@ -16,6 +20,9 @@ const small = window.matchMedia('(max-width: 820px)')
 const overlay = window.matchMedia('(max-width: 1060px)')
 const navOpen = ref(!small.matches)
 const listEditor = ref<InstanceType<typeof ListDialog>>()
+const settingsEditor = ref<InstanceType<typeof SettingsDialog>>()
+const folderEditor = ref<InstanceType<typeof FolderDialog>>()
+const sectionEditor = ref<InstanceType<typeof SectionDialog>>()
 const quickTitle = ref('')
 let timer = 0
 
@@ -137,13 +144,21 @@ onUnmounted(() => {
               @click="navigate('search')"><Icon name="railSearch" :size="28" /></button>
       <button title="笔记" aria-label="笔记" :class="{ active: store.scope === 'notes' }"
               @click="navigate('notes')"><Icon name="note" :size="28" /></button>
+      <button class="settings-button" title="设置" aria-label="设置" @click="settingsEditor?.open()">
+        <Icon name="settings" :size="28" />
+      </button>
     </nav>
     <div v-if="navOpen" class="scrim" @click="navOpen = false"></div>
-    <Sidebar v-show="navOpen" @navigate="navigate" @new-list="listEditor?.open()" />
+    <Sidebar v-show="navOpen" @navigate="navigate" @new-list="listEditor?.open()"
+             @new-folder="folderEditor?.open()" @edit-folder="folderEditor?.open" />
     <MonthView v-if="monthOpen" :nav-open="navOpen" @toggle-nav="navOpen = !navOpen" />
     <TaskPane v-else v-model:quick-title="quickTitle" :nav-open="navOpen" @toggle-nav="navOpen = !navOpen"
-              @rename-list="listEditor?.open(store.list)" @navigate="navigate" />
+              @rename-list="listEditor?.open(store.list)" @navigate="navigate" @edit-section="sectionEditor?.open" />
     <DetailPane :key="store.draft?.base.id" />
     <ListDialog ref="listEditor" />
+    <SettingsDialog ref="settingsEditor" />
+    <FolderDialog ref="folderEditor" />
+    <SectionDialog ref="sectionEditor" />
+    <UndoToast />
   </main>
 </template>

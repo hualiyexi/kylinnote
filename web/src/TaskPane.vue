@@ -1,6 +1,7 @@
 <script setup lang="ts">
 import { computed, nextTick, ref, watch } from 'vue'
 import { useTasks } from './tasks.ts'
+import type { Section, Task } from './api.ts'
 import { dateLabel, scopeDate, shortDate, taskDay, type Scope } from './views.ts'
 import ScheduleDialog from './ScheduleDialog.vue'
 import Icon from './Icon.vue'
@@ -9,7 +10,7 @@ import Popup from './Popup.vue'
 
 const props = defineProps<{ navOpen: boolean }>()
 const quickTitle = defineModel<string>('quickTitle', { required: true })
-const emit = defineEmits<{ toggleNav: []; navigate: [scope: Scope]; renameList: [] }>()
+const emit = defineEmits<{ toggleNav: []; navigate: [scope: Scope]; renameList: []; editSection: [listId: string, section?: Section] }>()
 const store = useTasks()
 const orders = [
   ['default', '默认排序', 'defaultOrder'], ['date', '按日期', 'dateOrder'],
@@ -19,6 +20,7 @@ const listArea = ref<HTMLElement>()
 const quick = ref<HTMLInputElement>()
 const schedule = ref<InstanceType<typeof ScheduleDialog>>()
 const pickedDay = ref<string>()
+const pickedSection = ref('')
 const quickDay = computed(() => pickedDay.value ?? scopeDate(store.scope, store.today))
 
 function chooseDay(iso: string) {
@@ -31,9 +33,18 @@ const adding = computed(() => !store.list?.archived &&
   !['search', 'completed', 'abandoned', 'trash', 'notes', 'desktop', 'starred'].includes(store.scope))
 const placeholder = computed(() => `添加${target.value?.kind === 'note' ? '笔记' : '任务'}至“${target.value?.name || '收集箱'}”`)
 const canEditList = computed(() => store.list?.revision && store.list.id !== store.data.inboxId)
+const canAddSection = computed(() => canEditList.value && !store.list?.archived)
+const listSections = computed(() => store.data.sections.filter(section => section.listId === store.list?.id)
+  .sort((a, b) => (a.sortOrder || 0) - (b.sortOrder || 0)))
+
+function editSection(key: string) {
+  if (!store.list) return
+  emit('editSection', store.list.id, store.sections.get(key.slice(8)))
+}
 
 watch(() => store.scope, () => {
   pickedDay.value = undefined
+  pickedSection.value = ''
   folded.value.clear()
   if (listArea.value) listArea.value.scrollTop = 0
 })
@@ -50,7 +61,7 @@ function fold(key: string) {
 async function add() {
   const title = quickTitle.value
   if (!title.trim()) return
-  const added = await store.add(title, target.value?.id, undefined, quickDay.value)
+  const added = await store.add(title, target.value?.id, undefined, quickDay.value, pickedSection.value || undefined)
   if (added) {
     pickedDay.value = undefined
     if (quickTitle.value === title) quickTitle.value = ''
@@ -79,6 +90,45 @@ function step(event: KeyboardEvent) {
     next.click()
   }
 }
+
+const dragged = ref('')
+const sortable = computed(() => store.order === 'default' && (store.scope === 'all' || store.scope.startsWith('list:')))
+
+function canDrag(task: Task) {
+  return sortable.value && !store.writing && !store.conflict && !store.expired && !task.deleted && !task.completed &&
+    task.status !== 'abandoned' && !store.lists.get(task.listId)?.archived
+}
+
+function dragStart(task: Task, event: DragEvent) {
+  if (!canDrag(task)) return event.preventDefault()
+  dragged.value = task.id
+  if (event.dataTransfer) {
+    event.dataTransfer.effectAllowed = 'move'
+    event.dataTransfer.setData('text/plain', task.id)
+  }
+}
+
+function dragOver(task: Task, event: DragEvent) {
+  const source = store.tasks.get(dragged.value)
+  if (!source || source.listId !== task.listId || !canDrag(task)) return
+  event.preventDefault()
+  if (event.dataTransfer) event.dataTransfer.dropEffect = 'move'
+}
+
+async function drop(target: Task, group: Task[], event: DragEvent) {
+  const source = store.tasks.get(dragged.value)
+  dragged.value = ''
+  if (!source || source.listId !== target.listId) return
+  event.preventDefault()
+  if (source.id === target.id) return
+  const ordered = group.map(task => task.id).filter(id => id !== source.id)
+  let index = ordered.indexOf(target.id)
+  const row = event.currentTarget as HTMLElement
+  if (event.clientY > row.getBoundingClientRect().top + row.offsetHeight / 2) ++index
+  ordered.splice(index, 0, source.id)
+  if (ordered.every((id, position) => id === group[position]?.id)) return
+  await store.moveTask(source.id, ordered, `list:${source.listId}`)
+}
 </script>
 
 <template>
@@ -95,7 +145,8 @@ function step(event: KeyboardEvent) {
         </button>
       </Popup>
       <Popup icon="titleMore" label="清单选项">
-          <button v-if="canEditList" @click="emit('renameList')"><Icon name="edit" :size="18" />重命名清单</button>
+          <button v-if="canEditList" @click="emit('renameList')"><Icon name="edit" :size="18" />编辑清单</button>
+          <button v-if="canAddSection" @click="emit('editSection', store.list!.id)"><Icon name="plus" :size="18" />新建分区</button>
           <button v-if="canEditList" @click="archive"><Icon name="archive" :size="18" />{{ store.list?.archived ? '取消归档' : '归档清单' }}</button>
           <button v-if="adding || ['desktop', 'starred'].includes(store.scope)" :aria-pressed="store.showCompleted"
                   @click="store.showCompleted = !store.showCompleted"><Icon :name="store.showCompleted ? 'hideDone' : 'done'" :size="18" />{{ store.showCompleted ? '隐藏已完成' : '显示已完成' }}</button>
@@ -125,6 +176,10 @@ function step(event: KeyboardEvent) {
           <Icon name="calendar" :size="17" />{{ quickDay ? shortDate(quickDay) : '' }}
         </button>
         <button v-if="quickTitle.trim()" class="icon-button" :disabled="!!store.writing" title="添加 (Enter)" aria-label="添加"><Icon name="enter" :size="18" /></button>
+        <select v-if="listSections.length" v-model="pickedSection" class="quick-section" aria-label="新建到分区" @click.stop>
+          <option value="">未分区</option>
+          <option v-for="section in listSections" :key="section.id" :value="section.id">{{ section.name }}</option>
+        </select>
       </form>
 
       <div ref="listArea" class="task-scroll" @keydown.up="step" @keydown.down="step">
@@ -140,11 +195,14 @@ function step(event: KeyboardEvent) {
             <Icon v-if="key === 'starred'" name="pinned" :size="16" />
             <span class="ellipsis">{{ group.name }}</span><small>{{ group.tasks.length }}</small>
           </button>
+          <button v-if="key.startsWith('section:')" class="icon-button section-edit" title="编辑分区" aria-label="编辑分区"
+                  @click="editSection(key)"><Icon name="edit" :size="14" /></button>
           <ul v-if="!folded.has(key)">
             <li v-for="task in group.tasks" :key="task.id" class="task-row" :class="{
                 selected: store.draft?.base.id === task.id, completed: task.completed, child: task.parentId,
-                'has-body': store.showBody && task.body,
-              }">
+                'has-body': store.showBody && task.body, dragging: dragged === task.id,
+              }" :draggable="canDrag(task)" @dragstart="dragStart(task, $event)" @dragend="dragged = ''"
+                 @dragover="dragOver(task, $event)" @drop="drop(task, group.tasks, $event)">
               <TaskCheck :task="task" />
               <button class="task-title" :aria-current="store.draft?.base.id === task.id" @click="store.select(task.id)">
                 <span class="task-copy">

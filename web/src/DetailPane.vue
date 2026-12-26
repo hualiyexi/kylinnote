@@ -14,6 +14,8 @@ const disabled = computed(() => !!store.writing || store.conflict || store.expir
 const readonly = computed(() => store.writing === 'command' || task.value?.deleted || store.expired || reloading.value || archived.value)
 const children = computed(() => store.data.tasks.filter(item => !item.deleted && item.parentId === task.value?.id))
 const parent = computed(() => task.value?.parentId ? store.tasks.get(task.value.parentId) : undefined)
+const sections = computed(() => store.data.sections.filter(section => section.listId === task.value?.listId)
+  .sort((a, b) => (a.sortOrder || 0) - (b.sortOrder || 0)))
 const schedule = ref<InstanceType<typeof ScheduleDialog>>()
 const body = ref<HTMLTextAreaElement>()
 const reloading = ref(false)
@@ -150,6 +152,12 @@ function toggleDeleted() {
   if (!item || (!item.deleted && !window.confirm('将此项移到回收站？'))) return
   void store.change(item, { deleted: !item.deleted })
 }
+
+function changeSection(event: Event) {
+  if (!task.value) return
+  const sectionId = (event.target as HTMLSelectElement).value
+  void store.change(task.value, { sectionId: sectionId || null })
+}
 </script>
 
 <template>
@@ -233,6 +241,11 @@ function toggleDeleted() {
         <p v-if="store.commandError" class="error overlay-error" role="alert">{{ store.commandError }}</p>
       </div>
       <footer class="detail-footer">
+        <select v-if="sections.length" class="section-assignment" :value="task.sectionId || ''" aria-label="所属分区"
+                :disabled="disabled || task.deleted" @change="changeSection">
+          <option value="">未分区</option>
+          <option v-for="section in sections" :key="section.id" :value="section.id">{{ section.name }}</option>
+        </select>
         <span class="text-icon list-name"><Icon :name="task.listId === store.data.inboxId ? 'inbox' : task.kind === 'note' ? 'noteList' : 'list'" :size="16" /><span class="ellipsis">{{ store.lists.get(task.listId)?.name || '收集箱' }}</span></span>
         <span class="spacer"></span>
         <small v-if="store.writing === 'edit'" role="status">正在保存…</small>

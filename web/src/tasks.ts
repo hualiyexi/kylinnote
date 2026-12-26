@@ -1,6 +1,6 @@
 import { computed, ref, shallowRef } from 'vue'
 import { defineStore } from 'pinia'
-import { ApiError, createApi, type Changes, type Snapshot, type Task, type TaskList } from './api.ts'
+import { ApiError, createApi, type AppSettings, type Changes, type Folder, type Section, type Snapshot, type Task, type TaskList } from './api.ts'
 import { localTime, matches, scopeDate, shortDate, taskGroups, viewCounts, viewNames, type Order, type Scope } from './views.ts'
 
 interface Draft {
@@ -9,12 +9,28 @@ interface Draft {
   body: string
 }
 
+interface UndoAction {
+  id: string
+  message: string
+  changes: Changes
+}
+
+function reverseStatus(changes: Changes): { message: string; changes: Changes } | null {
+  if ('completed' in changes) return changes.completed
+    ? { message: '任务已完成', changes: { completed: false } } : null
+  if ('abandoned' in changes) return changes.abandoned
+    ? { message: '任务已放弃', changes: { abandoned: false } } : null
+  if ('deleted' in changes) return changes.deleted
+    ? { message: '已移到回收站', changes: { deleted: false } } : null
+  return null
+}
+
 export const useTasks = defineStore('tasks', () => {
   // Keep the credential out of Pinia state, devtools and error messages.
   let api = createApi('')
   let launchId = ''
   let generation = 0
-  const data = shallowRef<Snapshot>({ tasks: [], lists: [], inboxId: '' })
+  const data = shallowRef<Snapshot>({ tasks: [], lists: [], folders: [], sections: [], inboxId: '' })
   const ready = ref(false)
   const loading = ref(false)
   const expired = ref(false)
@@ -30,7 +46,11 @@ export const useTasks = defineStore('tasks', () => {
   const draft = ref<Draft | null>(null)
   const conflict = ref(false)
   const composing = ref(false)
+  const settings = ref<AppSettings | null>(null)
+  const undo = ref<UndoAction | null>(null)
   const lists = computed(() => new Map(data.value.lists.map(list => [list.id, list])))
+  const folders = computed(() => new Map(data.value.folders.map(folder => [folder.id, folder])))
+  const sections = computed(() => new Map(data.value.sections.map(section => [section.id, section])))
   const tasks = computed(() => new Map(data.value.tasks.map(task => [task.id, task])))
   const list = computed(() => scope.value.startsWith('list:') ? lists.value.get(scope.value.slice(5)) : undefined)
   const heading = computed(() => {
@@ -42,7 +62,7 @@ export const useTasks = defineStore('tasks', () => {
     task, scope.value, lists.value, today.value, showCompleted.value, query.value,
   )))
   const order = ref<Order>('default')
-  const groups = computed(() => taskGroups(visible.value, scope.value, lists.value, today.value, order.value))
+  const groups = computed(() => taskGroups(visible.value, scope.value, lists.value, today.value, order.value, sections.value))
   const current = computed(() => draft.value ? tasks.value.get(draft.value.base.id) : undefined)
   const dirty = computed(() => !!draft.value && (draft.value.title !== draft.value.base.title ||
     draft.value.body !== draft.value.base.body))
@@ -189,10 +209,10 @@ export const useTasks = defineStore('tasks', () => {
     return true
   }
 
-  async function add(title: string, listId?: string, parentId?: string, date?: string) {
+  async function add(title: string, listId?: string, parentId?: string, date?: string, sectionId?: string) {
     if (!title.trim() || !await flush()) return
     const day = (date ?? scopeDate(scope.value, today.value)) || undefined
-    const task = await write('command', () => api.create(title.trim(), listId, parentId, day))
+    const task = await write('command', () => api.create(title.trim(), listId, parentId, day, sectionId))
     if (!task) return
     upsert(task)
     if (!parentId && !visible.value.some(item => item.id === task.id)) {
@@ -204,7 +224,7 @@ export const useTasks = defineStore('tasks', () => {
 
   async function change(task: Task, changes: Changes | { desktopOpen: boolean } |
                         { addReminder: number } | { removeReminder: string } |
-                        { checklist: { text: string } | { id: string; done?: boolean } }) {
+                        { checklist: { text: string } | { id: string; done?: boolean } }, offerUndo = true) {
     if (!await flush()) return false
     const latest = tasks.value.get(task.id)
     if (!latest) return false
@@ -217,17 +237,45 @@ export const useTasks = defineStore('tasks', () => {
     })
     if (!updated) return false
     upsert(updated)
+    if (offerUndo && ('completed' in changes || 'abandoned' in changes || 'deleted' in changes)) {
+      const reverse = reverseStatus(changes)
+      undo.value = reverse ? { id: latest.id, ...reverse } : null
+    }
     if (draft.value?.base.id === task.id) begin('deleted' in changes ? undefined : updated)
     // Completing a repeating task or deleting a parent may update other rows too.
     if ('completed' in changes || 'deleted' in changes) void refresh()
     return true
   }
 
-  async function saveList(request: { name: string; kind: 'task' | 'note' } |
-                          { list: TaskList; changes: { name: string } | { archived: boolean } }) {
+  async function undoLast() {
+    const pending = undo.value
+    if (!pending) return false
+    const task = tasks.value.get(pending.id)
+    if (!task) {
+      undo.value = null
+      return false
+    }
+    const saved = await change(task, pending.changes, false)
+    if (saved && undo.value === pending) undo.value = null
+    return saved
+  }
+
+  async function moveTask(id: string, orderedIds: string[], targetSection: string) {
+    if (!await flush()) return false
+    const saved = await write('command', () => api.drop(id, orderedIds, targetSection))
+    if (!saved) return false
+    data.value = saved
+    reconcile()
+    return true
+  }
+
+  async function saveList(request: { name: string; kind: 'task' | 'note'; folderId?: string; icon?: string; color?: string } |
+                          { list: TaskList; changes: { name?: string; icon?: string; color?: string; folderId?: string } |
+                                                { archived: boolean } }) {
     if (!await flush()) return false
     const saved = await write('command', () => 'list' in request
-      ? api.updateList(request.list, request.changes) : api.createList(request.name, request.kind))
+      ? api.updateList(request.list, request.changes)
+      : api.createList(request.name, request.kind, request))
     if (!saved) return false
     const next = lists.value.has(saved.id)
       ? data.value.lists.map(item => item.id === saved.id ? saved : item)
@@ -238,8 +286,60 @@ export const useTasks = defineStore('tasks', () => {
     return true
   }
 
+  async function saveFolder(request: { name: string; icon: string } | { folder: Folder; changes: { name?: string; icon?: string } }) {
+    if (!await flush()) return false
+    const saved = await write('command', () => 'folder' in request
+      ? api.updateFolder(request.folder, request.changes) : api.createFolder(request.name, request.icon))
+    if (!saved) return false
+    data.value = { ...data.value, folders: folders.value.has(saved.id)
+      ? data.value.folders.map(item => item.id === saved.id ? saved : item) : [...data.value.folders, saved] }
+    return true
+  }
+
+  async function removeFolder(folder: Folder) {
+    if (!await flush()) return false
+    const saved = await write('command', () => api.deleteFolder(folder))
+    if (!saved) return false
+    data.value = saved
+    reconcile()
+    return true
+  }
+
+  async function saveSection(listId: string, name: string, section?: Section) {
+    if (!await flush()) return false
+    const saved = await write('command', () => section ? api.updateSection(section, name) : api.createSection(listId, name))
+    if (!saved) return false
+    data.value = { ...data.value, sections: sections.value.has(saved.id)
+      ? data.value.sections.map(item => item.id === saved.id ? saved : item) : [...data.value.sections, saved] }
+    return true
+  }
+
+  async function removeSection(section: Section) {
+    if (!await flush()) return false
+    const saved = await write('command', () => api.deleteSection(section))
+    if (!saved) return false
+    data.value = saved
+    reconcile()
+    return true
+  }
+
+  async function loadSettings() {
+    const saved = await write('command', () => api.settings())
+    if (!saved) return false
+    settings.value = saved
+    return true
+  }
+
+  async function changeAutostart(enabled: boolean) {
+    const saved = await write('command', () => api.setAutostart(enabled))
+    if (!saved) return false
+    settings.value = saved
+    return true
+  }
+
   return { data, ready, loading, expired, loadError, commandError, saveError, writing, today,
-    scope, query, showCompleted, showBody, draft, conflict, composing, lists, tasks, list, heading,
+    scope, query, showCompleted, showBody, draft, conflict, composing, settings, undo, lists, folders, sections, tasks, list, heading,
     counts, visible, groups, order, current, dirty, isActive, start, refresh, flush, reloadDraft, select, navigate,
-    add, change, saveList }
+    add, change, undoLast, moveTask, saveList, saveFolder, removeFolder, saveSection, removeSection,
+    loadSettings, changeAutostart }
 })

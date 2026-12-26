@@ -13,6 +13,8 @@ export interface Task {
   status?: 'active' | 'completed' | 'abandoned'
   deleted?: boolean
   parentId?: string | null
+  sectionId?: string | null
+  sortOrder?: number
   priority?: number
   allDayDate?: string | null
   effectiveDate?: string | null
@@ -32,18 +34,45 @@ export interface TaskList {
   name: string
   revision?: string
   kind?: Kind
+  folderId?: string | null
+  icon?: string
+  color?: string
+  sortOrder?: number
   archived?: boolean
+}
+
+export interface Folder {
+  id: string
+  name: string
+  revision: string
+  icon?: string
+  sortOrder?: number
+}
+
+export interface Section {
+  id: string
+  listId: string
+  name: string
+  revision: string
+  sortOrder?: number
 }
 
 export interface Snapshot {
   tasks: Task[]
   lists: TaskList[]
+  folders: Folder[]
+  sections: Section[]
   inboxId: string
+}
+
+export interface AppSettings {
+  autostart: boolean
+  autostartWritable: boolean
 }
 
 // Completion and deletion are independent TaskStore commands, never full-record updates.
 export type Edits = Partial<Pick<Task, 'title' | 'body' | 'starred' | 'priority' | 'allDayDate' |
-  'startAtUtcMs' | 'dueAtUtcMs' | 'tags' | 'recurrence'>>
+  'startAtUtcMs' | 'dueAtUtcMs' | 'tags' | 'recurrence' | 'sectionId'>>
 export type Changes =
   | { completed: boolean; deleted?: never; title?: never; body?: never; starred?: never }
   | { deleted: boolean; completed?: never; title?: never; body?: never; starred?: never }
@@ -75,8 +104,30 @@ function isList(value: unknown): value is TaskList {
   return isRecord(value) && typeof value.id === 'string' && typeof value.name === 'string'
 }
 
+function isSettings(value: unknown): value is AppSettings {
+  return isRecord(value) && typeof value.autostart === 'boolean' && typeof value.autostartWritable === 'boolean'
+}
+
+function isFolder(value: unknown): value is Folder {
+  return isRecord(value) && typeof value.id === 'string' && typeof value.name === 'string' &&
+    typeof value.revision === 'string'
+}
+
+function isSection(value: unknown): value is Section {
+  return isRecord(value) && typeof value.id === 'string' && typeof value.listId === 'string' &&
+    typeof value.name === 'string' && typeof value.revision === 'string'
+}
+
 function invalidResponse() {
   return new ApiError(0, '无法读取本机数据，请从托盘重新打开麒麟清单。')
+}
+
+function readSnapshot(result: Record<string, unknown>): Snapshot {
+  const { tasks, lists, folders, sections, inboxId } = result
+  if (!Array.isArray(tasks) || !tasks.every(isTask) || !Array.isArray(lists) || !lists.every(isList) ||
+      !Array.isArray(folders) || !folders.every(isFolder) || !Array.isArray(sections) || !sections.every(isSection) ||
+      typeof inboxId !== 'string') throw invalidResponse()
+  return { tasks, lists, folders, sections, inboxId }
 }
 
 export function createApi(token: string) {
@@ -115,13 +166,10 @@ export function createApi(token: string) {
 
   return {
     async snapshot(): Promise<Snapshot> {
-      const { tasks, lists, inboxId } = await request('GET', 'tasks')
-      if (!Array.isArray(tasks) || !tasks.every(isTask) || typeof inboxId !== 'string' ||
-          !Array.isArray(lists) || !lists.every(isList)) throw invalidResponse()
-      return { tasks, lists, inboxId }
+      return readSnapshot(await request('GET', 'tasks'))
     },
-    create(title: string, listId?: string, parentId?: string, allDayDate?: string) {
-      return write('POST', 'tasks', parentId ? { title, parentId } : { title, listId, allDayDate })
+    create(title: string, listId?: string, parentId?: string, allDayDate?: string, sectionId?: string) {
+      return write('POST', 'tasks', parentId ? { title, parentId } : { title, listId, allDayDate, sectionId })
     },
     patch(task: Task, changes: Changes) {
       return write('PATCH', `tasks/${encodeURIComponent(task.id)}`, {
@@ -144,17 +192,63 @@ export function createApi(token: string) {
     setDesktop(id: string, open: boolean) {
       return write('PUT', `tasks/${encodeURIComponent(id)}/desktop-note`, { open }, id)
     },
-    async createList(name: string, kind: Kind) {
-      const { list } = await request('POST', 'lists', { name, kind })
+    async settings(): Promise<AppSettings> {
+      const { settings } = await request('GET', 'settings')
+      if (!isSettings(settings)) throw invalidResponse()
+      return settings
+    },
+    async setAutostart(autostart: boolean): Promise<AppSettings> {
+      const { settings } = await request('PUT', 'settings', { autostart })
+      if (!isSettings(settings)) throw invalidResponse()
+      return settings
+    },
+    async drop(id: string, orderedIds: string[], targetSection: string): Promise<Snapshot> {
+      return readSnapshot(await request('POST', `tasks/${encodeURIComponent(id)}/drop`, {
+        orderedIds, targetSection, adjustDate: false, adjustPinned: false,
+      }))
+    },
+    async createList(name: string, kind: Kind, appearance: { folderId?: string; icon?: string; color?: string } = {}) {
+      const { list } = await request('POST', 'lists', { name, kind, ...appearance })
       if (!isList(list)) throw invalidResponse()
       return list
     },
-    async updateList(current: TaskList, changes: { name: string } | { archived: boolean }) {
+    async updateList(current: TaskList, changes: { name?: string; icon?: string; color?: string; folderId?: string } |
+                                                { archived: boolean }) {
       const { list } = await request('PATCH', `lists/${encodeURIComponent(current.id)}`, {
         revision: current.revision, ...changes,
       })
       if (!isList(list) || list.id !== current.id) throw invalidResponse()
       return list
+    },
+    async createFolder(name: string, icon: string) {
+      const { folder } = await request('POST', 'folders', { name, icon })
+      if (!isFolder(folder)) throw invalidResponse()
+      return folder
+    },
+    async updateFolder(current: Folder, changes: { name?: string; icon?: string }) {
+      const { folder } = await request('PATCH', `folders/${encodeURIComponent(current.id)}`, {
+        revision: current.revision, ...changes,
+      })
+      if (!isFolder(folder) || folder.id !== current.id) throw invalidResponse()
+      return folder
+    },
+    async deleteFolder(current: Folder): Promise<Snapshot> {
+      return readSnapshot(await request('DELETE', `folders/${encodeURIComponent(current.id)}`, { revision: current.revision }))
+    },
+    async createSection(listId: string, name: string) {
+      const { section } = await request('POST', 'sections', { listId, name })
+      if (!isSection(section)) throw invalidResponse()
+      return section
+    },
+    async updateSection(current: Section, name: string) {
+      const { section } = await request('PATCH', `sections/${encodeURIComponent(current.id)}`, {
+        revision: current.revision, name,
+      })
+      if (!isSection(section) || section.id !== current.id) throw invalidResponse()
+      return section
+    },
+    async deleteSection(current: Section): Promise<Snapshot> {
+      return readSnapshot(await request('DELETE', `sections/${encodeURIComponent(current.id)}`, { revision: current.revision }))
     },
   }
 }

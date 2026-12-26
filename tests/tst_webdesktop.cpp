@@ -119,6 +119,13 @@ private slots:
         };
 
         const QString tasks = QStringLiteral("/api/v1/tasks");
+        const auto isolatedSettings = request("GET", QStringLiteral("/api/v1/settings"), {});
+        QCOMPARE(isolatedSettings.status, 200);
+        const auto preferences = isolatedSettings.body.value("settings").toObject();
+        QVERIFY(!preferences.value("autostart").toBool(true));
+        QVERIFY(!preferences.value("autostartWritable").toBool(true));
+        QCOMPARE(request("PUT", QStringLiteral("/api/v1/settings"), {{"autostart", true}}).status, 409);
+        QCOMPARE(request("PUT", QStringLiteral("/api/v1/settings"), {{"autostart", 1}}).status, 400);
         const QString title = QStringLiteral("核对离线清单");
         const auto created = request("POST", tasks, {{"title", title}});
         QCOMPARE(created.status, 201);

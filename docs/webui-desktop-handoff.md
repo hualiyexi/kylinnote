@@ -115,9 +115,10 @@ Qt 常驻进程 kylinlist (C++14 / Qt 5.12.8)
 
 | 方法 | 路径 | 说明 |
 |---|---|---|
-| GET | `/tasks` | 快照 `{tasks, lists, inboxId}`；任务含 `id,title,body,completed,abandoned,revision(string),listId,desktopOpen,starred,kind,status,deleted,parentId,priority,allDayDate,effectiveDate,startAtUtcMs,dueAtUtcMs,createdAtUtcMs,updatedAtUtcMs,completedAtUtcMs,tags,recurrence,reminders[{id,triggerAtUtcMs,delivered}],checklist[{id,text,done}]` |
+| GET | `/tasks` | 快照 `{tasks, lists, folders, sections, inboxId}`；任务含 `id,title,body,completed,abandoned,revision(string),listId,sectionId,sortOrder,desktopOpen,starred,kind,status,deleted,parentId,priority,allDayDate,effectiveDate,startAtUtcMs,dueAtUtcMs,createdAtUtcMs,updatedAtUtcMs,completedAtUtcMs,tags,recurrence,reminders[{id,triggerAtUtcMs,delivered}],checklist[{id,text,done}]`；清单含 `folderId,icon,color,sortOrder` |
 | POST | `/tasks` | `{title, listId?, allDayDate?}` 或 `{title, parentId}`（子任务继承父清单，不与 listId/allDayDate 混传）；清单 `kind == note` 时调 `store.createNote` |
-| PATCH | `/tasks/{id}` | 普通字段 `{revision, title?, body?, starred?, priority?, tags?, allDayDate?, startAtUtcMs?, dueAtUtcMs?, recurrence?}`；或单独 `{revision, completed}` / `{revision, deleted}` / `{revision, abandoned}` |
+| PATCH | `/tasks/{id}` | 普通字段 `{revision, title?, body?, starred?, priority?, tags?, sectionId?, allDayDate?, startAtUtcMs?, dueAtUtcMs?, recurrence?}`；或单独 `{revision, completed}` / `{revision, deleted}` / `{revision, abandoned}` |
+| POST | `/tasks/{id}/drop` | 原子拖放：`{orderedIds,targetSection,targetDate?,pinned?,detachParent?,adjustDate?,adjustPinned?,targetParentId?}`，复用 `TaskStore::moveEntityForDrop`；当前 Web 界面只开放同清单默认排序，固定 `adjustDate=false, adjustPinned=false` |
 | PUT | `/tasks/{id}/desktop-note` | `{open: bool}`，通过 `KylinListApp` 注入的 `m_desktopHandler` 调 `TaskStore::saveDesktopState` 开关本机原生便签；只有进行中未归档任务可贴桌面 |
 | POST | `/tasks/{id}/reminders` | `{triggerAtUtcMs}`（epoch 毫秒 number）新增一条提醒，返回更新后的 `{task}` |
 | DELETE | `/tasks/{id}/reminders/{reminderId}` | 校验提醒属于该任务后按提醒 UUID 删除，不动同任务其他提醒 |
@@ -125,7 +126,10 @@ Qt 常驻进程 kylinlist (C++14 / Qt 5.12.8)
 | PATCH | `/tasks/{id}/checklist/{itemId}` | `{revision, done}` 勾选/取消检查项 |
 | DELETE | `/tasks/{id}/checklist/{itemId}` | body `{revision}`（JSON）删除指定检查项 |
 | POST | `/lists` | `{name, kind?}`（`task` 或 `note`）新建清单 |
-| PATCH | `/lists/{id}` | `{revision, name}` 重命名或 `{revision, archived}` 归档/取消归档 |
+| PATCH | `/lists/{id}` | `{revision, name?, folderId?, icon?, color?}` 编辑普通清单，或单独 `{revision, archived}` 归档/取消归档 |
+| POST / PATCH / DELETE | `/folders[/{id}]` | 新建/改名及 emoji/删除文件夹；写操作带字符串 `revision`，删除返回完整快照，清单移至顶层且任务保留 |
+| POST / PATCH / DELETE | `/sections[/{id}]` | 新建/改名/删除分区；删除返回完整快照，任务移至未分区且内容保留 |
+| GET / PUT | `/settings` | 读取设置 / `{autostart: boolean}` 修改登录自启；`KylinListApp` 注入平台处理器，隔离运行不读真实自启且拒绝写入 |
 
 **两个容易误解的数据语义（重要）**：
 - 接口和前端字段 `starred` 实际映射的是 `TaskStore` 的 `pinnedAt`（置顶），UI 文案已经统一改为“置顶 / 取消置顶 / 已置顶”，图标用 `pin-task` / `pin-task-section`（`pin-task-section` 是图钉样式）。如果要恢复滴答的“星标/重要”独立语义，需要改模型映射，不要混着叫。
@@ -150,9 +154,9 @@ Qt 常驻进程 kylinlist (C++14 / Qt 5.12.8)
   - 409 冲突不丢草稿，界面显示冲突提示、可查看服务端最新版本并选择放弃重载。
   - 切换任务/视图前 `flush()` 草稿，失败则阻止切换并提示；`beforeunload` 在有脏数据时拦截，`pagehide` 把未提交草稿写入 `sessionStorage` 供同标签页恢复（恢复时若 revision 已变会标冲突而不直接覆盖）。
 - 视图与组件：
-  - `App.vue`：左侧 50px 工具栏（任务、日历、搜索 `Ctrl+K`、笔记）、240px `Sidebar`、中间 `TaskPane` 或 `MonthView`（布尔 `monthOpen` 切换，不改 store 的 scope）、右侧 `DetailPane`（`:key="store.draft?.base.id"` 保证切换任务重置内部状态）、`ListDialog`。快捷键：`Ctrl+S` 保存、`Ctrl+K`/`Ctrl+F` 搜索、`Alt+N` 聚焦快添、`Esc` 关详情/抽屉。注意 **`Ctrl+N` 被浏览器保留新建窗口，Web 端改用 `Alt+N` 并在输入框上标了 `aria-keyshortcuts`**。
-  - `Sidebar.vue`：智能视图（所有、今天、明天、最近 7 天、已置顶、已贴桌面）、收集箱、清单列表（含已归档折叠、新建清单）、底部历史视图（已完成、已放弃、回收站）、底部 78px 迷你周历条（点某天进入 `day:YYYY-MM-DD`）。
-  - `TaskPane.vue`：64px 标题栏（折叠侧栏按钮、标题、排序菜单、更多菜单）、39px 快添栏（带日期选择，回车添加）、分组任务行（40px 高、17px 原生复选框图标、标题、说明图标/重复图标/提醒铃/桌面图标、右侧清单名与日期、悬停显示置顶按钮），上下方向键在行间移动。排序菜单支持默认/日期/优先级/创建时间/标题（**仅前端视图排序，不写回数据库 sortOrder**）。
+  - `App.vue`：左侧 50px 工具栏（任务、日历、搜索 `Ctrl+K`、笔记、底部设置）、240px `Sidebar`、中间 `TaskPane` 或 `MonthView`（布尔 `monthOpen` 切换，不改 store 的 scope）、右侧 `DetailPane`（`:key="store.draft?.base.id"` 保证切换任务重置内部状态）、清单/文件夹/分区/设置对话框与全局撤销 Toast。快捷键：`Ctrl+S` 保存、`Ctrl+K`/`Ctrl+F` 搜索、`Alt+N` 聚焦快添、`Esc` 关详情/抽屉。注意 **`Ctrl+N` 被浏览器保留新建窗口，Web 端改用 `Alt+N` 并在输入框上标了 `aria-keyshortcuts`**。
+  - `Sidebar.vue`：智能视图（所有、今天、明天、最近 7 天、已置顶、已贴桌面）、收集箱、顶层清单与文件夹混合排序/折叠、清单归属和外观（含已归档折叠、新建清单/文件夹）、底部历史视图（已完成、已放弃、回收站）、底部 78px 迷你周历条（点某天进入 `day:YYYY-MM-DD`）。
+  - `TaskPane.vue`：64px 标题栏（折叠侧栏按钮、标题、排序菜单、更多菜单）、39px 快添栏（带日期与可选分区，回车添加）、分组任务行（40px 高、17px 原生复选框图标、标题、说明图标/重复图标/提醒铃/桌面图标、右侧清单名与日期、悬停显示置顶按钮），上下方向键在行间移动。排序菜单支持默认/日期/优先级/创建时间/标题；**默认排序在同清单内可用 HTML5 拖放持久化，其他模式仍仅前端视图排序**。普通清单可新建/编辑分区，快速添加和详情均可分配分区。
   - `DetailPane.vue`：48px 顶栏（关闭按钮窄屏显示、复选框、日期与提醒 chip、提醒铃、信息弹层含创建/修改/完成时间和字数）、父任务链接、标题 input（Enter 聚焦正文）、正文 textarea（支持 `Ctrl+B`/`Ctrl+I`/`Ctrl+Shift+X` 插入 Markdown 标记，底栏“文本格式”菜单有更多标记）、检查项列表与连续回车添加、标签显示、提醒列表（单条删除）、子任务列表与添加、底栏（所属清单、保存状态/保存按钮、文本格式、更多操作：优先级 4 色旗帜、子任务、检查项、放弃/恢复、标签编辑对话框、置顶、贴到桌面、移到回收站/恢复）。
   - `ScheduleDialog.vue` + `DateGrid.vue`：260×540 的日期/提醒弹窗，处理北京时间（`Asia/Shanghai`）转换、全天/起止时间、每天/每周/每月/自定义 RRULE、多提醒增删；不是独立日历页。
   - `MonthView.vue` + `month.ts`：独立月视图（工具栏第二个图标进入），周一至周日 42 格，按 `effectiveDate` 聚合可见任务，日格预览前 2 项，点日期弹窗可查看全部、勾选完成、向收集箱添加当日任务且不改变当前月份，支持方向键移动焦点。
@@ -256,6 +260,14 @@ Qt 常驻进程 kylinlist (C++14 / Qt 5.12.8)
 - Chromium 78 或 Chromium 86 真实浏览器加载本应用（本机测的是新版 Chrome；代码按 `chrome78` target 构建，未做旧浏览器实跑）。本机 `.tools/chrome78-final/` 是之前遗留的 Windows Chrome profile 目录，不是 Chrome 78 可执行文件。
 - 旧麒麟真机的安装器双击、浏览器兼容性、中文输入法（fcitx/ibus 与网页 input）、托盘、X11 窗口层级、飞腾 ARM64 表现。
 
+### 6.5 本次接续新增结果（当前工作区）
+
+- WebUI 新增设置入口与登录自启开关（隔离运行不读/不写真实自启）、完成/放弃/回收站撤销 Toast、同清单默认拖放排序、文件夹与清单外观、分区新建/改名/删除及任务分区分配。默认排序按旧模型先比较 `sortOrder`，再以创建时间倒序和 ID 打破并列。
+- Windows 标准 `build-webui` 已重新全量编译；offscreen CTest 10/10、原生提醒测试、`test_webdesktop`、`test_webtaskapi` 17/17 均通过。Web Node 测试增至 20/20，严格类型检查和 Chrome 78 目标生产构建通过。
+- 隔离 Chrome + 真实 Qt 后端已验收设置隔离状态、文件夹和清单外观、分区、撤销、HTML5 拖放及刷新后的持久顺序；无页面脚本/控制台错误或空图标。此结果仍是本机新版 Chrome，不是 Chromium 78/86 或麒麟真机。
+- 安装器跨版本运行进程检测已改为检查 `versions/` 下全部受管程序（含 ` (deleted)` 后缀），新增旧版本运行时拒绝升级的合成回归；WSL Ubuntu-24.04 合成测试再次通过。Windows 部署和安装测试脚本新增 Web 首页与 JS/CSS 存在性断言，本地全新目录部署冒烟通过。
+- Ubuntu 16.04/20.04 真实构建、Linux Autostart、真实 user-bundle 的 X11 安装/升级/卸载及 CI 仍未运行；本机没有可复用构建镜像，未获授权前没有拉取镜像或安装 apt 包。
+
 ---
 
 ## 7. 还要做什么（缺口、风险与建议顺序）
@@ -275,7 +287,7 @@ Qt 常驻进程 kylinlist (C++14 / Qt 5.12.8)
   - 如果两者都被设为登录自启，后启动的会因单实例锁退出（`SingleInstanceGuard`）并尝试唤醒已有实例，体验混乱。
   - `Settings::autostartInitialized()` 是共享键：若用户先装了 deb 并已落盘，再装 `user-bundle` 时默认自启初始化会被跳过。
   - 当前保守策略：`user-bundle` 不自动开默认自启；安装器有自己的 `X-KylinList-Managed=user-bundle` 自启文件管理逻辑，但需要 Web/原生设置界面给用户一个明确的开关（`Autostart` 类已支持，只缺 UI 开关和策略确认）。
-- **跨版本运行进程检测边界**：`transaction.sh` 检测运行进程用 `[[ $process -ef "$root/current/lib/kylinlist/kylinlist" ]]`（`-ef` 比较 inode）。升级后 `current` 指向新版本目录，如果旧版本进程仍在运行，它的 `/proc/pid/exe` 指向 `versions/<旧版本>/...`，与新的 `current/...` 不再 `-ef`（虽然还有 `/usr/bin/kylinlist` 检查，但不覆盖旧 user-bundle）。建议改为遍历 `$root/versions/` 下所有版本的 ELF 做 `-ef` 比较，或检查 `/proc/*/exe` 前缀是否落在 `$root/versions/` 内（注意 `deleted` 后缀），改完在 `test.sh` 加一条“旧版本仍在运行时拒绝切换/提示退出”的合成测试。
+- **跨版本运行进程检测已修复**：`transaction.sh` 不再只比较切换后的 `current`，而是识别 `/proc/*/exe` 指向 `$root/versions/*/lib/kylinlist/kylinlist` 的进程（兼容 ` (deleted)` 后缀），避免升级后漏掉旧版本进程。`test.sh` 已加入真实 ELF 启动旧版本后拒绝升级的合成回归；真实 Linux user-bundle 的对应流程仍待 CI。
 - **用户安装版更新体验**：当前用户要升级需手动下载新 `user-bundle.tar.gz`、退出程序、双击安装器。后续可以做应用内“检查用户安装版更新”（独立更新清单 URL 或 manifest 中独立可选字段，不破坏旧客户端严格校验）+ 下载后校验 SHA256 + 调起新版安装器。`docs/updates.md` 也要同步说明 `user-bundle` 不走 v1 deb 清单。
 - **真机摆渡与双击实测（用户执行，agent 提供步骤）**：FAT32/exFAT U 盘不保留 Linux 可执行位，直接解压 tar.gz 到 FAT32 分区会丢 `+x`。要在说明里写清：在麒麟本机 ext4 文件系统（如下载目录、桌面所在 home 分区）里用文件管理器右键解压，再从解压目录双击 `安装麒麟清单`；如果解压出来没有执行权限或麒麟安全中心拦截未信任程序，如实记录现象再针对性解决（例如 tar.gz 内再包一层保留权限的安装器、或提供带签名的包格式），不要要求用户长期依赖 `chmod +x` 和终端。
 
@@ -283,10 +295,10 @@ Qt 常驻进程 kylinlist (C++14 / Qt 5.12.8)
 
 对照 `docs/webui-desktop-plan.md` 的“完整交付检查”和旧 Qt 功能，当前 WebUI 只完成了核心任务链路，缺口如下（按建议实施顺序）：
 
-1. **撤销与反馈（Toast + Undo）**：旧 `TaskPanel` 有 `ToastIsland` 支持完成/删除/顺延后的短时撤销（`toastIslandSupportsUndoAndHoverLifetime`、`taskStatusToastRestoresPreviousState`）。Web 端目前只有 `window.confirm` 和错误条，删除/完成没有撤销入口。建议在前端实现轻量 undo（利用 PATCH 反向命令 + revision），不依赖原生窗口。
+1. **撤销与反馈（基础闭环已完成）**：Web 已有全局短时 Toast，悬停暂停计时；完成、放弃和移入回收站后用返回的最新 `revision` 发独立反向命令，成功才关闭提示，失败保留提示并显示错误。重复任务撤销完成继续由 `TaskStore` 处理下一实例。旧 `ToastIsland` 的最终删除仍需等全部迁移完成。
 2. **数据层原子命令的 API 暴露**（`TaskStore` 大多已有现成方法，工作量主要在 HTTP 参数校验、revision/权限语义和前端拖拽交互）：
-   - **手动排序与拖放**：`TaskStore::moveEntityForDrop(sourceId, orderedIds, targetSection, targetDate, ...)`（`TaskStore.h` 约 100-121 行注释写明了契约：支持 `list:<id>`、`pinned`、时间分区等）和 `moveList`。目前网页排序只是内存视图排序，刷新即失效顺序，也不能拖拽调整日期/清单/置顶。需要做 HTML5 drag/drop 或指针拖拽（注意 Chrome 78），调用后端原子落库，并补 `test_webtaskapi` 测试。
-   - **文件夹、分区与清单外观**：`createFolder / renameFolder / deleteFolder / setListFolder / createFolderFromLists / moveList / createSection / renameSection / deleteSection`、清单颜色与 emoji（`ListAppearance` / `Entity` 的 list color/icon 字段）、清单详情编辑（`ListEditorDialog.cpp` 和 `FolderEditorDialog.cpp` 可参考）。左侧导航现在只支持平铺清单 + 归档折叠。
+   - **手动排序与拖放（同清单基础已完成）**：Web 默认排序可拖放并调用 `/tasks/{id}/drop`，后端复用 `TaskStore::moveEntityForDrop` 原子落库，刷新保持顺序，且有 `test_webtaskapi` 与 Web 测试。当前只开放同清单、默认排序，固定不改日期和置顶；时间分区、置顶区、设父/脱离父级以及更多旧拖放落点仍待迁移。
+   - **文件夹、分区与清单外观（基础闭环已完成）**：Web 已支持文件夹新建/改名/删除、清单归属、颜色与 emoji、分区新建/改名/删除及任务分区分配；删除只解除组织关系，不删除任务。`createFolderFromLists`、清单/文件夹拖放排序（`moveList`）及完整旧外观选择器仍待补齐。
    - **自定义智能清单与可见性**：`SmartListSettingsWidget.cpp`、`ViewSpec` 里的过滤/隐藏配置（旧测试 `smartListVisibilityModes`、`hiddenSmartListDoesNotBlockExplicitTaskNavigation`）。至少保证“隐藏某个智能清单入口不妨碍从托盘/提醒深链定位该任务”（`launch.ts` + `tasks.ts` 的 `launchId` 目前会切到 `list:<id>` 或特殊 scope，要测隐藏视图下的深链）。
    - **标签视图**：左导航按标签聚合（`IconData.gen.cpp` 有 `sidebar-tag` 图标）和标签筛选；目前只能在详情里编辑标签文本和全局搜索标签。
    - **移动任务到其他清单 / 转换任务与笔记 / 改变父任务**：`EntityCommands.cpp` 里有任务↔笔记转换、移动清单等组合逻辑（`convertedNoteClosesAndRestoresDesktopProjection` 测试了转换后桌面投影的关闭/恢复），Web API 尚未暴露转换命令。
@@ -296,9 +308,9 @@ Qt 常驻进程 kylinlist (C++14 / Qt 5.12.8)
    - 路线建议：Web 端引入**固定版本、可离线打包、构建期打进 bundle** 的轻量 Markdown 渲染器（需先向用户申请 npm 安装授权，禁用脚本/audit/fund），服务端或前端白名单净化 HTML，CSP 不允许 inline script；若要支持 `#` 内部任务链接或 `[[任务]]` 引用，对应 `EntityPicker.cpp` / `EntityHoverPreview.cpp` 的逻辑做 Web 版弹层。同时**不要给正文存储格式动手术**，必须与原生便签 `MarkdownEditor` 共用同一套 Markdown 文本，否则原生便签会显示乱码标记——这是双端共存期间最容易踩的坑！改 Web 编辑器后必须测“Web 写正文 → 原生便签正常渲染/编辑 → 原生便签保存 → Web 正常显示”双向 round-trip。
    - 附件：数据层有完整 `TaskStore` 附件接口和 `.klb` 附件帧备份（单文件 ≤2MB、SHA-256 校验、缩略图，`AttachmentWidget.cpp` 可参考）。Web API 目前没有附件上传/下载端点（`LocalWebServer` 当前要求写请求 body ≤1MiB 且 `Content-Type` 必须是 `application/json`，**不支持 multipart 上传**——要么新增 JSON base64 小包端点并调大对应限制到 ≥3MB，要么给特定附件路径放开受限二进制 body 并同样校验 Origin+Bearer+revision）。`img-src 'self'` CSP 已允许同源附件 URL，但仍需 Bearer 鉴权或一次性签名 URL（浏览器 `<img>` 标签不会带 `Authorization` 头！这是直接实现 `<img src="/api/...">` 会撞上的坑，建议用 `fetch` 带 Bearer 取 `blob:` 后转 `URL.createObjectURL`，并相应放行 CSP `img-src 'self' blob:`，注意先验证 Chrome 78）。
 4. **活动日志（Activity Log）**：`TaskStore` 有 `m_journal` 活动事件（`exportBackup` 已导出 `m_repository.allEvents`），`ActivityLogDialog.cpp` 是旧展示窗口（在 fixtures 里）。Web API 没有暴露日志查询，需在 API 加分页/按任务过滤的只读接口 + Web 弹层。
-5. **设置、备份恢复、统计、更新在 WebUI 的完整入口**：
-   - 目前这些靠托盘菜单弹原生对话框（`SettingsDialog.cpp` 在 fixtures 里，主程序现在根本没有设置窗口入口！只有更新设置 `openUpdateSettings` 接了 UpdateDialog 内部信号，托盘有统计/备份/恢复/检查更新，**开机自启开关、显示设置、默认图层、主题等普通设置现在在 WebUI 和托盘都摸不到**——这是一个真实的可用性回退，优先补！）。
-   - 建议在 Web 端加“设置”页/对话框：备份导出与覆盖恢复（下载/上传 `.klb` 通过本地 API 调 `TaskStore::exportBackup/importBackup` 到受控临时路径，避免任意路径写，或调原生文件对话框由后端完成并返回结果）、自启开关（调 `Autostart`）、显示偏好、更新检查与设置、使用统计（`StatsService` 本机数据汇总，原生 `StatsDialog` 可参考数据来源）。`StatsDialog`、`UpdateDialog` 本身是原生窗口可以保留作补充，但主界面应能触达。
+5. **设置、备份恢复、统计、更新入口（自启基础已完成，其余待做）**：
+   - Web 功能栏已有“设置”对话框和登录自启开关，后端通过注入的平台处理器调用 `Autostart`；隔离运行不读取真实状态并拒绝修改。路由、前端和隔离保护已测，**未触碰真实 Windows Run 键，Linux Autostart 也尚未实跑**。
+   - 显示偏好、默认便签图层、智能清单可见性、Web 内备份/统计/更新入口仍未完成；统计、备份恢复和检查更新目前继续由托盘原生对话框承载。
 6. **快捷键与可访问性对齐**：对照 `TaskPanel.cpp` 和旧测试（`Space` 完成所选任务、`Enter` 打开详情、方向键导航、搜索框快捷键、`Esc` 层级返回——注意有对话框/菜单打开时 `Esc` 先关浮层不要直接关掉整个详情草稿）。避免拦截浏览器 `Ctrl+N`/`Ctrl+W` 等保留组合键。
 7. **原生便签与小组件 polish**：用户最初还提到便签 UI 需要打磨、桌面小组件要扩展。当前新增了 `TodayWidget`（今日任务小组件，含逾期/置顶/定时、快添、双击打开 Web 详情、跨天刷新，5 项测试通过），便签仍是原有 `NoteWidget`（符合“原生便签保留”的方向）。这部分可在 Web 主面板对齐后按 `AGENTS.md` 原生自绘规则单独迭代。
 

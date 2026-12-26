@@ -60,11 +60,42 @@ TaskList findList(const TaskStore &store, const QString &id)
     return {};
 }
 
+Folder findFolder(const TaskStore &store, const QString &id)
+{
+    for (const Folder &folder : store.folders())
+        if (folder.id == id) return folder;
+    return {};
+}
+
+Section findSection(const TaskStore &store, const QString &id)
+{
+    for (const Section &section : store.sections())
+        if (section.id == id) return section;
+    return {};
+}
+
+QJsonObject folderJson(const Folder &folder)
+{
+    return {{QStringLiteral("id"), folder.id}, {QStringLiteral("name"), folder.name},
+            {QStringLiteral("revision"), QString::number(folder.revision)},
+            {QStringLiteral("icon"), folder.icon}, {QStringLiteral("sortOrder"), folder.sortOrder}};
+}
+
+QJsonObject sectionJson(const Section &section)
+{
+    return {{QStringLiteral("id"), section.id}, {QStringLiteral("listId"), section.listId},
+            {QStringLiteral("name"), section.name}, {QStringLiteral("revision"), QString::number(section.revision)},
+            {QStringLiteral("sortOrder"), section.sortOrder}};
+}
+
 QJsonObject listJson(const TaskList &list)
 {
     return {{QStringLiteral("id"), list.id}, {QStringLiteral("name"), list.name},
             {QStringLiteral("revision"), QString::number(list.revision)},
             {QStringLiteral("kind"), entityKindName(list.kind)},
+            {QStringLiteral("folderId"), list.folderId.isEmpty() ? QJsonValue(QJsonValue::Null) : QJsonValue(list.folderId)},
+            {QStringLiteral("icon"), list.icon}, {QStringLiteral("color"), list.color},
+            {QStringLiteral("sortOrder"), list.sortOrder},
             {QStringLiteral("archived"), list.archivedAtUtcMs > 0}};
 }
 
@@ -102,6 +133,8 @@ QJsonObject taskJson(const TaskStore &store, const Entity &task, qint64 revision
             {QStringLiteral("status"), taskStatusName(task.status)},
             {QStringLiteral("deleted"), task.deleted},
             {QStringLiteral("parentId"), task.parentId.isEmpty() ? QJsonValue(QJsonValue::Null) : QJsonValue(task.parentId)},
+            {QStringLiteral("sectionId"), task.sectionId.isEmpty() ? QJsonValue(QJsonValue::Null) : QJsonValue(task.sectionId)},
+            {QStringLiteral("sortOrder"), task.sortOrder},
             {QStringLiteral("priority"), task.priority},
             {QStringLiteral("allDayDate"), entitycodec::allDayJson(task.allDayDate)},
             {QStringLiteral("effectiveDate"), entitycodec::allDayJson(effectiveDate(task))},
@@ -123,10 +156,13 @@ QJsonObject taskResult(const TaskStore &store, const QString &id)
 QJsonObject snapshot(const TaskStore &store)
 {
     const auto revisions = store.entityRevisions();
-    QJsonArray tasks, lists;
+    QJsonArray tasks, lists, folders, sections;
     for (const Entity &task : store.entities()) tasks.append(taskJson(store, task, revisions.value(task.id)));
     for (const TaskList &list : store.lists()) lists.append(listJson(list));
+    for (const Folder &folder : store.folders()) folders.append(folderJson(folder));
+    for (const Section &section : store.sections()) sections.append(sectionJson(section));
     return {{QStringLiteral("tasks"), tasks}, {QStringLiteral("lists"), lists},
+            {QStringLiteral("folders"), folders}, {QStringLiteral("sections"), sections},
             {QStringLiteral("inboxId"), store.inboxListId()}};
 }
 
@@ -147,7 +183,8 @@ QJsonObject createTask(TaskStore &store, const QJsonObject &body, int *status)
             return failure(status, 409, QStringLiteral("只能在未归档的进行中任务下添加子任务。"));
         id = store.createSubtask(title, parent.id);
     } else {
-        if (!onlyFields(body, {QStringLiteral("title"), QStringLiteral("listId"), QStringLiteral("allDayDate")}))
+        if (!onlyFields(body, {QStringLiteral("title"), QStringLiteral("listId"), QStringLiteral("allDayDate"),
+                QStringLiteral("sectionId")}))
             return failure(status, 400, QStringLiteral("新建任务包含不支持的字段。"));
         const QJsonValue listId = body.value(QStringLiteral("listId"));
         if (!listId.isUndefined() && !isUuid(listId.toString()))
@@ -155,13 +192,22 @@ QJsonObject createTask(TaskStore &store, const QJsonObject &body, int *status)
         const TaskList list = findList(store, listId.toString(store.inboxListId()));
         if (list.id.isEmpty()) return failure(status, 404, QStringLiteral("清单不存在。"));
         if (list.archivedAtUtcMs > 0) return failure(status, 409, QStringLiteral("请先取消清单归档。"));
+        const QString sectionId = body.value(QStringLiteral("sectionId")).toString();
+        if (body.contains(QStringLiteral("sectionId"))
+            && (!body.value(QStringLiteral("sectionId")).isString() || (!sectionId.isEmpty() && !isUuid(sectionId))))
+            return failure(status, 400, QStringLiteral("分区编号无效。"));
+        if (!sectionId.isEmpty()) {
+            const Section section = findSection(store, sectionId);
+            if (section.id.isEmpty() || section.listId != list.id)
+                return failure(status, 404, QStringLiteral("分区不存在或不属于目标清单。"));
+        }
         QDate date;
         if (body.contains(QStringLiteral("allDayDate"))
             && (!entitycodec::readAllDay(body.value(QStringLiteral("allDayDate")), &date, nullptr)
                 || (date.isValid() && list.kind == EntityKind::Note)))
             return failure(status, 400, QStringLiteral("只能为任务指定有效的全天日期。"));
-        id = list.kind == EntityKind::Note ? store.createNote(title, list.id)
-                                           : store.createTask(title, list.id, QString(), QString(), date);
+        id = list.kind == EntityKind::Note ? store.createNote(title, list.id, sectionId)
+                                           : store.createTask(title, list.id, sectionId, QString(), date);
     }
     if (id.isEmpty()) return storeFailure(store, status);
     if (status) *status = 201;
@@ -194,11 +240,11 @@ QString applySchedule(const QJsonObject &body, Entity *draft)
     return {};
 }
 
-QString applyEdits(const QJsonObject &body, Entity *draft)
+QString applyEdits(const TaskStore &store, const QJsonObject &body, Entity *draft)
 {
     if (body.size() < 2 || !onlyFields(body, {QStringLiteral("revision"), QStringLiteral("title"),
             QStringLiteral("body"), QStringLiteral("starred"), QStringLiteral("priority"),
-            QStringLiteral("tags"), QStringLiteral("allDayDate"), QStringLiteral("startAtUtcMs"),
+            QStringLiteral("tags"), QStringLiteral("sectionId"), QStringLiteral("allDayDate"), QStringLiteral("startAtUtcMs"),
             QStringLiteral("dueAtUtcMs"), QStringLiteral("recurrence")}))
         return QStringLiteral("缺少修改内容或包含不支持的字段。");
     if (body.contains(QStringLiteral("title"))) {
@@ -227,6 +273,17 @@ QString applyEdits(const QJsonObject &body, Entity *draft)
         }
     }
     const auto priority = body.value(QStringLiteral("priority"));
+    if (body.contains(QStringLiteral("sectionId"))) {
+        const auto value = body.value(QStringLiteral("sectionId"));
+        const QString sectionId = value.toString();
+        if ((!value.isString() && !value.isNull()) || (!sectionId.isEmpty() && !isUuid(sectionId)))
+            return QStringLiteral("分区编号无效。");
+        if (!sectionId.isEmpty()) {
+            const Section section = findSection(store, sectionId);
+            if (section.id.isEmpty() || section.listId != draft->listId) return QStringLiteral("分区不属于任务所在清单。");
+        }
+        draft->sectionId = sectionId;
+    }
     if (!priority.isUndefined()) {
         qint64 number = 0;
         if (!entitycodec::readInteger(priority, 0, 3, &number)) return QStringLiteral("优先级必须为 0 到 3 的整数。");
@@ -264,7 +321,7 @@ QJsonObject patchTask(TaskStore &store, Entity task, const QJsonObject &body, in
             return failure(status, 409, QStringLiteral("请先撤销完成，再更改放弃状态。"));
         saved = abandoned.toBool() ? store.abandonTask(task.id) : store.setStatus(task.id, TaskStatus::Active);
     } else {
-        const QString message = applyEdits(body, &task);
+        const QString message = applyEdits(store, body, &task);
         if (!message.isEmpty()) return failure(status, 400, message);
         saved = store.saveTask(task);
     }
@@ -332,17 +389,68 @@ QJsonObject changeReminder(TaskStore &store, const Entity &task, const QString &
     return taskResult(store, task.id);
 }
 
+QJsonObject dropTask(TaskStore &store, const QString &id, const QJsonObject &body, int *status)
+{
+    if (!onlyFields(body, {QStringLiteral("orderedIds"), QStringLiteral("targetSection"),
+            QStringLiteral("targetDate"), QStringLiteral("pinned"), QStringLiteral("detachParent"),
+            QStringLiteral("adjustDate"), QStringLiteral("adjustPinned"), QStringLiteral("targetParentId")}))
+        return failure(status, 400, QStringLiteral("拖放请求包含不支持的字段。"));
+    const auto rows = body.value(QStringLiteral("orderedIds"));
+    if (!rows.isArray() || rows.toArray().isEmpty() || rows.toArray().size() > 5000)
+        return failure(status, 400, QStringLiteral("目标段顺序必须包含 1 到 5000 个任务。"));
+    QStringList orderedIds;
+    for (const QJsonValue &row : rows.toArray()) {
+        if (!row.isString() || !isUuid(row.toString()))
+            return failure(status, 400, QStringLiteral("目标段包含无效的任务编号。"));
+        orderedIds.append(row.toString());
+    }
+    const QString section = body.value(QStringLiteral("targetSection")).toString();
+    const bool listSection = section.startsWith(QStringLiteral("list:")) && isUuid(section.mid(5));
+    const bool namedSection = section == QStringLiteral("pinned") || section == QStringLiteral("upcoming")
+        || section == QStringLiteral("undated") || section == QStringLiteral("notes") || TaskDrop::isTimeSection(section);
+    if (!listSection && !namedSection) return failure(status, 400, QStringLiteral("拖放目标分区无效。"));
+    for (const QString &key : {QStringLiteral("pinned"), QStringLiteral("detachParent"),
+             QStringLiteral("adjustDate"), QStringLiteral("adjustPinned")}) {
+        if (body.contains(key) && !body.value(key).isBool())
+            return failure(status, 400, QStringLiteral("拖放开关必须为布尔值。"));
+    }
+    QDate targetDate;
+    if (body.contains(QStringLiteral("targetDate"))
+        && !entitycodec::readAllDay(body.value(QStringLiteral("targetDate")), &targetDate, nullptr))
+        return failure(status, 400, QStringLiteral("拖放目标日期无效。"));
+    const QString parent = body.value(QStringLiteral("targetParentId")).toString();
+    if (body.contains(QStringLiteral("targetParentId"))
+        && (!body.value(QStringLiteral("targetParentId")).isString() || (!parent.isEmpty() && !isUuid(parent))))
+        return failure(status, 400, QStringLiteral("目标父任务编号无效。"));
+    const bool saved = store.moveEntityForDrop(id, orderedIds, section, targetDate,
+        body.value(QStringLiteral("pinned")).toBool(), body.value(QStringLiteral("detachParent")).toBool(),
+        !body.contains(QStringLiteral("adjustDate")) || body.value(QStringLiteral("adjustDate")).toBool(),
+        !body.contains(QStringLiteral("adjustPinned")) || body.value(QStringLiteral("adjustPinned")).toBool(), parent);
+    if (!saved) return failure(status, 409, QStringLiteral("拖放目标已变化或不符合排序规则，请刷新后重试。"));
+    return snapshot(store);
+}
+
 QJsonObject saveList(TaskStore &store, QString id, const QJsonObject &body, int *status)
 {
     const QString name = body.value(QStringLiteral("name")).toString().trimmed();
     if (id.isEmpty()) {
         const QString kind = body.contains(QStringLiteral("kind"))
             ? body.value(QStringLiteral("kind")).toString() : QStringLiteral("task");
-        if (!onlyFields(body, {QStringLiteral("name"), QStringLiteral("kind")})
+        const QString folderId = body.value(QStringLiteral("folderId")).toString();
+        const QString icon = body.value(QStringLiteral("icon")).toString();
+        const QString color = body.value(QStringLiteral("color")).toString();
+        if (!onlyFields(body, {QStringLiteral("name"), QStringLiteral("kind"), QStringLiteral("folderId"),
+                QStringLiteral("icon"), QStringLiteral("color")})
             || !validName(name, kListNameMaxLength)
-            || (kind != QStringLiteral("task") && kind != QStringLiteral("note")))
-            return failure(status, 400, QStringLiteral("清单名称或类型不正确。"));
-        id = store.createList(name, QString(), entityKindFromName(kind));
+            || (kind != QStringLiteral("task") && kind != QStringLiteral("note"))
+            || (body.contains(QStringLiteral("kind")) && !body.value(QStringLiteral("kind")).isString())
+            || (body.contains(QStringLiteral("folderId")) && !body.value(QStringLiteral("folderId")).isString())
+            || (body.contains(QStringLiteral("icon")) && !body.value(QStringLiteral("icon")).isString())
+            || (body.contains(QStringLiteral("color")) && !body.value(QStringLiteral("color")).isString())
+            || (!folderId.isEmpty() && (!isUuid(folderId) || findFolder(store, folderId).id.isEmpty()))
+            || !isValidListIcon(icon) || !isValidListColor(color))
+            return failure(status, 400, QStringLiteral("清单名称、类型、文件夹或外观不正确。"));
+        id = store.createList(name, folderId, entityKindFromName(kind), icon, color);
         if (id.isEmpty()) return storeFailure(store, status);
         if (status) *status = 201;
     } else {
@@ -350,17 +458,100 @@ QJsonObject saveList(TaskStore &store, QString id, const QJsonObject &body, int 
         if (list.id.isEmpty()) return failure(status, 404, QStringLiteral("清单不存在。"));
         const auto error = checkRevision(body, list.revision, status);
         if (!error.isEmpty()) return error;
-        if (list.inbox || body.size() != 2)
-            return failure(status, 400, QStringLiteral("只能为普通清单单独修改名称或归档状态。"));
+        if (list.inbox) return failure(status, 400, QStringLiteral("收集箱不支持外观或归档编辑。"));
         if (body.value(QStringLiteral("archived")).isBool()) {
+            if (body.size() != 2) return failure(status, 400, QStringLiteral("请单独提交清单归档状态。"));
             if (!store.setListArchived(id, body.value(QStringLiteral("archived")).toBool()))
                 return storeFailure(store, status);
-        } else if (validName(name, kListNameMaxLength)) {
-            list.name = name;
+        } else {
+            if (body.size() < 2 || !onlyFields(body, {QStringLiteral("revision"), QStringLiteral("name"),
+                    QStringLiteral("folderId"), QStringLiteral("icon"), QStringLiteral("color")}))
+                return failure(status, 400, QStringLiteral("清单修改包含不支持的字段。"));
+            if (body.contains(QStringLiteral("name"))) {
+                if (!body.value(QStringLiteral("name")).isString() || !validName(name, kListNameMaxLength))
+                    return failure(status, 400, QStringLiteral("清单名称不正确。"));
+                list.name = name;
+            }
+            if (body.contains(QStringLiteral("icon"))) {
+                if (!body.value(QStringLiteral("icon")).isString()) return failure(status, 400, QStringLiteral("清单图标不正确。"));
+                list.icon = body.value(QStringLiteral("icon")).toString();
+            }
+            if (body.contains(QStringLiteral("color"))) {
+                if (!body.value(QStringLiteral("color")).isString()) return failure(status, 400, QStringLiteral("清单颜色不正确。"));
+                list.color = body.value(QStringLiteral("color")).toString();
+            }
+            if (body.contains(QStringLiteral("folderId"))) {
+                if (!body.value(QStringLiteral("folderId")).isString()) return failure(status, 400, QStringLiteral("文件夹编号不正确。"));
+                list.folderId = body.value(QStringLiteral("folderId")).toString();
+            }
+            if ((!list.folderId.isEmpty() && (!isUuid(list.folderId) || findFolder(store, list.folderId).id.isEmpty()))
+                || !isValidListIcon(list.icon) || !isValidListColor(list.color))
+                return failure(status, 400, QStringLiteral("清单文件夹或外观不正确。"));
             if (!store.saveList(list)) return storeFailure(store, status);
-        } else return failure(status, 400, QStringLiteral("清单名称或归档状态无效。"));
+        }
     }
     return {{QStringLiteral("list"), listJson(findList(store, id))}};
+}
+
+QJsonObject saveFolder(TaskStore &store, const QString &id, const QJsonObject &body, int *status)
+{
+    QString name = body.value(QStringLiteral("name")).toString().trimmed();
+    if (id.isEmpty()) {
+        const QString icon = body.value(QStringLiteral("icon")).toString();
+        if (!onlyFields(body, {QStringLiteral("name"), QStringLiteral("icon")})
+            || !validName(name, kListNameMaxLength)
+            || (body.contains(QStringLiteral("icon")) && !body.value(QStringLiteral("icon")).isString())
+            || !isValidListIcon(icon))
+            return failure(status, 400, QStringLiteral("文件夹名称或图标不正确。"));
+        const QString created = store.createFolder(name, icon);
+        if (created.isEmpty()) return storeFailure(store, status);
+        if (status) *status = 201;
+        return {{QStringLiteral("folder"), folderJson(findFolder(store, created))}};
+    }
+    Folder folder = findFolder(store, id);
+    if (folder.id.isEmpty()) return failure(status, 404, QStringLiteral("文件夹不存在。"));
+    const auto error = checkRevision(body, folder.revision, status);
+    if (!error.isEmpty()) return error;
+    if (body.size() < 2 || !onlyFields(body, {QStringLiteral("revision"), QStringLiteral("name"), QStringLiteral("icon")}))
+        return failure(status, 400, QStringLiteral("文件夹修改包含不支持的字段。"));
+    if (body.contains(QStringLiteral("name"))) {
+        if (!body.value(QStringLiteral("name")).isString() || !validName(name, kListNameMaxLength))
+            return failure(status, 400, QStringLiteral("文件夹名称不正确。"));
+        folder.name = name;
+    }
+    if (body.contains(QStringLiteral("icon"))) {
+        if (!body.value(QStringLiteral("icon")).isString()) return failure(status, 400, QStringLiteral("文件夹图标不正确。"));
+        folder.icon = body.value(QStringLiteral("icon")).toString();
+    }
+    if (!isValidListIcon(folder.icon)) return failure(status, 400, QStringLiteral("文件夹图标不正确。"));
+    if (!store.saveFolder(folder)) return storeFailure(store, status);
+    return {{QStringLiteral("folder"), folderJson(findFolder(store, id))}};
+}
+
+QJsonObject saveSection(TaskStore &store, const QString &id, const QJsonObject &body, int *status)
+{
+    const QString name = body.value(QStringLiteral("name")).toString().trimmed();
+    if (id.isEmpty()) {
+        const QString listId = body.value(QStringLiteral("listId")).toString();
+        const TaskList list = findList(store, listId);
+        if (!onlyFields(body, {QStringLiteral("listId"), QStringLiteral("name")})
+            || !isUuid(listId) || list.id.isEmpty() || list.inbox || list.archivedAtUtcMs > 0
+            || !validName(name, kListNameMaxLength))
+            return failure(status, 400, QStringLiteral("分区名称或所属清单不正确。"));
+        const QString created = store.createSection(listId, name);
+        if (created.isEmpty()) return storeFailure(store, status);
+        if (status) *status = 201;
+        return {{QStringLiteral("section"), sectionJson(findSection(store, created))}};
+    }
+    Section section = findSection(store, id);
+    if (section.id.isEmpty()) return failure(status, 404, QStringLiteral("分区不存在。"));
+    const auto error = checkRevision(body, section.revision, status);
+    if (!error.isEmpty()) return error;
+    if (body.size() != 2 || !onlyFields(body, {QStringLiteral("revision"), QStringLiteral("name")})
+        || !body.value(QStringLiteral("name")).isString() || !validName(name, kListNameMaxLength))
+        return failure(status, 400, QStringLiteral("分区名称或版本号不正确。"));
+    if (!store.renameSection(id, name)) return storeFailure(store, status);
+    return {{QStringLiteral("section"), sectionJson(findSection(store, id))}};
 }
 
 } // namespace
@@ -378,6 +569,11 @@ void WebTaskApi::setDesktopHandler(std::function<bool(const QString &, bool)> ha
     m_desktopHandler = std::move(handler);
 }
 
+void WebTaskApi::setSettingsHandler(std::function<QJsonObject(const QByteArray &, const QJsonObject &, int *)> handler)
+{
+    m_settingsHandler = std::move(handler);
+}
+
 QJsonObject WebTaskApi::handle(const QByteArray &method, const QString &path, const QJsonObject &body, int *status)
 {
     if (status) *status = 200;
@@ -391,11 +587,44 @@ QJsonObject WebTaskApi::handle(const QByteArray &method, const QString &path, co
     if (!path.startsWith(prefix)) return notFound();
     const QStringList parts = path.mid(prefix.size()).split(QLatin1Char('/'));
     if (parts.size() > 1 && !isUuid(parts.at(1))) return notFound();
+    if (parts.first() == QStringLiteral("folders")) {
+        if (parts.size() > 2 || (parts.size() == 1 && method != "POST")
+            || (parts.size() == 2 && method != "PATCH" && method != "DELETE")) return wrongMethod();
+        if (parts.size() == 1 || method == "PATCH") return saveFolder(*m_store, parts.value(1), body, status);
+        const Folder folder = findFolder(*m_store, parts.at(1));
+        if (folder.id.isEmpty()) return failure(status, 404, QStringLiteral("文件夹不存在。"));
+        if (body.size() != 1) return failure(status, 400, QStringLiteral("删除文件夹仅接受版本号。"));
+        const auto error = checkRevision(body, folder.revision, status);
+        if (!error.isEmpty()) return error;
+        if (!m_store->deleteFolder(folder.id)) return storeFailure(*m_store, status);
+        return snapshot(*m_store);
+    }
+    if (parts.first() == QStringLiteral("sections")) {
+        if (parts.size() > 2 || (parts.size() == 1 && method != "POST")
+            || (parts.size() == 2 && method != "PATCH" && method != "DELETE")) return wrongMethod();
+        if (parts.size() == 1 || method == "PATCH") return saveSection(*m_store, parts.value(1), body, status);
+        const Section section = findSection(*m_store, parts.at(1));
+        if (section.id.isEmpty()) return failure(status, 404, QStringLiteral("分区不存在。"));
+        if (body.size() != 1) return failure(status, 400, QStringLiteral("删除分区仅接受版本号。"));
+        const auto error = checkRevision(body, section.revision, status);
+        if (!error.isEmpty()) return error;
+        if (!m_store->deleteSection(section.id)) return storeFailure(*m_store, status);
+        return snapshot(*m_store);
+    }
     if (parts.first() == QStringLiteral("lists")) {
         if (parts.size() > 2) return notFound();
         if ((parts.size() == 1 && method != "POST") || (parts.size() == 2 && method != "PATCH"))
             return wrongMethod();
         return saveList(*m_store, parts.value(1), body, status);
+    }
+    if (parts.first() == QStringLiteral("settings")) {
+        if (parts.size() != 1) return notFound();
+        if (method != "GET" && method != "PUT") return wrongMethod();
+        const auto enabled = body.value(QStringLiteral("autostart"));
+        if (method == "PUT" && (body.size() != 1 || !enabled.isBool()))
+            return failure(status, 400, QStringLiteral("请单独提交布尔值形式的开机自启状态。"));
+        if (!m_settingsHandler) return failure(status, 503, QStringLiteral("设置服务暂不可用。"));
+        return m_settingsHandler(method, body, status);
     }
     if (parts.first() != QStringLiteral("tasks")) return notFound();
     if (parts.size() == 1) {
@@ -408,6 +637,11 @@ QJsonObject WebTaskApi::handle(const QByteArray &method, const QString &path, co
     if (parts.size() == 2) {
         if (method != "PATCH") return wrongMethod();
         return patchTask(*m_store, task, body, status);
+    }
+    if (parts.at(2) == QStringLiteral("drop")) {
+        if (parts.size() != 3) return notFound();
+        if (method != "POST") return wrongMethod();
+        return dropTask(*m_store, task.id, body, status);
     }
     const bool checklist = parts.at(2) == QStringLiteral("checklist");
     if (checklist || parts.at(2) == QStringLiteral("reminders")) {

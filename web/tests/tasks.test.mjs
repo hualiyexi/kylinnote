@@ -209,6 +209,97 @@ test('incremental reminder commands preserve sibling reminders and never send an
   assert.deepEqual(store.current.reminders, [b])
 })
 
+test('settings entry reads and saves autostart without rewriting tasks', async t => {
+  const { store, calls, snapshot } = setup(t)
+  await store.start('fixture-only')
+  const revision = snapshot.tasks[0].revision
+  assert.ok(await store.loadSettings())
+  assert.deepEqual(store.settings, { autostart: false, autostartWritable: true })
+  assert.ok(await store.changeAutostart(true))
+  assert.equal(store.settings.autostart, true)
+  assert.deepEqual(calls.slice(-2).map(call => [call.method, call.path, call.body]), [
+    ['GET', '/api/v1/settings', null],
+    ['PUT', '/api/v1/settings', { autostart: true }],
+  ])
+  assert.equal(snapshot.tasks[0].revision, revision)
+})
+
+test('undo reverses completion, abandonment and trash with the latest revision', async t => {
+  const { store, calls } = setup(t)
+  await store.start('fixture-only', 't1')
+  assert.ok(await store.change(store.current, { completed: true }))
+  assert.deepEqual(store.undo, { id: 't1', message: '任务已完成', changes: { completed: false } })
+  await store.change(store.current, { starred: true })
+  const latest = store.current.revision
+  assert.ok(await store.undoLast())
+  assert.equal(store.current.completed, false)
+  assert.equal(store.current.starred, true)
+  assert.deepEqual(calls.filter(call => call.method === 'PATCH').at(-1).body, { completed: false, revision: latest })
+  assert.equal(store.undo, null)
+  assert.ok(await store.change(store.current, { abandoned: true }))
+  assert.equal(store.undo.message, '任务已放弃')
+  assert.ok(await store.undoLast())
+  assert.equal(store.current.abandoned, false)
+  assert.ok(await store.change(store.current, { deleted: true }))
+  assert.equal(store.draft, null)
+  assert.equal(store.undo.message, '已移到回收站')
+  assert.ok(await store.undoLast())
+  assert.equal(store.tasks.get('t1').deleted, false)
+  assert.equal(store.undo, null)
+})
+
+test('manual list drop persists the requested order without changing schedule fields', async t => {
+  const { store, calls, snapshot } = setup(t)
+  snapshot.tasks[0].sortOrder = 0
+  snapshot.tasks[1].sortOrder = 1
+  const before = snapshot.tasks[0].allDayDate
+  await store.start('fixture-only')
+  await store.navigate('list:work')
+  assert.ok(await store.moveTask('t1', ['t2', 't1'], 'list:work'))
+  assert.deepEqual(calls.at(-1).body, {
+    orderedIds: ['t2', 't1'], targetSection: 'list:work', adjustDate: false, adjustPinned: false,
+  })
+  assert.deepEqual(store.groups[0][1].tasks.map(task => task.id), ['t2', 't1'])
+  assert.equal(snapshot.tasks[0].allDayDate, before)
+  assert.equal(snapshot.tasks[0].sortOrder, 1)
+})
+
+test('folders, list appearance and sections share the backend snapshot through deletion', async t => {
+  const { store, calls } = setup(t)
+  await store.start('fixture-only')
+  assert.ok(await store.saveFolder({ name: '项目', icon: '📁' }))
+  const folder = store.data.folders[0]
+  assert.ok(await store.saveList({ name: '新清单', kind: 'task', folderId: folder.id, icon: '🗂', color: '#EC6666' }))
+  assert.equal(store.list.folderId, folder.id)
+  assert.equal(store.list.color, '#EC6666')
+  assert.ok(await store.saveFolder({ folder, changes: { name: '工作', icon: '' } }))
+  assert.equal(store.data.folders[0].name, '工作')
+  assert.ok(await store.saveSection(store.list.id, '阶段一'))
+  const section = store.data.sections[0]
+  const task = await store.add('分区任务', store.list.id, undefined, undefined, section.id)
+  assert.equal(task.sectionId, section.id)
+  assert.deepEqual(calls.at(-1).body, { title: '分区任务', listId: store.list.id, sectionId: section.id })
+  assert.equal(store.groups[0][0], `section:${section.id}`)
+  assert.ok(await store.saveSection(store.list.id, '阶段二', section))
+  assert.equal(store.data.sections[0].name, '阶段二')
+  assert.ok(await store.removeSection(store.data.sections[0]))
+  assert.equal(store.data.sections.length, 0)
+  assert.equal(store.tasks.get(task.id).sectionId, null)
+  assert.ok(await store.removeFolder(store.data.folders[0]))
+  assert.equal(store.data.folders.length, 0)
+  assert.equal(store.lists.get(task.listId).folderId, null)
+  assert.ok(store.tasks.has(task.id))
+})
+
+test('default order follows sortOrder then newest creation before and after reload', async t => {
+  const { store, snapshot } = setup(t)
+  Object.assign(snapshot.tasks[0], { sortOrder: 0, createdAtUtcMs: 1000 })
+  Object.assign(snapshot.tasks[1], { sortOrder: 0, createdAtUtcMs: 2000 })
+  await store.start('fixture-only')
+  await store.navigate('list:work')
+  assert.deepEqual(store.groups[0][1].tasks.map(task => task.id), ['t2', 't1'])
+})
+
 test('date picker starts on Monday, covers 42 days and clamps month ends', () => {
   assert.equal(shiftMonth('2024-01-31', 1), '2024-02-29')
   assert.equal(shiftMonth('2025-01-31', 1), '2025-02-28')

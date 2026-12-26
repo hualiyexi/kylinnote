@@ -33,6 +33,9 @@ private slots:
     void scheduleAndCompletion();
     void trashAndRestore();
     void listsAndSubtasks();
+    void settingsCommands();
+    void dropSortsAtomically();
+    void organizationCommands();
     void reminderOwnershipAndDelivery();
     void checklistCommands();
     void checklistOwnershipAndState();
@@ -342,6 +345,127 @@ void WebTaskApiTests::listsAndSubtasks()
     QCOMPARE(note.value("kind").toString(), QStringLiteral("note"));
     request("PATCH", taskPath(note.value("id").toString()), {{"revision", note.value("revision")}, {"completed", true}});
     QCOMPARE(m_status, 400);
+}
+
+void WebTaskApiTests::settingsCommands()
+{
+    const QString path = QStringLiteral("/api/v1/settings");
+    request("GET", path);
+    QCOMPARE(m_status, 503);
+    request("POST", path);
+    QCOMPARE(m_status, 405);
+    for (const auto &body : {QJsonObject{{"autostart", 1}}, QJsonObject{{"autostart", true}, {"extra", 1}}}) {
+        request("PUT", path, body);
+        QCOMPARE(m_status, 400);
+    }
+    bool installed = false;
+    int calls = 0;
+    m_api->setSettingsHandler([&](const QByteArray &method, const QJsonObject &body, int *status) -> QJsonObject {
+        ++calls;
+        if (QThread::currentThread() != m_store->thread()) {
+            *status = 500;
+            return QJsonObject{{"error", "wrong thread"}};
+        }
+        if (method == "PUT") installed = body.value("autostart").toBool();
+        *status = 200;
+        const QJsonObject settings{{"autostart", installed}, {"autostartWritable", true}};
+        return QJsonObject{{"settings", settings}};
+    });
+    const auto initial = request("GET", path).value("settings").toObject();
+    QCOMPARE(m_status, 200);
+    QVERIFY(!initial.value("autostart").toBool(true));
+    QVERIFY(initial.value("autostartWritable").toBool());
+    const auto enabled = request("PUT", path, {{"autostart", true}}).value("settings").toObject();
+    QCOMPARE(m_status, 200);
+    QVERIFY(enabled.value("autostart").toBool());
+    QVERIFY(installed);
+    QCOMPARE(calls, 2);
+    request("PUT", path + QStringLiteral("/autostart"), {{"autostart", false}});
+    QCOMPARE(m_status, 404);
+    QCOMPARE(calls, 2);
+}
+
+void WebTaskApiTests::dropSortsAtomically()
+{
+    const QString listId = m_store->createList(QStringLiteral("拖动清单"));
+    const QString otherList = m_store->createList(QStringLiteral("其他清单"));
+    const QString a = m_store->createTask(QStringLiteral("甲"), listId);
+    const QString b = m_store->createTask(QStringLiteral("乙"), listId);
+    const QString c = m_store->createTask(QStringLiteral("丙"), listId);
+    const QString foreign = m_store->createTask(QStringLiteral("外部"), otherList);
+    const QString path = taskPath(a) + QStringLiteral("/drop");
+    request("GET", path);
+    QCOMPARE(m_status, 405);
+    request("POST", path, {});
+    QCOMPARE(m_status, 400);
+    request("POST", path, {{"orderedIds", QJsonArray{a}}, {"targetSection", "unknown"}});
+    QCOMPARE(m_status, 400);
+    const QJsonObject order{{"orderedIds", QJsonArray{b, a, c}}, {"targetSection", QStringLiteral("list:") + listId},
+        {"targetDate", QJsonValue()}, {"adjustDate", false}, {"adjustPinned", false}};
+    const auto result = request("POST", path, order);
+    QCOMPARE(m_status, 200);
+    QVERIFY(result.value("tasks").isArray());
+    QCOMPARE(m_store->entity(b).sortOrder, 0);
+    QCOMPARE(m_store->entity(a).sortOrder, 1);
+    QCOMPARE(m_store->entity(c).sortOrder, 2);
+    QVERIFY(m_store->load());
+    QCOMPARE(m_store->entity(a).sortOrder, 1);
+    const auto revisionBefore = m_store->entityRevisions();
+    request("POST", path, {{"orderedIds", QJsonArray{a, foreign}}, {"targetSection", QStringLiteral("list:") + listId},
+        {"adjustDate", false}, {"adjustPinned", false}});
+    QCOMPARE(m_status, 409);
+    QCOMPARE(m_store->entityRevisions(), revisionBefore);
+    request("POST", path, {{"orderedIds", QJsonArray{b, c}}, {"targetSection", QStringLiteral("list:") + listId},
+        {"adjustDate", false}, {"adjustPinned", false}});
+    QCOMPARE(m_status, 409);
+    QCOMPARE(m_store->entityRevisions(), revisionBefore);
+}
+
+void WebTaskApiTests::organizationCommands()
+{
+    const auto initial = request("GET", tasks);
+    QVERIFY(initial.value("folders").isArray() && initial.value("sections").isArray());
+    const auto folder = request("POST", QStringLiteral("/api/v1/folders"),
+        {{"name", QStringLiteral("  项目  ")}, {"icon", QStringLiteral("📁")}}).value("folder").toObject();
+    QCOMPARE(m_status, 201);
+    QCOMPARE(folder.value("name").toString(), QStringLiteral("项目"));
+    const QString folderId = folder.value("id").toString();
+    const auto renamedFolder = request("PATCH", QStringLiteral("/api/v1/folders/") + folderId,
+        {{"revision", folder.value("revision")}, {"name", "工作"}}).value("folder").toObject();
+    QCOMPARE(m_status, 200);
+    QCOMPARE(renamedFolder.value("name").toString(), QStringLiteral("工作"));
+    const auto list = request("POST", lists, {{"name", "清单"}, {"folderId", folderId},
+        {"icon", "🗂"}, {"color", "#A0b1C2"}}).value("list").toObject();
+    QCOMPARE(m_status, 201);
+    QCOMPARE(list.value("folderId").toString(), folderId);
+    QCOMPARE(list.value("color").toString(), QStringLiteral("#A0b1C2"));
+    const QString listId = list.value("id").toString();
+    const auto section = request("POST", QStringLiteral("/api/v1/sections"),
+        {{"listId", listId}, {"name", "阶段一"}}).value("section").toObject();
+    QCOMPARE(m_status, 201);
+    const QString sectionId = section.value("id").toString();
+    const auto task = request("POST", tasks, {{"title", "分区任务"}, {"listId", listId}}).value("task").toObject();
+    QCOMPARE(m_status, 201);
+    const auto assigned = request("PATCH", taskPath(task.value("id").toString()),
+        {{"revision", task.value("revision")}, {"sectionId", sectionId}}).value("task").toObject();
+    QCOMPARE(m_status, 200);
+    QCOMPARE(assigned.value("sectionId").toString(), sectionId);
+    const auto renamedSection = request("PATCH", QStringLiteral("/api/v1/sections/") + sectionId,
+        {{"revision", section.value("revision")}, {"name", "阶段二"}}).value("section").toObject();
+    QCOMPARE(m_status, 200);
+    QCOMPARE(renamedSection.value("name").toString(), QStringLiteral("阶段二"));
+    request("DELETE", QStringLiteral("/api/v1/sections/") + sectionId,
+            {{"revision", renamedSection.value("revision")}});
+    QCOMPARE(m_status, 200);
+    QVERIFY(m_store->entity(task.value("id").toString()).sectionId.isEmpty());
+    request("DELETE", QStringLiteral("/api/v1/folders/") + folderId, {{"revision", folder.value("revision")}});
+    QCOMPARE(m_status, 409);
+    const auto remaining = request("DELETE", QStringLiteral("/api/v1/folders/") + folderId,
+        {{"revision", renamedFolder.value("revision")}});
+    QCOMPARE(m_status, 200);
+    QVERIFY(remaining.value("folders").toArray().isEmpty());
+    QVERIFY(m_store->entity(task.value("id").toString()).id.size() > 0);
+    for (const TaskList &row : m_store->lists()) if (row.id == listId) QVERIFY(row.folderId.isEmpty());
 }
 
 void WebTaskApiTests::reminderOwnershipAndDelivery()

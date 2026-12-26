@@ -1,4 +1,4 @@
-import type { Snapshot, Task, TaskList } from './api.ts'
+import type { Section, Snapshot, Task, TaskList } from './api.ts'
 
 export const viewNames = {
   all: '所有', today: '今天', tomorrow: '明天', week: '最近 7 天',
@@ -111,7 +111,7 @@ interface Group {
 export type Order = 'default' | 'date' | 'priority' | 'created' | 'title'
 
 export function taskGroups(tasks: Task[], scope: Scope, lists: Map<string, TaskList>, today: string,
-                           order: Order = 'default') {
+                           order: Order = 'default', sections: Map<string, Section> = new Map()) {
   const groups = new Map<string, Group>()
   const history = scope === 'completed' || scope === 'abandoned' || scope === 'trash'
   const pinned: Task[] = []
@@ -127,7 +127,10 @@ export function taskGroups(tasks: Task[], scope: Scope, lists: Map<string, TaskL
     }
     let key: string = scope
     let name = ''
-    if (scope === 'all') {
+    if (scope.startsWith('list:') && task.sectionId && sections.has(task.sectionId)) {
+      key = `section:${task.sectionId}`
+      name = sections.get(task.sectionId)!.name
+    } else if (scope === 'all') {
       key = `list:${task.listId}`
       name = lists.get(task.listId)?.name || '收集箱'
     } else if (scope === 'week' || scope === 'today') {
@@ -140,6 +143,11 @@ export function taskGroups(tasks: Task[], scope: Scope, lists: Map<string, TaskL
   }
   const result = [...groups]
   if (scope === 'week' || scope === 'today') result.sort(([a], [b]) => a.localeCompare(b))
+  if (scope.startsWith('list:')) {
+    const rank = (key: string) => key.startsWith('section:')
+      ? (sections.get(key.slice(8))?.sortOrder ?? Number.MAX_SAFE_INTEGER) + 1 : 0
+    result.sort(([a], [b]) => rank(a) - rank(b))
+  }
   if (pinned.length) result.unshift(['starred', { name: '已置顶', tasks: pinned }])
   if (done.length) result.push(['completed', { name: '已完成', tasks: done }])
   if (order !== 'default') {
@@ -151,6 +159,11 @@ export function taskGroups(tasks: Task[], scope: Scope, lists: Map<string, TaskL
       if (!first || !second) return Number(!first) - Number(!second)
       return first.localeCompare(second) ||
         (a.dueAtUtcMs ?? a.startAtUtcMs ?? 0) - (b.dueAtUtcMs ?? b.startAtUtcMs ?? 0)
+    })
+  } else {
+    for (const [, group] of result) group.tasks.sort((a, b) => {
+      const manual = (a.sortOrder || 0) - (b.sortOrder || 0)
+      return manual || (b.createdAtUtcMs || 0) - (a.createdAtUtcMs || 0) || a.id.localeCompare(b.id)
     })
   }
   return result

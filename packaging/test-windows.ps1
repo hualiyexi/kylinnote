@@ -28,6 +28,15 @@ try {
     if ($Setup.ExitCode -ne 0) { throw "Installer failed: $($Setup.ExitCode)" }
     $App = Join-Path $InstallDir 'kylinlist.exe'
     if (-not (Test-Path -LiteralPath $App)) { throw 'Installed application missing' }
+    $WebRoot = Join-Path $InstallDir 'web'
+    if (-not (Test-Path -LiteralPath (Join-Path $WebRoot 'index.html') -PathType Leaf)) {
+        throw 'Installed application is missing web/index.html'
+    }
+    foreach ($Extension in @('js', 'css')) {
+        $Asset = Get-ChildItem -LiteralPath (Join-Path $WebRoot 'assets') -Filter "*.$Extension" -File |
+            Select-Object -First 1
+        if (-not $Asset) { throw "Installed application is missing web/assets/*.$Extension" }
+    }
     $env:PATH = "$env:SystemRoot\System32;$env:SystemRoot"
     $PowerShell = Join-Path $env:SystemRoot 'System32/WindowsPowerShell/v1.0/powershell.exe'
     & $PowerShell -NoProfile -ExecutionPolicy Bypass -File (Join-Path $PSScriptRoot 'windows/Smoke.ps1') `

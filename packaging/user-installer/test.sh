@@ -140,6 +140,17 @@ rm -- "$scratch/tools/mv"
 [[ $(readlink -- "$current") == "$previous" ]] && cmp -s "$menu" "$scratch/old-menu" || fail 'broken rollback'
 releases=("$root"/versions/*)
 [[ ${#releases[@]} == 1 ]] || fail 'failed update left an unpublished release'
+# A previous release must still block installation after current switches away
+# from it. Use a real ELF because /proc/<pid>/exe names the interpreter for scripts.
+(
+    old_executable="$root/$previous/lib/kylinlist/kylinlist"
+    cp -- /bin/sleep "$old_executable"
+    payload_manifest "$root/$previous" > "$root/$previous/.kylinlist-files"
+    "$old_executable" 30 &
+    running_pid=$!
+    trap 'kill "$running_pid" 2>/dev/null || true; wait "$running_pid" 2>/dev/null || true' EXIT
+    reject '仍在运行' transaction "$second" install
+)
 transaction "$second" install
 [[ $(readlink -- "$current") == versions/1.10.0-* && -x $root/$previous/bin/kylinlist ]] || fail 'numeric upgrade or retention'
 reject '较旧' transaction "$first" install

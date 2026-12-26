@@ -104,12 +104,20 @@ version_of() {
 }
 
 check_stopped() {
-    local process
+    local process target
     for process in /proc/[0-9]*/exe; do
-        if [[ $process -ef /usr/bin/kylinlist || $process -ef /usr/lib/kylinlist/kylinlist || \
-              $process -ef "$root/current/lib/kylinlist/kylinlist" ]]; then
+        if [[ $process -ef /usr/bin/kylinlist || $process -ef /usr/lib/kylinlist/kylinlist ]]; then
             fail '麒麟清单仍在运行。请先保存工作并从托盘退出，再重试。'
         fi
+        # /proc resolves current to its versioned inode. Check every managed
+        # release so an old process cannot disappear from the check after an
+        # upgrade switches current. The suffix appears if a file was unlinked.
+        target="$(readlink -- "$process" 2>/dev/null || true)"
+        target="${target% (deleted)}"
+        case $target in
+            "$root"/versions/*/lib/kylinlist/kylinlist)
+                fail '麒麟清单仍在运行。请先保存工作并从托盘退出，再重试。';;
+        esac
     done
 }
 
