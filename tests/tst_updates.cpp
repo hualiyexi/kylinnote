@@ -112,6 +112,16 @@ updates::InstallIdentity makeIdentity(const QString &version)
     return identity;
 }
 
+QByteArray installInfoJson(const QString &variant)
+{
+    return QStringLiteral(
+        "{\"product\":\"kylinlist\",\"platform\":\"%1\",\"version\":\"%2\","
+        "\"arch\":\"%3\",\"variant\":\"%4\"}")
+        .arg(updates::currentBuildPlatform(), QStringLiteral(KYLINLIST_VERSION),
+             updates::currentBuildArch(), variant)
+        .toUtf8();
+}
+
 QString artifactSuffix()
 {
     return updates::currentBuildPlatform() == QStringLiteral("linux")
@@ -219,6 +229,8 @@ private slots:
     void manifestTargetSelection();
     void identityParsing();
     void identityReadFromOverride();
+    void identityUserBundlePrefix();
+    void serviceUserBundleDisabled();
     void pendingEvaluation();
     void postponeDecision();
     void verifyInstallerFileChecks();
@@ -553,6 +565,13 @@ void UpdatesTest::fullReleaseManifestParses()
         QVERIFY(artifact);
         QVERIFY(artifact->path.endsWith(target.second));
     }
+    QVERIFY(!manifest.findArtifact(QStringLiteral("linux"), QStringLiteral("arm64"),
+                                   QStringLiteral("user-bundle")));
+    // 本机认识用户安装身份不代表 v1 清单可以混入用户安装包。
+    QByteArray unsupported = json;
+    unsupported.replace("bundled-qt", "user-bundle");
+    QVERIFY(updates::parseManifest(unsupported, &error).artifacts.isEmpty());
+    QVERIFY(!error.isEmpty());
 }
 
 void UpdatesTest::manifestTargetSelection()
@@ -603,6 +622,12 @@ void UpdatesTest::identityParsing()
         jsonFor(QStringLiteral("kylinlist"), updates::currentBuildPlatform(), buildVersion,
                 arch, QStringLiteral("bundle")), &error).isValid());
     QVERIFY(!updates::parseInstallInfoJson(QByteArrayLiteral("{"), &error).isValid());
+    const bool linuxBuild = updates::currentBuildPlatform() == QStringLiteral("linux");
+    const QString otherVariant = linuxBuild ? QStringLiteral("bundled-qt") : QStringLiteral("portable");
+    QVERIFY(updates::parseInstallInfoJson(installInfoJson(otherVariant), &error).isValid());
+    const QString userVariant = QStringLiteral("user-bundle");
+    QCOMPARE(updates::parseInstallInfoJson(installInfoJson(userVariant), &error).isValid(), linuxBuild);
+    QCOMPARE(updates::currentBuildVariantChoices().contains(userVariant), linuxBuild);
 }
 
 void UpdatesTest::identityReadFromOverride()
@@ -615,12 +640,7 @@ void UpdatesTest::identityReadFromOverride()
 
     const QString variant = updates::currentBuildPlatform() == QStringLiteral("linux")
         ? QStringLiteral("system-qt") : QStringLiteral("setup");
-    const QByteArray json = QStringLiteral(
-        "{\"product\":\"kylinlist\",\"platform\":\"%1\",\"version\":\"%2\","
-        "\"arch\":\"%3\",\"variant\":\"%4\"}")
-        .arg(updates::currentBuildPlatform(), QStringLiteral(KYLINLIST_VERSION),
-             updates::currentBuildArch(), variant)
-        .toUtf8();
+    const QByteArray json = installInfoJson(variant);
     const QString path = m_dir->path() + QStringLiteral("/install-info.json");
     QFile file(path);
     QVERIFY(file.open(QIODevice::WriteOnly));
@@ -628,6 +648,90 @@ void UpdatesTest::identityReadFromOverride()
     file.close();
     qputenv("KYLINLIST_UPDATE_INSTALL_INFO_PATH", path.toUtf8());
     QVERIFY2(updates::readInstallIdentity(&error).isValid(), qPrintable(error));
+}
+
+void UpdatesTest::identityUserBundlePrefix()
+{
+#ifdef Q_OS_LINUX
+    const QString prefix = m_dir->path() + QStringLiteral("/versions/1");
+    const QString current = m_dir->path() + QStringLiteral("/current");
+    const QString lib = prefix + QStringLiteral("/lib/kylinlist");
+    const QString share = prefix + QStringLiteral("/share/kylinlist");
+    const QString info = share + QStringLiteral("/install-info.json");
+    QVERIFY(QDir().mkpath(lib));
+    QVERIFY(QDir().mkpath(share));
+    QVERIFY(QFile::link(prefix, current));
+    auto write = [](const QString &path, const QByteArray &bytes) {
+        QFile file(path);
+        return file.open(QIODevice::WriteOnly) && file.write(bytes) == bytes.size();
+    };
+    QVERIFY(write(lib + QStringLiteral("/kylinlist"), QByteArrayLiteral("stub")));
+    QString error;
+    const auto read = [&]() {
+        return updates::readInstallIdentityForExecutable(
+            current + QStringLiteral("/lib/kylinlist/kylinlist"), &error);
+    };
+
+    // 即使程序旁和测试覆盖路径有同版本 deb 身份，也不能在缺失或损坏时回退。
+    const QString decoy = lib + QStringLiteral("/install-info.json");
+    QVERIFY(write(decoy, installInfoJson(QStringLiteral("bundled-qt"))));
+    qputenv("KYLINLIST_UPDATE_INSTALL_INFO_PATH", decoy.toUtf8());
+    QVERIFY(!read().isValid());
+    QVERIFY(!error.isEmpty());
+    QVERIFY(write(info, QByteArrayLiteral("{")));
+    QVERIFY(!read().isValid());
+    QVERIFY(write(info, installInfoJson(QStringLiteral("system-qt"))));
+    QVERIFY(!read().isValid());
+    QVERIFY(write(info, installInfoJson(QStringLiteral("bundled-qt"))));
+    QVERIFY(!read().isValid());
+
+    qputenv("KYLINLIST_UPDATE_INSTALL_INFO_PATH", "");
+    const QByteArray user = installInfoJson(QStringLiteral("user-bundle"));
+    QVERIFY(write(info, user));
+    const auto identity = read();
+    QVERIFY2(identity.isValid(), qPrintable(error));
+    QVERIFY(identity.isUserBundle());
+    QVERIFY(error.isEmpty());
+    // 允许 current 指向实际版本，但身份文件本身不能指向别的版本目录。
+    const QString other = m_dir->path() + QStringLiteral("/other.json");
+    QVERIFY(write(other, user));
+    QVERIFY(QFile::remove(info));
+    QVERIFY(QFile::link(other, info));
+    QVERIFY(!read().isValid());
+#else
+    QSKIP("仅 Linux 安装使用版本前缀和符号链接");
+#endif
+}
+
+void UpdatesTest::serviceUserBundleDisabled()
+{
+    auto identity = makeIdentity(QStringLiteral("1.0.0"));
+    identity.platform = QStringLiteral("linux");
+    identity.variant = QStringLiteral("user-bundle");
+    updates::UpdateService service(identity);
+    QVERIFY(service.identityValid());
+    QCOMPARE(service.installVariant(), identity.variant);
+    QTcpServer server;
+    QVERIFY(server.listen(QHostAddress::LocalHost, 0));
+    QSignalSpy connections(&server, &QTcpServer::newConnection);
+    QSignalSpy results(&service, &updates::UpdateService::checkFinished);
+    service.setBaseUrl(QStringLiteral("http://127.0.0.1:%1").arg(server.serverPort()));
+    QVERIFY(!service.enabled());
+    QVERIFY(service.errorText().contains(QStringLiteral("离线安装器")));
+    service.setAutomaticCheckTiming(0, 20);
+    service.startAutomaticChecks();
+    service.checkNow();
+    service.download();
+    QTest::qWait(80);
+    QCOMPARE(connections.size(), 0);
+    QCOMPARE(results.size(), 1);
+    QCOMPARE(results.first().at(0).toBool(), false);
+    QCOMPARE(results.first().at(1).toString(), service.errorText());
+    QCOMPARE(results.first().at(2).toBool(), false);
+    QCOMPARE(service.state(), updates::UpdateService::State::Disabled);
+    QVERIFY(!service.targetArtifact());
+    QVERIFY(service.verifiedFilePath().isEmpty());
+    QVERIFY(!QDir(m_dir->path() + QStringLiteral("/updates/cache")).exists());
 }
 
 void UpdatesTest::pendingEvaluation()

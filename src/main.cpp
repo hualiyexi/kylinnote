@@ -100,7 +100,8 @@ int main(int argc, char* argv[]) {
     }
     kl::KylinListApp application;
     QString error;
-    if (!application.init(&error, parser.isSet(QStringLiteral("background")), isolatedRun)) {
+    const bool hidden = parser.isSet(QStringLiteral("background")) || parser.isSet(QStringLiteral("smoke-test"));
+    if (!application.init(&error, hidden, isolatedRun)) {
         if (parser.isSet(QStringLiteral("smoke-test")))
             std::fprintf(stderr, "Startup failed: %s\n", qPrintable(error));
         else

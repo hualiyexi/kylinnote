@@ -2,7 +2,9 @@
 
 [![build](https://github.com/hualiyexi/kylinnote/actions/workflows/build.yml/badge.svg)](https://github.com/hualiyexi/kylinnote/actions/workflows/build.yml)
 
-面向离线办公环境的个人任务与清单软件。统一管理任务、子任务、时间与多提醒，支持将需要关注的任务贴到桌面。桌面便签只是任务的展示方式，不是独立的数据对象。采用原生 Qt Widgets，不依赖浏览器、账号或云服务。
+面向离线办公环境的个人任务与清单软件。统一管理任务、子任务、时间与多提醒，支持将需要关注的任务贴到桌面。桌面便签只是任务的展示方式，不是独立的数据对象。不需要账号或云服务。
+
+> **WebUI 开发分支，尚未发布**：主面板由系统浏览器打开，网页资源随程序离线安装；Qt 常驻进程管理 SQLite、托盘、独立便签、今日小组件和置顶提醒。关闭网页不等于退出程序。下方功能说明、快捷键、截图及下载表针对原发布版，不代表 WebUI 已全部迁移。参见[交付检查](docs/webui-desktop-plan.md)和[构建步骤](docs/building.md)。
 
 主要目标是 **银河麒麟 V10 系列 / 飞腾 FT-2000 / ARM64**，Windows x64 用于开发预览。Linux 系统 Qt 小包固定在 **Ubuntu 20.04**（glibc 2.31）构建；兼容旧版麒麟的 bundle 固定在 **Ubuntu 16.04**（glibc 2.23、Python 3.5.x 用户态一档）从源码构建 Qt 5.12.8，两端均使用 **Qt 5.12.8**。更名前的系统 Qt 小包已在麒麟 SP1 2503 x86_64 虚拟机实测可用；当前 KylinList 新库版本及飞腾 ARM64 真机仍待用户试用。已确认的环境与日常做法见[兼容性基线](docs/kylin-development-workflow.md)。
 
@@ -37,10 +39,11 @@
 | 旧版麒麟 ARM64 / 缺少 Qt 的离线机 | `kylinlist_<版本>_arm64_bundle.deb` | 携带 Qt、SQLite/xcb/SVG 与输入法插件，约 18 MB；`sudo apt install ./文件名.deb` 或依赖已齐时 `sudo dpkg -i 文件名.deb` |
 | 麒麟 x86_64（较新系统，已装兼容 Qt） | `kylinlist_<版本>_amd64.deb` | 复用系统 Qt；`sudo apt install ./文件名.deb` |
 | 旧版麒麟 x86_64 / 缺少 Qt 的离线机 | `kylinlist_<版本>_amd64_bundle.deb` | 携带 Qt 及插件，约 18 MB；`sudo apt install ./文件名.deb` 或依赖已齐时 `sudo dpkg -i 文件名.deb` |
+| 旧版麒麟 ARM64 / amd64（WebUI 分支，待实测） | `kylinlist_<版本>_<架构>_user-bundle.tar.gz` | 自带 Qt 与用户级图形安装器；保权解压后双击“安装麒麟清单”，装到 `~/.local/opt/kylinlist/`，不用 root |
 | Windows x64 | `KylinList-<版本>-Windows-x64-Setup.exe` | 当前用户安装到 `%LOCALAPPDATA%\Programs\KylinList`，无需目标机器另装 Qt |
 | Windows x64 | `KylinList-<版本>-Windows-x64.zip` | 解压到可写目录运行 `kylinlist.exe` |
 
-Linux CI 分别在原生 ARM64、amd64 runner 的 Ubuntu 20.04 容器中构建，每个架构检查普通包与 bundle；Windows CI 生成安装版和便携版。Artifacts 名称分别为 `kylinlist-linux-arm64`、`kylinlist-linux-amd64`、`kylinlist-windows-x64`。固定构建基线后，日常开发沿用现有测试即可。飞腾真机的启动、中文输入和托盘等表现由用户实际试用确认；自带 Qt 的 bundle 仍需系统已有的 glibc、驱动和基础图形库。
+Linux CI 在原生 ARM64、amd64 runner 上分别使用 Ubuntu 20.04 和 16.04 容器构建系统 Qt 小包和 bundle；Windows CI 生成安装版和便携版。Artifacts 名称分别为 `kylinlist-linux-arm64`、`kylinlist-linux-amd64`、`kylinlist-windows-x64`。固定构建基线后，日常开发沿用现有测试即可。飞腾真机的启动、中文输入和托盘等表现由用户实际试用确认；自带 Qt 的 bundle 仍需系统已有的 glibc、驱动和基础图形库。
 
 完整构建、打包和复现方式见 [构建文档](docs/building.md)。
 
@@ -72,8 +75,10 @@ src/
   domain/       任务、清单、重复规则、多提醒和序列化约定
   db/           本地 schema、事务仓储和数据完整性
   app/          TaskStore 业务操作、ReminderScheduler 提醒调度、窗口装配
-  ui/           任务面板、模型/委托、详情编辑器、Markdown、桌面便签
+  ui/           原生便签、小组件、提醒和共享图标；旧面板暂供回归测试
+  localweb/     回环 HTTP 服务、离线资源和会话校验
   platform/     登录自启、单实例唤醒、屏幕适配和可选平台能力
+web/            Vue 3 / TypeScript 任务主面板及前端测试
 third_party/    固定版本的 MD4C 及许可证
 packaging/      Linux / Windows 打包与隔离运行验证
 tests/          核心与原生界面集成测试
@@ -81,7 +86,7 @@ tests/          核心与原生界面集成测试
 
 没有把 SQL 放进窗口，也没有让每个便签维护一份独立任务。详情编辑器只回写实际编辑的字段；窗口位置、提醒去重和业务状态通过同一个 TaskStore 进入仓储。多条相关操作在 SQLite 事务中一同提交。
 
-推送到 `main`、创建 PR 或手动运行工作流，可执行 Linux ARM64、Linux amd64 和 Windows x64 的 CI。原生 UI 测试由 QtTest 驱动，不使用 WebView；今后若加入网页界面，其测试应继续遵循 Chromium 78 兼容基线。
+推送到 `main`、创建 PR 或手动运行工作流，可执行 Linux ARM64、Linux amd64 和 Windows x64 的 CI。原生 UI 测试由 QtTest 驱动，不使用 WebView；系统浏览器主界面以 Chromium 78 为兼容目标，构建成功不等于旧浏览器实测通过。
 
 进一步说明：
 

@@ -33,6 +33,17 @@ jobs:
         with:
           persist-credentials: false
 
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22.23.4'
+      - name: Test and compile offline WebUI
+        working-directory: web
+        shell: bash
+        run: |
+          npm ci --ignore-scripts --no-audit --no-fund
+          npm test
+          npm run build
+
       - name: Parse release version from CMakeLists.txt
         id: release-version
         run: |
@@ -94,6 +105,14 @@ jobs:
             -v "$PWD":/src:ro -w /src kylinlist-legacy-runtime:test \
             bash packaging/test-bundle.sh "${bundles[0]}"
 
+      - name: Offline user install, upgrade and uninstall without root or system Qt
+        run: |
+          installers=(dist/kylinlist_*_${{ matrix.arch }}_user-bundle.tar.gz)
+          test "${#installers[@]}" -eq 1
+          docker run --rm --platform linux/${{ matrix.arch }} --user 1000:1000 --network none \
+            -v "$PWD":/src:ro -w /src kylinlist-legacy-runtime:test \
+            bash packaging/user-installer/test.sh "${installers[0]}"
+
       - name: Prepare clean forward-compatibility runtime image (Ubuntu 20.04)
         run: |
           bundles=(dist/kylinlist_*_${{ matrix.arch }}_bundle.deb)
@@ -116,7 +135,10 @@ jobs:
         uses: actions/upload-artifact@v7.0.2
         with:
           name: kylinlist-linux-${{ matrix.arch }}
-          path: dist/*.deb
+          path: |
+            dist/*.deb
+            dist/*_user-bundle.tar.gz
+            dist/*_user-bundle.tar.gz.sha256
           if-no-files-found: error
           retention-days: 14
 
@@ -131,6 +153,17 @@ jobs:
       - uses: actions/checkout@v7.0.1
         with:
           persist-credentials: false
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22.23.4'
+      - name: Test and compile offline WebUI
+        working-directory: web
+        shell: bash
+        run: |
+          npm ci --ignore-scripts --no-audit --no-fund
+          npm test
+          npm run build
 
       - name: Parse release version from CMakeLists.txt
         id: release-version
@@ -258,4 +291,4 @@ jobs:
           RELEASE_TAG: ${{ github.ref_name }}
         # Explicit globs keep the raw windows-update-artifacts.json sidecar out
         # of the release assets while adding the kylinlist-update-bundle.zip.
-        run: gh release create "$RELEASE_TAG" dist/*.deb dist/*.zip dist/*-Setup.exe --verify-tag --generate-notes
+        run: gh release create "$RELEASE_TAG" dist/*.deb dist/*.zip dist/*-Setup.exe dist/*_user-bundle.tar.gz dist/*_user-bundle.tar.gz.sha256 --verify-tag --generate-notes

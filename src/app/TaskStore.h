@@ -8,6 +8,7 @@
 #include "UsageStatistics.h"
 
 #include <QDate>
+#include <QHash>
 #include <QObject>
 #include <QSet>
 #include <QSqlDatabase>
@@ -24,13 +25,15 @@ public:
     bool load(QString *error = nullptr);
 
     QVector<Entity> entities() const;
+    QHash<QString, qint64> entityRevisions() const;
     QVector<TaskGroup> groups() const;
     QVector<TaskList> lists() const;
     QVector<Folder> folders() const;
     QVector<Section> sections() const;
     Entity entity(const QString &id) const;
     QString createTask(const QString &title, const QString &listId = QString(),
-                       const QString &sectionId = QString(), const QString &parentId = QString());
+                       const QString &sectionId = QString(), const QString &parentId = QString(),
+                       const QDate &allDayDate = QDate());
     // 在 parentId 下创建子任务：父项必须是存在、未删除、active 的任务。
     // 子任务继承 listId/sectionId/allDayDate/startAt/dueAt/timeZone（时间视图立即可见），
     // 不继承置顶、提醒、重复与完成状态；sortOrder 为同级末尾 max+1。

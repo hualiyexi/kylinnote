@@ -4,7 +4,15 @@
 #include "../platform/InstanceChannel.h"
 #include "../ui/ReminderPopup.h"
 #include "../ui/StatsDialog.h"
-#include "../ui/TaskPanel.h"
+#include "../ui/TodayWidget.h"
+#include "../localweb/LocalWebServer.h"
+#include "../platform/ScreenFit.h"
+#include "WebTaskApi.h"
+#include <QDesktopServices>
+#include <QFileDialog>
+#include <QMessageBox>
+#include <QProcess>
+#include <QProcessEnvironment>
 #include "../ui/UpdateDialog.h"
 #include "NoteManager.h"
 #include "ReminderScheduler.h"
@@ -58,16 +66,34 @@ bool KylinListApp::init(QString* error, bool startHidden, bool isolatedRun) {
     if (!m_store->load(error))
         return false;
     m_notes = new NoteManager(m_store, this);
-    m_panel = new TaskPanel(m_store);
-    m_panel->setWindowIcon(TrayController::trayIcon());
+    if (!startWeb(error)) return false;
     m_tray = new TrayController(m_notes, this);
-    connect(m_tray, &TrayController::panelRequested, this, [this]() { m_panel->showTask(); });
-    connect(m_tray, &TrayController::newTaskRequested, m_panel, &TaskPanel::focusQuickAdd);
-    connect(m_tray, &TrayController::taskRequested, m_panel, &TaskPanel::showTask);
+    const auto locate = [this](const QString& id) { openTask(id); };
+    connect(m_tray, &TrayController::panelRequested, this, [this]() { openTask(); });
+    connect(m_tray, &TrayController::newTaskRequested, this, [this]() { openTask({}, true); });
+    connect(m_tray, &TrayController::taskRequested, this, locate);
     connect(m_tray, &TrayController::quitRequested, this, &KylinListApp::requestQuit);
-    connect(m_panel, &TaskPanel::quitRequested, this, &KylinListApp::requestQuit);
-    connect(m_panel, &TaskPanel::importBackupRequested, this, &KylinListApp::importBackup);
-    connect(m_notes, &NoteManager::taskOpenRequested, m_panel, &TaskPanel::showTask);
+    connect(m_tray, &TrayController::todayRequested, this, &KylinListApp::showToday);
+    connect(m_tray, &TrayController::statsRequested, this, &KylinListApp::openStats);
+    connect(m_tray, &TrayController::updateRequested, this, &KylinListApp::openUpdateCheck);
+    connect(m_tray, &TrayController::backupRequested, this, [this]() {
+        const QString path = QFileDialog::getSaveFileName(nullptr, QStringLiteral("导出备份"),
+            QStringLiteral("kylinlist.klb"), QStringLiteral("麒麟清单备份 (*.klb)"));
+        if (path.isEmpty()) return;
+        if (!m_notes->flushAll() || !m_store->exportBackup(path))
+            QMessageBox::warning(nullptr, QStringLiteral("备份失败"), m_store->lastError());
+        else m_tray->notifyInfo(QStringLiteral("备份已导出"));
+    });
+    connect(m_tray, &TrayController::restoreRequested, this, [this]() {
+        const QString path = QFileDialog::getOpenFileName(nullptr, QStringLiteral("覆盖恢复"),
+            QString(), QStringLiteral("麒麟清单备份 (*.klb)"));
+        if (path.isEmpty()) return;
+        if (QMessageBox::warning(nullptr, QStringLiteral("确认覆盖恢复"),
+                QStringLiteral("将用备份替换所有本地数据。请先保存并关闭网页中的草稿。此操作无法撤销，是否继续？"),
+                QMessageBox::Yes | QMessageBox::No, QMessageBox::No) == QMessageBox::Yes)
+            importBackup(path);
+    });
+    connect(m_notes, &NoteManager::taskOpenRequested, this, locate);
     connect(m_store, &TaskStore::errorOccurred, m_tray, &TrayController::notify);
     m_tray->show();
     m_notes->restoreAll();
@@ -75,7 +101,7 @@ bool KylinListApp::init(QString* error, bool startHidden, bool isolatedRun) {
     QString ipcError;
     if (!m_channel->listen(&ipcError))
         qWarning() << "Instance channel:" << ipcError;
-    connect(m_channel, &InstanceChannel::showAllRequested, this, [this]() { m_panel->showTask(); });
+    connect(m_channel, &InstanceChannel::showAllRequested, this, [this]() { openTask(); });
     connect(m_channel, &InstanceChannel::newNoteRequested, this, [this]() { m_notes->createNote(); });
 #ifdef KYLINLIST_HAVE_DBUS
     m_dbus = new DbusAdapter(m_notes, this);
@@ -107,13 +133,78 @@ bool KylinListApp::init(QString* error, bool startHidden, bool isolatedRun) {
     QTimer::singleShot(500, m_reminders, &ReminderScheduler::start);
     setupUpdates();
     setupStats();
-    if (!startHidden || !QSystemTrayIcon::isSystemTrayAvailable())
-        m_panel->showTask();
+    if (!startHidden || (!m_isolatedRun && !QSystemTrayIcon::isSystemTrayAvailable()))
+        openTask();
     connect(qApp, &QCoreApplication::aboutToQuit, this, &KylinListApp::shutdown);
     if (!m_isolatedRun)
         initializeDefaultAutostart();
     return true;
 }
+bool KylinListApp::startWeb(QString* error) {
+    const QDir binary(QCoreApplication::applicationDirPath());
+    QString root = binary.filePath(QStringLiteral("web"));
+#ifdef Q_OS_LINUX
+    if (!QFileInfo::exists(root + QStringLiteral("/index.html"))) {
+        const bool bundle = binary.dirName() == QStringLiteral("kylinlist");
+        root = binary.absoluteFilePath(bundle ? QStringLiteral("../../share/kylinlist/web")
+                                              : QStringLiteral("../share/kylinlist/web"));
+    }
+#endif
+    m_web = new LocalWebServer(this);
+    if (!m_web->start(root, error)) return false;
+    auto* api = new WebTaskApi(m_store, m_web);
+    api->setDesktopHandler([this](const QString& id, bool open) {
+        const Entity task = m_store->entity(id);
+        if (task.id.isEmpty()) return false;
+        const DesktopNote note = m_store->desktopNote(id);
+        if (note.id.isEmpty() && !open) return true;
+        return m_store->saveDesktopState(id, task.color,
+            task.geometry.isValid() ? task.geometry : ScreenFit::defaultGeometry(m_notes->count()),
+            task.zOrder, note.id.isEmpty() ? Settings::instance().defaultLayer() : task.layer, open);
+    });
+    m_web->setHandler([this, api](const QByteArray& method, const QString& path,
+                                  const QJsonObject& body, int* status) {
+        if (m_restoring || m_shutdown || m_updateBusy || (method != "GET" && !m_notes->flushAll())) {
+            *status = 409;
+            return QJsonObject{{QStringLiteral("error"), QStringLiteral("请等待当前操作完成，检查便签是否已保存后重试。")}};
+        }
+        return api->handle(method, path, body, status);
+    });
+    return true;
+}
+
+void KylinListApp::openTask(const QString& id, bool quickAdd) {
+    if (!m_web || m_shutdown) return;
+    QUrl url = m_web->launchUrl(id);
+    if (quickAdd) url.setFragment(url.fragment() + QStringLiteral("&quick=1"));
+#ifdef Q_OS_LINUX
+    // Don't let the bundle's Qt, xcb or input plugins leak into the desktop browser.
+    QProcess opener;
+    QProcessEnvironment env = QProcessEnvironment::systemEnvironment();
+    for (const char* key : {"LD_LIBRARY_PATH", "QT_PLUGIN_PATH", "QT_QPA_PLATFORM_PLUGIN_PATH", "QT_QPA_PLATFORM"})
+        env.remove(QString::fromLatin1(key));
+    opener.setProcessEnvironment(env);
+    opener.setProgram(QStringLiteral("xdg-open"));
+    opener.setArguments({url.toString(QUrl::FullyEncoded)});
+    const bool launched = opener.startDetached();
+#else
+    const bool launched = QDesktopServices::openUrl(url);
+#endif
+    if (!launched)
+        QMessageBox::warning(nullptr, QStringLiteral("无法打开麒麟清单"),
+                             QStringLiteral("请检查默认浏览器设置，再从托盘打开任务。"));
+}
+
+void KylinListApp::showToday() {
+    if (!m_today) {
+        m_today = new TodayWidget(m_store);
+        connect(m_today, &TodayWidget::taskOpenRequested, this, [this](const QString& id) { openTask(id); });
+    }
+    m_today->showNormal();
+    m_today->raise();
+    m_today->activateWindow();
+}
+
 void KylinListApp::showReminder(QString entityId, QString reminderId) {
     const Entity task = m_store->entity(entityId);
     if (task.id.isEmpty() || task.kind != EntityKind::Task || task.deleted || task.status != TaskStatus::Active
@@ -137,14 +228,14 @@ void KylinListApp::showReminder(QString entityId, QString reminderId) {
     connect(popup, &QObject::destroyed, this, [this, key, popup]() {
         if (m_popups.value(key) == popup) m_popups.remove(key);
     });
-    connect(popup, &ReminderPopup::openRequested, m_panel, &TaskPanel::showTask);
+    connect(popup, &ReminderPopup::openRequested, this, [this](const QString& id) { openTask(id); });
     connect(popup, &ReminderPopup::snoozeRequested, this,
             [this, popup](QString, QString reminderId, int minutes) {
                 if (m_reminders->snoozeReminder(reminderId, minutes))
                     popup->close();
             });
     connect(popup, &ReminderPopup::completeRequested, this, [this, popup](QString entityId) {
-        if (m_panel->flush() && m_store->setCompleted(entityId, true))
+        if (m_notes->flushAll() && m_store->setCompleted(entityId, true))
             popup->close();
     });
     popup->show();
@@ -152,31 +243,32 @@ void KylinListApp::showReminder(QString entityId, QString reminderId) {
     QApplication::alert(popup, 10000);
 }
 bool KylinListApp::importBackup(const QString& path) {
-    if (m_restoring || m_shutdown || !m_store || !m_panel || !m_notes || !m_reminders) return false;
-    if (!m_panel->flush() || !m_notes->flushAll() || !m_store->endAllSessions()) return false;
+    if (m_restoring || m_shutdown || !m_store || !m_notes || !m_reminders) return false;
+    if (!m_notes->flushAll() || !m_store->endAllSessions()) return false;
     m_restoring = true; m_reminders->stop();
     const auto popups = m_popups;
     for (const auto& popup : popups) if (popup) popup->close();
     m_popups.clear();
-    m_panel->setRestoreFrozen(true); m_notes->setRestoreFrozen(true);
+    m_notes->setRestoreFrozen(true);
     if (!m_store->importBackup(path)) {
         const QString failure = m_store->lastError();
-        m_panel->setRestoreFrozen(false); m_notes->setRestoreFrozen(false); m_reminders->start();
+        m_notes->setRestoreFrozen(false); m_reminders->start();
         m_tray->notify(QStringLiteral("恢复失败，本机数据与附件未改变：") + failure);
         m_restoring = false; return false;
     }
+    // A restored row can have the same ID and revision as a pre-restore draft.
+    m_web->rotateSession();
     const int restoredCount = m_store->entities().size();
     m_notes->closeAllForRestore(); m_notes->setRestoreFrozen(false);
-    m_panel->resetAfterRestore(); m_reminders->reset(); m_reminders->start();
+    m_reminders->reset(); m_reminders->start();
     m_tray->notify(QStringLiteral("覆盖恢复完成：%1 个任务与笔记，旧数据已被替换。").arg(restoredCount));
     m_restoring = false; return true;
 }
 bool KylinListApp::prepareForExit() {
     if (m_restoring || m_shutdown) return false;
-    if ((m_panel && !m_panel->flush()) || (m_notes && !m_notes->flushAll())
+    if ((m_notes && !m_notes->flushAll())
         || (m_store && !m_store->endAllSessions())) {
-        if (m_panel)
-            m_panel->showTask();
+        if (m_tray) m_tray->notify(QStringLiteral("保存失败，请检查便签后再退出。"));
         return false;
     }
     return true;
@@ -194,9 +286,7 @@ void KylinListApp::setupUpdates() {
     m_updateService->setBaseUrl(Settings::instance().updateBaseUrl());
     connect(m_updateService, &updates::UpdateService::checkFinished,
             this, &KylinListApp::handleCheckFinished);
-    connect(m_panel, &TaskPanel::updateCheckRequested, this, &KylinListApp::openUpdateCheck);
-    connect(m_panel, &TaskPanel::updateSettingsRequested, this, &KylinListApp::openUpdateSettings);
-    if (m_updateService->enabled() && m_updateService->identityValid()
+    if (!m_isolatedRun && m_updateService->enabled() && m_updateService->identityValid()
         && Settings::instance().updateAutoCheckEnabled()) {
         m_updateService->startAutomaticChecks();
     }
@@ -205,14 +295,13 @@ void KylinListApp::setupUpdates() {
 void KylinListApp::setupStats() {
     m_statsService = new StatsService(m_store, this);
     m_statsService->setBaseUrl(Settings::instance().updateBaseUrl());
-    connect(m_panel, &TaskPanel::statsRequested, this, &KylinListApp::openStats);
     // 隔离运行仍可在统计页查看本机数据，但绝不自动向默认生产地址发测试数据。
     if (!m_isolatedRun && m_statsService->enabled())
         m_statsService->startAutomaticReports();
 }
 UpdateDialog* KylinListApp::ensureUpdateDialog() {
     if (m_updateDialog) return m_updateDialog.data();
-    m_updateDialog = new UpdateDialog(m_updateService, m_panel);
+    m_updateDialog = new UpdateDialog(m_updateService, nullptr);
     connect(m_updateDialog, &UpdateDialog::installRequested,
             this, &KylinListApp::requestUpdateInstall);
     connect(m_updateDialog, &UpdateDialog::settingsRequested,
@@ -234,7 +323,7 @@ void KylinListApp::openUpdateCheck() {
 void KylinListApp::openUpdateSettings() {
     if (!m_updateService) return;
     Settings& settings = Settings::instance();
-    UpdateSettingsDialog dialog(settings.updateBaseUrl(), settings.updateAutoCheckEnabled(), m_panel);
+    UpdateSettingsDialog dialog(settings.updateBaseUrl(), settings.updateAutoCheckEnabled(), nullptr);
     if (dialog.exec() != QDialog::Accepted) return;
     settings.setUpdateBaseUrl(dialog.baseUrl());
     settings.setUpdateAutoCheckEnabled(dialog.autoCheckEnabled());
@@ -245,22 +334,22 @@ void KylinListApp::openUpdateSettings() {
         if (!m_isolatedRun && m_statsService->enabled())
             m_statsService->startAutomaticReports();
     }
-    if (m_updateService->enabled() && m_updateService->identityValid()
+    if (!m_isolatedRun && m_updateService->enabled() && m_updateService->identityValid()
         && dialog.autoCheckEnabled()) {
         m_updateService->startAutomaticChecks();
     } else {
         m_updateService->stopAutomaticChecks();
     }
     if (m_updateDialog) m_updateDialog->refresh();
-    if (m_panel)
-        m_panel->showUpdateNotice(m_updateService->enabled()
+    if (m_tray)
+        m_tray->notifyInfo(m_updateService->enabled()
                                       ? QStringLiteral("更新服务器设置已保存。")
                                       : QStringLiteral("已停用更新检查与统计上报。"));
 }
 void KylinListApp::openStats() {
     if (!m_store) return;
     if (!m_statsDialog)
-        m_statsDialog = new StatsDialog(m_store, m_panel);
+        m_statsDialog = new StatsDialog(m_store, nullptr);
     m_statsDialog->show();
     m_statsDialog->raise();
     m_statsDialog->activateWindow();
@@ -310,16 +399,15 @@ void KylinListApp::requestUpdateInstall(const QString& filePath) {
     if (!artifact || m_updateService->verifiedFilePath() != filePath) return;
     m_updateBusy = true;
     const auto bail = [this](const QString& message) {
-        if (m_panel) m_panel->showUpdateNotice(message);
+        if (m_tray) m_tray->notify(message);
         m_updateBusy = false;
     };
-    // 1) 快速添加、检查项等未提交草稿不属于 flush() 保存范围，先要求用户处理。
-    QString draftWhat;
-    if (m_panel && m_panel->hasUncommittedDrafts(&draftWhat)) {
-        bail(draftWhat + QStringLiteral("，请先提交或清空后再安装更新。"));
+    if (QMessageBox::question(m_updateDialog, QStringLiteral("安装更新"),
+            QStringLiteral("请先保存网页中的草稿并关闭页面。确认退出并安装更新？"),
+            QMessageBox::Yes | QMessageBox::No, QMessageBox::No) != QMessageBox::Yes) {
+        m_updateBusy = false;
         return;
     }
-    // 2) 与普通退出相同的保存准入：详情页、便签、编辑会话全部落盘。
     if (!prepareForExit()) {
         bail(QStringLiteral("部分内容尚未保存成功，本次暂不安装更新。"));
         return;
@@ -362,7 +450,9 @@ void KylinListApp::requestUpdateInstall(const QString& filePath) {
 void KylinListApp::evaluatePendingInstall() {
     Settings& settings = Settings::instance();
     const Settings::PendingInstall pending = settings.pendingInstall();
-    if (!pending.valid) return;
+    if (!pending.valid || !m_updateService->identityValid()
+        || pending.platform != updates::currentBuildPlatform() || pending.arch != updates::currentBuildArch()
+        || pending.variant != m_updateService->installVariant()) return;
     const QString appVersion = QStringLiteral(KYLINLIST_VERSION);
     switch (updates::evaluatePendingInstall(appVersion, pending.version)) {
     case updates::PendingOutcome::Completed: {
@@ -376,8 +466,7 @@ void KylinListApp::evaluatePendingInstall() {
             QFile::remove(cached);
         }
         const QString text = QStringLiteral("已成功更新到 %1。").arg(pending.version);
-        if (m_panel && m_panel->isVisible()) m_panel->showUpdateNotice(text);
-        else if (m_tray) m_tray->notifyInfo(text);
+        if (m_tray) m_tray->notifyInfo(text);
         break;
     }
     case updates::PendingOutcome::Superseded:
@@ -387,8 +476,7 @@ void KylinListApp::evaluatePendingInstall() {
     case updates::PendingOutcome::StillPending: {
         const QString text = QStringLiteral("上次的 %1 更新尚未完成，可从「备份与设置 ▸ 检查更新」重试。")
                                  .arg(pending.version);
-        if (m_panel && m_panel->isVisible()) m_panel->showUpdateNotice(text);
-        else if (m_tray) m_tray->notifyInfo(text);
+        if (m_tray) m_tray->notifyInfo(text);
         break;
     }
     case updates::PendingOutcome::None:
@@ -433,8 +521,8 @@ void KylinListApp::shutdown() {
         m_reminders->stop();
     if (m_statsService)
         m_statsService->stopAutomaticReports();
-    if (m_panel)
-        m_panel->flush();
+    delete m_web;
+    m_web = nullptr;
     if (m_notes)
         m_notes->flushAll();
     if (m_store)
@@ -446,8 +534,9 @@ void KylinListApp::shutdown() {
         if (popup)
             delete popup.data();
     m_popups.clear();
-    delete m_panel;
-    m_panel = nullptr;
+    delete m_today.data();
+    delete m_statsDialog.data();
+    delete m_updateDialog.data();
     delete m_tray;
     m_tray = nullptr;
     delete m_notes;

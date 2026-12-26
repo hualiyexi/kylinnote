@@ -8,6 +8,11 @@
 
 #ifdef Q_OS_WIN
 #include <QSettings>
+#else
+#include "../app/updates/InstallIdentity.h"
+#include <QSaveFile>
+#include <sys/stat.h>
+#include <unistd.h>
 #endif
 
 namespace kl {
@@ -51,13 +56,12 @@ QString windowsCommandLine()
 
 // freedesktop Desktop Entry 规范：Exec 含空白/特殊字符的参数必须双引号包裹，
 // 引号内部的 ` " $ \ 需要反斜杠转义（保留字 % 需写成 %%）
-QString quoteExecArgument(const QString &arg)
+QString quoteExecArgument(const QString &arg, bool needQuote = false)
 {
-    static const QString special = QStringLiteral(" \t\n\"'`\\$><~|&;*?#()%");
+    static const QString special = QStringLiteral(" \t\r\n\"'`\\$><~|&;*?#()%");
     if (arg.isEmpty()) {
         return QStringLiteral("\"\"");
     }
-    bool needQuote = false;
     for (const QChar &c : arg) {
         if (special.contains(c)) {
             needQuote = true;
@@ -80,23 +84,96 @@ QString quoteExecArgument(const QString &arg)
     return QLatin1Char('"') + escaped + QLatin1Char('"');
 }
 
-QString linuxExecLine()
+QString escapeDesktopValue(QString value)
 {
-    QStringList parts;
-    parts.append(quoteExecArgument(executablePath()));
-    const QStringList args = argumentsStorage();
-    for (const QString &arg : args) {
-        parts.append(quoteExecArgument(arg));
-    }
     // Desktop string escaping is applied before Exec's command-line unquoting.
     // In particular, a literal backslash inside a quoted argument needs four
     // backslashes in the .desktop file; a literal '$' needs two before it.
-    QString value = parts.join(QLatin1Char(' '));
     value.replace(QStringLiteral("\\"), QStringLiteral("\\\\"));
     value.replace(QLatin1Char('\n'), QStringLiteral("\\n"));
     value.replace(QLatin1Char('\r'), QStringLiteral("\\r"));
     value.replace(QLatin1Char('\t'), QStringLiteral("\\t"));
     return value;
+}
+
+const QString kUserMarker = QStringLiteral("X-KylinList-Managed=user-bundle");
+
+struct DesktopEntry {
+    QString path;
+    QString command; // 已按 Exec 和 desktop 两层转义，不含启动参数
+    bool userBundle;
+};
+
+bool safeUserDirectory(const QString &path)
+{
+    // mkpath 之前检查最近已存在的父目录，避免经配置目录的链接写入别处。
+    QFileInfo dir(path);
+    while (!dir.exists()) {
+        if (dir.isSymLink() || dir.isRoot()) return false;
+        dir.setFile(dir.absolutePath());
+    }
+    return dir.isDir() && dir.ownerId() == ::geteuid()
+        && dir.canonicalFilePath() == dir.absoluteFilePath();
+}
+
+DesktopEntry desktopEntry()
+{
+    const auto identity = updates::readInstallIdentity();
+    const QString home = QDir::homePath();
+    if (identity.isUserBundle()) {
+        if (!qEnvironmentVariable("HOME").startsWith(QLatin1Char('/'))) return {};
+        QString config = qEnvironmentVariable("XDG_CONFIG_HOME");
+        if (!config.startsWith(QLatin1Char('/'))) config = home + QStringLiteral("/.config");
+        const QString dir = QDir(config).filePath(QStringLiteral("autostart"));
+        if (!safeUserDirectory(dir)) return {};
+        // 与用户安装器的卸载检查保持一致：走 current，不固化版本；无空格也加引号。
+        const QString wrapper = home + QStringLiteral("/.local/opt/kylinlist/current/bin/kylinlist");
+        return {dir + QStringLiteral("/kylinlist-user.desktop"),
+                escapeDesktopValue(quoteExecArgument(wrapper, true)), true};
+    }
+    // 安装身份丢失的 bundle 不能回退到 deb 的自启文件或 /usr/bin 启动脚本。
+    if (!identity.isValid() && QCoreApplication::applicationFilePath().endsWith(
+            QStringLiteral("/lib/kylinlist/kylinlist"))) return {};
+    return {home + QStringLiteral("/.config/autostart/kylinlist.desktop"),
+            escapeDesktopValue(quoteExecArgument(executablePath())), false};
+}
+
+bool isManagedUserEntry(const DesktopEntry &entry)
+{
+    // 与安装器一致，不接管符号链接、硬链接、其他用户的文件或重复的管理键。
+    struct stat info;
+    if (::lstat(QFile::encodeName(entry.path).constData(), &info) != 0 || !S_ISREG(info.st_mode)
+        || info.st_uid != ::geteuid() || info.st_nlink != 1) return false;
+    QFile file(entry.path);
+    if (!file.open(QIODevice::ReadOnly)) return false;
+    const QByteArray command = "Exec=" + entry.command.toUtf8();
+    bool sawGroup = false, inEntry = false, managed = false, matched = false;
+    while (!file.atEnd()) {
+        QByteArray line = file.readLine();
+        if (line.isNull()) return false;
+        if (line.endsWith('\n')) line.chop(1);
+        if (line.startsWith('[')) {
+            inEntry = line == "[Desktop Entry]";
+            if (inEntry && sawGroup) return false;
+            sawGroup = true;
+        } else if (line.startsWith("X-KylinList-Managed=")) {
+            if (!inEntry || managed || line != kUserMarker.toUtf8()) return false;
+            managed = true;
+        } else if (line.startsWith("Exec=")) {
+            // 参数可由 setArguments() 修改，入口本身必须完全匹配。
+            if (!inEntry || matched || (line != command && !line.startsWith(command + ' '))) return false;
+            matched = true;
+        }
+    }
+    return managed && matched;
+}
+
+QString linuxExecLine(const DesktopEntry &entry)
+{
+    QString line = entry.command;
+    for (const QString &arg : argumentsStorage())
+        line += QLatin1Char(' ') + escapeDesktopValue(quoteExecArgument(arg));
+    return line;
 }
 
 #endif
@@ -108,7 +185,7 @@ QString Autostart::filePath()
 #ifdef Q_OS_WIN
     return kRunKey + QLatin1Char('\\') + kValueName;
 #else
-    return QDir::homePath() + QStringLiteral("/.config/autostart/kylinlist.desktop");
+    return desktopEntry().path;
 #endif
 }
 
@@ -118,7 +195,9 @@ bool Autostart::isInstalled()
     QSettings reg(kRunKey, QSettings::NativeFormat);
     return reg.contains(kValueName);
 #else
-    return QFile::exists(filePath());
+    const auto entry = desktopEntry();
+    return !entry.path.isEmpty()
+        && (entry.userBundle ? isManagedUserEntry(entry) : QFile::exists(entry.path));
 #endif
 }
 
@@ -140,7 +219,17 @@ bool Autostart::setEnabled(bool enabled, QString *error)
     }
     return true;
 #else
-    const QString path = filePath();
+    const auto entry = desktopEntry();
+    const QString &path = entry.path;
+    if (path.isEmpty()) {
+        if (error) *error = QStringLiteral("无法确定自启项的安装身份或用户目录");
+        return false;
+    }
+    const QFileInfo info(path);
+    if (entry.userBundle && (info.isSymLink() || info.exists()) && !isManagedUserEntry(entry)) {
+        if (error) *error = QStringLiteral("自启文件不受本程序管理，拒绝修改: ") + path;
+        return false;
+    }
     if (!enabled) {
         if (QFile::exists(path) && !QFile::remove(path)) {
             if (error) {
@@ -159,7 +248,7 @@ bool Autostart::setEnabled(bool enabled, QString *error)
         return false;
     }
 
-    const QString content = QStringLiteral(
+    QString content = QStringLiteral(
         "[Desktop Entry]\n"
         "Type=Application\n"
         "Version=1.0\n"
@@ -174,31 +263,18 @@ bool Autostart::setEnabled(bool enabled, QString *error)
         "StartupNotify=false\n"
         "X-GNOME-Autostart-enabled=true\n"
         "X-KDE-autostart-after=panel\n"
-        "Hidden=false\n").arg(linuxExecLine(), Branding::displayName());
+        "Hidden=false\n").arg(linuxExecLine(entry), escapeDesktopValue(Branding::displayName()));
+    if (entry.userBundle) content += kUserMarker + QLatin1Char('\n');
 
-    QFile file(path);
-    if (!file.open(QIODevice::WriteOnly | QIODevice::Text | QIODevice::Truncate)) {
-        if (error) {
-            *error = QStringLiteral("无法写入 ") + path + QStringLiteral(": ") + file.errorString();
-        }
+    // 原子替换，写入中断也不会留下只有一半内容、缺少管理标记的文件。
+    QSaveFile file(path);
+    const QByteArray bytes = content.toUtf8();
+    if (!file.open(QIODevice::WriteOnly) || file.write(bytes) != bytes.size()
+        || !file.setPermissions(file.permissions() | QFile::ReadOwner | QFile::WriteOwner | QFile::ExeOwner)
+        || !file.commit()) {
+        if (error) *error = QStringLiteral("无法写入 ") + path + QStringLiteral(": ") + file.errorString();
         return false;
     }
-    if (file.write(content.toUtf8()) == -1) {
-        if (error) {
-            *error = QStringLiteral("写入失败: ") + file.errorString();
-        }
-        return false;
-    }
-    file.close();
-    if (file.error() != QFile::NoError) {
-        if (error) {
-            *error = QStringLiteral("写入失败: ") + file.errorString();
-        }
-        return false;
-    }
-
-    // 部分桌面环境要求自启文件带可执行位
-    file.setPermissions(file.permissions() | QFile::ReadOwner | QFile::WriteOwner | QFile::ExeOwner);
     return true;
 #endif
 }

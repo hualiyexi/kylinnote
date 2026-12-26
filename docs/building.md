@@ -14,6 +14,20 @@ KylinList 使用 C++14、Qt Widgets、Qt Sql/SQLite 和 Qt Network。Linux 系�
 
 具体环境、已验证结果及何时需要重新检查见[兼容性基线](kylin-development-workflow.md)。**部署用客户端安装包只从上述 GitHub CI 获取，不在开发机本地编译。**日常内网发布可直接用 `python -I kylinlist-deploy/fetch_ci_release.py <RUN_ID> <新目录>` 下载并核验完整 `kylinlist-update-bundle`，再用 `bash kylinlist-deploy/package.sh <目录>` 生成自动发布的 incoming；详见[更新流程](updates.md)与 `kylinlist-deploy/README.txt`。以下本地构建命令只用于开发、兼容性诊断或单独测试，不是日常发布步骤。
 
+## WebUI 分支：先构建离线资源
+
+以下步骤用于 WebUI 开发分支，不适用于旧版发布包。构建机使用 Node.js 22.23.4，在仓库根目录、运行下文任一平台的 CMake 或打包命令**之前**执行：
+
+```powershell
+npm --prefix web ci --ignore-scripts --no-audit --no-fund
+npm --prefix web test
+npm --prefix web run build
+```
+
+前端改动后重跑测试和最后的构建。CI 在进入 Linux 兼容容器之前生成 `web/dist/`，不在旧 glibc 容器中运行 Node。CMake 把同一份产物复制到构建目录的 `bin/web/`，安装到 Windows 的 `web/` 或 Linux 的 `share/kylinlist/web/`。不要只拷贝可执行文件。目标机需要兼容的系统浏览器，不需要 npm、Node、独立 Web 服务或互联网。原生提醒和便签不依赖浏览器通知权限。
+
+Linux 旧基线构建还调用 `packaging/user-installer/build.sh`，从同架构 bundle 生成 `kylinlist_<版本>_<架构>_user-bundle.tar.gz` 和 SHA-256 校验文件。解压到可执行、保留 Linux 权限的目录，双击“安装麒麟清单”。程序装在 `~/.local/opt/kylinlist/`，不用系统 deb 安装器。升级时先退出程序，再运行新版安装器；卸载仅移除受管程序和入口，不删除个人数据。该身份不走现有 deb 自动更新通道。普通用户可在 Linux 运行 `bash packaging/user-installer/test.sh` 做隔离模拟，传入压缩包路径则额外验证真实安装器和 X11 启动。现场文件管理器解压、双击和浏览器版本仍须在麒麟验证。
+
 ## Windows 本地工具（全部位于仓库 .tools）
 
 需要已有 Python 3.9+ 和 Windows 10/11 自带的 `curl.exe`。以下 PowerShell 命令以仓库根目录为工作目录；本机实测可用的 Python 是 `C:\Users\<用户>\AppData\Local\Programs\Python\Python311\python.exe`（`python -V` 能找到即可，不必安装到 `C:\Python313`）。无需修改全局 PATH，也无需 Qt 账号或用户密钥。

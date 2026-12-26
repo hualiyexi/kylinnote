@@ -2,7 +2,6 @@
 #define KYLINLIST_INSTALL_IDENTITY_H
 
 #include <QString>
-#include <QVector>
 
 namespace kl {
 namespace updates {
@@ -14,9 +13,10 @@ struct InstallIdentity {
     QString platform;  // linux / windows
     QString version;   // 必须等于程序内置版本
     QString arch;      // arm64 / amd64
-    QString variant;   // linux: system-qt|bundled-qt；windows: setup|portable
+    QString variant;   // linux: system-qt|bundled-qt|user-bundle；windows: setup|portable
 
     bool isValid() const;
+    bool isUserBundle() const;
     QString targetKey() const;  // "<platform>-<arch>-<variant>"，即发布目录名
 };
 
@@ -24,11 +24,12 @@ QString currentBuildPlatform();
 QString currentBuildArch();
 QString currentBuildVariantChoices();  // 调试与提示用：当前平台允许的 variant 列表
 
-// 解析 install-info.json 内容；不校验与当前程序的匹配关系，便于测试。
+// 解析 install-info.json，校验产品、平台、版本和架构是否与当前构建匹配。
 InstallIdentity parseInstallInfoJson(const QByteArray &json, QString *error = nullptr);
 
-// 从本机安装位置读取并校验安装身份。测试可用 KYLINLIST_UPDATE_INSTALL_INFO_PATH
-// 覆盖读取位置；开发构建缺失该文件时返回无效身份，并说明原因。
+// Linux 安装版只认实际可执行文件所属前缀及对应的安装形式，不能跨安装回退。
+// 开发构建仍可用 KYLINLIST_UPDATE_INSTALL_INFO_PATH 注入测试身份。
+InstallIdentity readInstallIdentityForExecutable(const QString &executablePath, QString *error = nullptr);
 InstallIdentity readInstallIdentity(QString *error = nullptr);
 
 } // namespace updates

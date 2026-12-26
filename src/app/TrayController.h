@@ -20,6 +20,11 @@ signals:
     void quitRequested();
     void panelRequested();
     void newTaskRequested();
+    void todayRequested();
+    void statsRequested();
+    void updateRequested();
+    void backupRequested();
+    void restoreRequested();
     void taskRequested(QString id);
 
 private:

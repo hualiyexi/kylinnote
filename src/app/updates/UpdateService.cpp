@@ -53,6 +53,9 @@ UpdateService::UpdateService(InstallIdentity identity, QObject *parent)
 {
     if (!m_identity.isValid())
         m_identityError = QStringLiteral("当前安装缺少有效的 install-info.json 安装身份");
+    // v1 的 Linux 产物全是 deb。用户安装身份有效，但不能启用这条更新链路。
+    if (m_identity.isUserBundle())
+        m_error = QStringLiteral("用户级安装不适用 deb 更新，请使用新版用户级离线安装器升级。");
     m_autoTimer.setInterval(m_autoCheckIntervalMs);
     m_stallTimer.setSingleShot(true);
     connect(&m_autoTimer, &QTimer::timeout, this, [this]() {
@@ -82,6 +85,7 @@ void UpdateService::setState(State state, const QString &error)
 
 void UpdateService::setBaseUrl(const QString &baseUrl)
 {
+    if (m_identity.isUserBundle()) return;  // 保持 Disabled，自动检查也不会排程
     const QString trimmed = baseUrl.trimmed();
     stopAutomaticChecks();
     if (trimmed.isEmpty()) {
@@ -142,6 +146,8 @@ void UpdateService::stopAutomaticChecks()
 
 const UpdateArtifact *UpdateService::targetArtifact() const
 {
+    // 下载及安装交接都必须经过这里，即使将来扩展清单也不能交给 deb 安装器。
+    if (m_identity.isUserBundle()) return nullptr;
     return m_manifest.findArtifact(m_identity.platform, m_identity.arch, m_identity.variant);
 }
 
@@ -175,8 +181,11 @@ void UpdateService::runCheck(bool automatic)
         return;
     }
     if (m_baseUrl.isEmpty()) {
-        if (!automatic)
-            emit checkFinished(false, QStringLiteral("未配置更新服务器地址"), false);
+        if (!automatic) {
+            const QString message = m_identity.isUserBundle()
+                ? m_error : QStringLiteral("未配置更新服务器地址");
+            emit checkFinished(false, message, false);
+        }
         return;
     }
     if (!m_identity.isValid()) {

@@ -27,6 +27,12 @@ TrayController::TrayController(NoteManager* manager, QObject* parent) : QObject(
     QAction* hideNotes = m_menu->addAction(AppIcons::icon(IconId::Close), QStringLiteral("隐藏桌面便签"));
     connect(hideNotes, &QAction::triggered, m_manager, &NoteManager::hideAll);
     m_menu->addSeparator();
+    m_menu->addAction(QStringLiteral("今日小组件"), this, &TrayController::todayRequested);
+    m_menu->addAction(QStringLiteral("使用统计…"), this, &TrayController::statsRequested);
+    m_menu->addAction(QStringLiteral("导出备份…"), this, &TrayController::backupRequested);
+    m_menu->addAction(QStringLiteral("覆盖恢复…"), this, &TrayController::restoreRequested);
+    m_menu->addAction(QStringLiteral("检查更新…"), this, &TrayController::updateRequested);
+    m_menu->addSeparator();
     QAction* quit = m_menu->addAction(AppIcons::icon(IconId::Close), QStringLiteral("退出"));
     connect(quit, &QAction::triggered, this, &TrayController::quitRequested);
     m_tray->setContextMenu(m_menu);

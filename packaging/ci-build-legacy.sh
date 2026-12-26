@@ -65,6 +65,8 @@ bash packaging/build-deb.sh --arch "$PACKAGE_ARCH" --version "$CMAKE_VERSION" --
     --qt-prefix "$QT_PREFIX" \
     --build-dir "$PWD/build-deb-$PACKAGE_ARCH-bundle" \
     --output-dir "$PWD/dist"
+QMAKE="$QT_PREFIX/bin/qmake" bash packaging/user-installer/build.sh \
+    "$PWD/dist/kylinlist_${CMAKE_VERSION}_${PACKAGE_ARCH}_bundle.deb" "$PWD/dist"
 find dist -maxdepth 1 -name '*.deb' -exec ls -lh {} \;
 
 if [[ -n "${HOST_UID:-}" && -n "${HOST_GID:-}" ]]; then

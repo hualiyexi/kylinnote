@@ -46,6 +46,8 @@ set(KYLINLIST_CORE_SOURCES
     src/app/AttachmentStore.cpp
     src/app/Journal.cpp
     src/app/TaskStore.cpp
+    src/app/WebTaskApi.cpp
+    src/localweb/LocalWebServer.cpp
     src/app/ReminderScheduler.cpp
     src/app/SingleInstanceGuard.cpp
     src/app/updates/InstallIdentity.cpp
@@ -71,6 +73,7 @@ set(KYLINLIST_UI_SOURCES
     src/platform/SystemShadow.cpp
     src/platform/GlobalHotkey.cpp
     src/ui/NoteWidget.cpp
+    src/ui/TodayWidget.cpp
     src/ui/TitleBar.cpp
     src/ui/ResizeGrip.cpp
     src/ui/ColorTheme.cpp
@@ -87,37 +90,8 @@ set(KYLINLIST_UI_SOURCES
     src/ui/Markdown.cpp
     src/ui/EntityHoverPreview.cpp
     src/ui/EntityPicker.cpp
-    src/ui/ActivityLogDialog.cpp
     src/ui/MarkdownEditor.cpp
-    src/ui/TaskListModel.cpp
-    src/ui/TaskListView.cpp
-    src/ui/TaskDelegate.cpp
-    src/ui/TaskDateController.cpp
-    src/ui/ListAppearance.cpp
-    src/ui/GlyphButton.cpp
-    src/ui/NavigationListWidget.cpp
-    src/ui/SidebarSectionHeader.cpp
-    src/ui/SmartListSettingsWidget.cpp
-    src/ui/ModalDialog.cpp
-    src/ui/PopupMenu.cpp
-    src/ui/MenuComboBox.cpp
-    src/ui/ListEditorDialog.cpp
-    src/ui/FolderEditorDialog.cpp
-    src/ui/ColorPickerPopup.cpp
-    src/ui/EmojiPickerPopup.cpp
-    src/ui/SettingsDialog.cpp
-    src/ui/TaskDetailWidget.cpp
-    src/ui/DisplaySettingsDialog.cpp
-    src/ui/TaskPanel.cpp
     src/ui/ReminderPopup.cpp
-    src/ui/EntityCommands.cpp
-    src/ui/DatePickerPopup.cpp
-    src/ui/DetailPopups.cpp
-    src/ui/FormatToolbar.cpp
-    src/ui/WindowChrome.cpp
-    src/ui/ToastIsland.cpp
-    src/ui/WorkspaceSurface.cpp
-    src/ui/WindowBorderOverlay.cpp
     src/ui/UpdateDialog.cpp
     src/ui/StatsDialog.cpp
 )
@@ -179,6 +153,23 @@ else()
 endif()
 target_link_libraries(kylinlist PRIVATE kylinlist_ui)
 
+# Build JS outside the legacy container. Copy the same assets into the build
+# tree and install directories without requiring Node.js on target machines.
+set(KYLINLIST_WEB_DIST "${CMAKE_CURRENT_SOURCE_DIR}/web/dist")
+if(NOT EXISTS "${KYLINLIST_WEB_DIST}/index.html")
+    message(FATAL_ERROR "Missing web/dist/index.html. Run 'npm --prefix web ci --ignore-scripts --no-audit --no-fund' and 'npm --prefix web run build' first.")
+endif()
+if(WIN32)
+    install(DIRECTORY "${KYLINLIST_WEB_DIST}/" DESTINATION web)
+else()
+    install(DIRECTORY "${KYLINLIST_WEB_DIST}/" DESTINATION share/kylinlist/web)
+endif()
+add_custom_target(kylinlist_web_assets
+    COMMAND ${CMAKE_COMMAND} -E rm -rf "${CMAKE_RUNTIME_OUTPUT_DIRECTORY}/web"
+    COMMAND ${CMAKE_COMMAND} -E copy_directory "${KYLINLIST_WEB_DIST}" "${CMAKE_RUNTIME_OUTPUT_DIRECTORY}/web"
+    VERBATIM)
+add_dependencies(kylinlist kylinlist_web_assets)
+
 if(BUILD_TESTING)
     find_package(Qt5 5.12 REQUIRED COMPONENTS Test)
     # Windows 的 offscreen 平台插件不读系统字体目录，会退化成无字形渲染
@@ -188,18 +179,57 @@ if(BUILD_TESTING)
         file(TO_CMAKE_PATH "$ENV{WINDIR}/Fonts" KYLINLIST_WIN_FONTS)
         list(APPEND KYLINLIST_TEST_ENV "QT_QPA_FONTDIR=${KYLINLIST_WIN_FONTS}")
     endif()
-    foreach(test IN ITEMS tasks ui updates stats branding)
+    # Until parity checks are ported, keep legacy UI fixtures out of the app.
+    add_library(kylinlist_ui_fixtures STATIC
+        src/ui/ActivityLogDialog.cpp
+        src/ui/TaskListModel.cpp
+        src/ui/TaskListView.cpp
+        src/ui/TaskDelegate.cpp
+        src/ui/TaskDateController.cpp
+        src/ui/ListAppearance.cpp
+        src/ui/GlyphButton.cpp
+        src/ui/NavigationListWidget.cpp
+        src/ui/SidebarSectionHeader.cpp
+        src/ui/SmartListSettingsWidget.cpp
+        src/ui/ModalDialog.cpp
+        src/ui/PopupMenu.cpp
+        src/ui/MenuComboBox.cpp
+        src/ui/ListEditorDialog.cpp
+        src/ui/FolderEditorDialog.cpp
+        src/ui/ColorPickerPopup.cpp
+        src/ui/EmojiPickerPopup.cpp
+        src/ui/SettingsDialog.cpp
+        src/ui/TaskDetailWidget.cpp
+        src/ui/DisplaySettingsDialog.cpp
+        src/ui/TaskPanel.cpp
+        src/ui/EntityCommands.cpp
+        src/ui/DatePickerPopup.cpp
+        src/ui/DetailPopups.cpp
+        src/ui/FormatToolbar.cpp
+        src/ui/WindowChrome.cpp
+        src/ui/ToastIsland.cpp
+        src/ui/WorkspaceSurface.cpp
+        src/ui/WindowBorderOverlay.cpp
+    )
+    target_link_libraries(kylinlist_ui_fixtures PUBLIC kylinlist_ui)
+    foreach(test IN ITEMS tasks ui updates stats branding localweb webtaskapi todaywidget autostart webdesktop)
         if(NOT EXISTS "${CMAKE_CURRENT_SOURCE_DIR}/tests/tst_${test}.cpp")
             message(FATAL_ERROR "BUILD_TESTING requires tests/tst_${test}.cpp")
         endif()
         add_executable(test_${test} "tests/tst_${test}.cpp")
         target_compile_definitions(test_${test} PRIVATE KYLINLIST_SOURCE_DIR="${CMAKE_CURRENT_SOURCE_DIR}")
-        if(test STREQUAL "tasks" OR test STREQUAL "branding")
+        if(test STREQUAL "tasks" OR test STREQUAL "branding" OR test STREQUAL "webtaskapi")
             target_link_libraries(test_${test} PRIVATE kylinlist_core Qt5::Test Qt5::Widgets)
-        elseif(test STREQUAL "updates" OR test STREQUAL "stats")
+        elseif(test STREQUAL "updates" OR test STREQUAL "stats" OR test STREQUAL "localweb" OR test STREQUAL "autostart")
             target_link_libraries(test_${test} PRIVATE kylinlist_core Qt5::Test)
+        elseif(test STREQUAL "ui")
+            add_dependencies(test_ui kylinlist_web_assets)
+            target_link_libraries(test_ui PRIVATE kylinlist_ui_fixtures Qt5::Test)
         else()
             target_link_libraries(test_${test} PRIVATE kylinlist_ui Qt5::Test)
+            if(test STREQUAL "webdesktop")
+                add_dependencies(test_webdesktop kylinlist_web_assets)
+            endif()
         endif()
         add_test(NAME ${test} COMMAND test_${test})
         set_tests_properties(${test} PROPERTIES

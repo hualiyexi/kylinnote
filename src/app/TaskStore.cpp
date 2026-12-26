@@ -203,6 +203,14 @@ QVector<Entity> TaskStore::entities() const
     }
     return result;
 }
+QHash<QString, qint64> TaskStore::entityRevisions() const
+{
+    QHash<QString, qint64> revisions;
+    revisions.reserve(m_snapshot.entities.size());
+    for (const StoredEntity &row : m_snapshot.entities)
+        revisions.insert(row.entity.id, row.revision);
+    return revisions;
+}
 QVector<TaskGroup> TaskStore::groups() const
 {
     QVector<TaskGroup> result;
@@ -690,10 +698,12 @@ void TaskStore::recordSaveEvents(const StoredEntity *previous, const Entity &val
         changes->eventSaves.append(m_journal.eventsForDirectSave(old, value, now));
 }
 
-QString TaskStore::createTask(const QString &title, const QString &listId, const QString &sectionId, const QString &parentId)
+QString TaskStore::createTask(const QString &title, const QString &listId, const QString &sectionId,
+                              const QString &parentId, const QDate &allDayDate)
 {
     if (!ensureLoaded()) return QString();
     Entity value; value.kind = EntityKind::Task; value.title = title;
+    value.allDayDate = allDayDate;
     value.listId = listId; value.sectionId = sectionId; value.parentId = parentId;
     EntityChanges changes;
     if (!prepareSave(value, &changes)) return QString();

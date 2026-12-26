@@ -4195,6 +4195,53 @@ private slots:
         QVERIFY(note.grab().toImage().format() != QImage::Format_Invalid);
     }
 
+    void backgroundReminderIsIndependentOfBrowser() {
+        KylinListApp app;
+        QString error;
+        QVERIFY2(app.init(&error, true, true), qPrintable(error));
+        auto* store = app.findChild<TaskStore*>();
+        auto* scheduler = app.findChild<ReminderScheduler*>();
+        QVERIFY(store && scheduler);
+        const auto popupFor = [](const QString& reminder) -> ReminderPopup* {
+            for (QWidget* window : QApplication::topLevelWidgets()) {
+                auto* popup = qobject_cast<ReminderPopup*>(window);
+                if (popup && popup->isVisible() && popup->reminderId() == reminder) return popup;
+            }
+            return nullptr;
+        };
+        const QString id = store->createTask(QStringLiteral("关闭网页后仍提醒"));
+        const QDateTime now = QDateTime::currentDateTimeUtc();
+        const auto due = store->addReminder(id, now.addSecs(-30));
+        const auto next = store->addReminder(id, now.addSecs(3600));
+        QVERIFY(!due.id.isEmpty() && !next.id.isEmpty());
+        scheduler->checkDue(now);
+        auto* popup = popupFor(due.id);
+        QVERIFY(popup && popup->isWindow() && !popup->parentWidget());
+        QVERIFY(popup->windowFlags().testFlag(Qt::WindowStaysOnTopHint));
+        QVERIFY(!popupFor(next.id));
+        auto* snooze = popup->findChild<QAction*>(QStringLiteral("ReminderSnooze15"));
+        QVERIFY(snooze);
+        snooze->trigger();
+        QVERIFY(!popupFor(due.id));
+        QVERIFY(!store->entity(id).completed);
+        QCOMPARE(store->reminders(id).size(), 2);
+        for (const auto& reminder : store->reminders(id)) {
+            if (reminder.id == next.id) QCOMPARE(reminder.triggerAt, next.triggerAt);
+            else QVERIFY(reminder.triggerAt >= now.addSecs(899) && reminder.triggerAt < now.addSecs(960));
+        }
+        QCoreApplication::sendPostedEvents(nullptr, QEvent::DeferredDelete);
+        scheduler->checkDue(now.addSecs(1000));
+        popup = popupFor(due.id);
+        QVERIFY(popup);
+        auto* done = popup->findChild<QPushButton*>(QStringLiteral("ReminderDoneButton"));
+        QVERIFY(done);
+        done->click();
+        QVERIFY(store->entity(id).completed);
+        QVERIFY(!popupFor(due.id));
+        m_store.reset();
+        app.shutdown();
+    }
+
     void applicationRestoreCoordinatesEditorsAndReminders() {
         const QDateTime now = QDateTime::currentDateTimeUtc();
         const QString id = m_store->createTask(QStringLiteral("应用级恢复"));

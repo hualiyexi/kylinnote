@@ -6,7 +6,8 @@ namespace kl {
 class TaskStore;
 class ReminderScheduler;
 class NoteManager;
-class TaskPanel;
+class LocalWebServer;
+class TodayWidget;
 class TrayController;
 class InstanceChannel;
 class ReminderPopup;
@@ -37,6 +38,9 @@ private slots:
     void handleUpdatePostpone();
 
 private:
+    bool startWeb(QString* error);
+    void openTask(const QString& id = QString(), bool quickAdd = false);
+    void showToday();
     void requestQuit();
     void showReminder(QString entityId, QString reminderId);
     void setupUpdates();
@@ -53,7 +57,8 @@ private:
     TaskStore* m_store = nullptr;
     ReminderScheduler* m_reminders = nullptr;
     NoteManager* m_notes = nullptr;
-    TaskPanel* m_panel = nullptr;
+    LocalWebServer* m_web = nullptr;
+    QPointer<TodayWidget> m_today;
     TrayController* m_tray = nullptr;
     InstanceChannel* m_channel = nullptr;
     DbusAdapter* m_dbus = nullptr;
