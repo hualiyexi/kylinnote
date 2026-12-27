@@ -10,6 +10,20 @@ QString AttachmentStore::filePath(const Attachment &attachment) const
     return attachmentcodec::isSafeAttachmentRelativePath(attachment.relativePath) ? absolutePath(attachment.relativePath) : QString();
 }
 
+bool AttachmentStore::isValidOriginalName(const QString &originalName)
+{
+    if (originalName.isEmpty() || originalName.trimmed().isEmpty()
+        || originalName.size() > attachmentcodec::kMaximumOriginalNameLength
+        || originalName == QStringLiteral(".") || originalName == QStringLiteral(".."))
+        return false;
+    for (const QChar &ch : originalName) {
+        if (ch == QLatin1Char('/') || ch == QLatin1Char('\\') || ch == QChar::Null
+            || ch == QLatin1Char('\r') || ch == QLatin1Char('\n'))
+            return false;
+    }
+    return true;
+}
+
 Attachment AttachmentStore::importFile(const QString &entityId, const QString &sourcePath, int sortOrder, QString *error) const
 {
     if (!isUuid(entityId)) return failAttachment(QStringLiteral("附件任务 id 必须为 UUID"), error);
@@ -27,15 +41,37 @@ Attachment AttachmentStore::importFile(const QString &entityId, const QString &s
             || content.size() > attachmentcodec::kMaximumAttachmentBytes)
             return failAttachment(QStringLiteral("读取附件内容失败"), error);
     }
+    return importShared(entityId, info.fileName(), content, sortOrder, error);
+}
+
+Attachment AttachmentStore::importContent(const QString &entityId, const QString &originalName,
+                                          const QByteArray &content, int sortOrder, QString *error) const
+{
+    if (!isUuid(entityId)) return failAttachment(QStringLiteral("附件任务 id 必须为 UUID"), error);
+    if (!isValidOriginalName(originalName)) return failAttachment(QStringLiteral("附件文件名无效"), error);
+    if (content.isEmpty() || content.size() > attachmentcodec::kMaximumAttachmentBytes)
+        return failAttachment(QStringLiteral("附件必须大小为 1 字节到 2 MiB"), error);
+    return importShared(entityId, originalName, content, sortOrder, error);
+}
+
+Attachment AttachmentStore::importShared(const QString &entityId, const QString &originalName,
+                                         const QByteArray &content, int sortOrder, QString *error) const
+{
+    if (!isUuid(entityId)) return failAttachment(QStringLiteral("附件任务 id 必须为 UUID"), error);
+    if (!isValidOriginalName(originalName)) return failAttachment(QStringLiteral("附件文件名无效"), error);
+    if (content.isEmpty() || content.size() > attachmentcodec::kMaximumAttachmentBytes)
+        return failAttachment(QStringLiteral("附件必须大小为 1 字节到 2 MiB"), error);
+    // 真实解码图片按识别格式确定后缀与 MIME；非图片（尤其 OOXML）保持原始安全后缀，
+    // 不因 PK 头被识别为 zip，也不被 MIME 反推扩展名。
+    const QString originalExtension = attachmentcodec::safeAttachmentExtension(QFileInfo(originalName).suffix());
     QString mime, extension;
     const bool isImage = decodeImage(content, &mime, &extension);
-    if (!isImage) { extension = attachmentcodec::safeAttachmentExtension(info.suffix()); mime = documentMime(extension); }
+    if (!isImage) { extension = originalExtension; mime = documentMime(extension); }
     Attachment attachment;
-    attachment.entityId = entityId; attachment.originalName = info.fileName(); attachment.mime = mime;
+    attachment.entityId = entityId; attachment.originalName = originalName; attachment.mime = mime;
     attachment.size = content.size(); attachment.sha256 = sha256(content); attachment.isImage = isImage;
     attachment.localState = AttachmentFileState::Available;
     attachment.createdAt = utcNow(); attachment.verifiedAt = attachment.createdAt; attachment.sortOrder = sortOrder;
-    if (!ensureStorage(error)) return Attachment();
     for (int attempt = 0; attempt < 4; ++attempt) {
         attachment.id = newUuid(); attachment.relativePath = attachmentcodec::attachmentRelativePath(attachment.id, extension);
         if (!QFile::exists(absolutePath(attachment.relativePath))) break;
@@ -43,6 +79,7 @@ Attachment AttachmentStore::importFile(const QString &entityId, const QString &s
     }
     if (attachment.id.isEmpty()) return failAttachment(QStringLiteral("无法分配唯一附件存储名"), error);
     if (!attachmentcodec::validateAttachment(attachment, error)) return Attachment();
+    if (!ensureStorage(error)) return Attachment();
     if (!writeFile(attachment.relativePath, content, error)) return Attachment();
     if (error) error->clear();
     return attachment;
@@ -90,8 +127,9 @@ bool AttachmentStore::openWithDefaultProgram(const Attachment &attachment, QStri
 {
     QByteArray content;
     if (!readContent(attachment, &content, error)) return false;
-    if (!QDesktopServices::openUrl(QUrl::fromLocalFile(absolutePath(attachment.relativePath))))
-        return fail(QStringLiteral("无法调用系统默认程序打开附件"), error);
+    const QString path = absolutePath(attachment.relativePath);
+    const bool accepted = m_opener ? m_opener(path) : QDesktopServices::openUrl(QUrl::fromLocalFile(path));
+    if (!accepted) return fail(QStringLiteral("无法调用系统默认程序打开附件"), error);
     if (error) error->clear(); return true;
 }
 bool AttachmentStore::copyTo(const Attachment &attachment, const QString &destinationPath, QString *error) const

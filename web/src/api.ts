@@ -1,4 +1,17 @@
+import { validateFilterSpec, type FilterSpec, type SavedFilter } from './filters.ts'
+
 type Kind = 'task' | 'note'
+
+export interface Attachment {
+  id: string
+  originalName: string
+  mime: string
+  size: number
+  isImage: boolean
+  localState: 'available' | 'missing' | 'corrupt'
+  createdAtUtcMs: number
+  sortOrder: number
+}
 
 export interface Task {
   id: string
@@ -17,6 +30,7 @@ export interface Task {
   sortOrder?: number
   priority?: number
   allDayDate?: string | null
+  allDayEndDate?: string | null
   effectiveDate?: string | null
   createdAtUtcMs?: number
   updatedAtUtcMs?: number
@@ -24,21 +38,40 @@ export interface Task {
   startAtUtcMs?: number | null
   dueAtUtcMs?: number | null
   reminders?: { id: string; triggerAtUtcMs: number; delivered: boolean }[]
+  attachments: Attachment[]
   checklist?: { id: string; text: string; done: boolean }[]
   tags?: string[]
   recurrence?: string
+  recurrenceCycle?: number
+  continuousReminder?: boolean
+}
+
+export interface ReminderDraft {
+  id?: string
+  triggerAtUtcMs: number
+}
+
+export interface CreateSchedule {
+  allDayDate?: string | null
+  allDayEndDate?: string | null
+  startAtUtcMs?: number | null
+  dueAtUtcMs?: number | null
+  recurrence?: string
+  reminderAtUtcMs?: number | null
+  reminders?: number[]
+  continuousReminder?: boolean
 }
 
 export interface TaskList {
   id: string
   name: string
   revision?: string
-  kind?: Kind
   folderId?: string | null
   icon?: string
   color?: string
   sortOrder?: number
   archived?: boolean
+  pinned?: boolean
 }
 
 export interface Folder {
@@ -62,17 +95,25 @@ export interface Snapshot {
   lists: TaskList[]
   folders: Folder[]
   sections: Section[]
+  filters: SavedFilter[]
   inboxId: string
 }
 
 export interface AppSettings {
   autostart: boolean
   autostartWritable: boolean
+  showCompleted: boolean
+  showDetails: boolean
+  sidebarHidden: boolean
+  calendarWeeks: number
 }
 
+export type DisplayPreferences = Partial<Pick<AppSettings, 'showCompleted' | 'showDetails' | 'sidebarHidden' | 'calendarWeeks'>>
+
 // Completion and deletion are independent TaskStore commands, never full-record updates.
-export type Edits = Partial<Pick<Task, 'title' | 'body' | 'starred' | 'priority' | 'allDayDate' |
-  'startAtUtcMs' | 'dueAtUtcMs' | 'tags' | 'recurrence' | 'sectionId'>>
+export type Edits = Partial<Pick<Task, 'title' | 'body' | 'starred' | 'priority' | 'listId' | 'allDayDate' | 'allDayEndDate' |
+  'startAtUtcMs' | 'dueAtUtcMs' | 'tags' | 'recurrence' | 'sectionId' | 'continuousReminder'>> &
+  { clearPrimaryReminder?: boolean; reminders?: ReminderDraft[] }
 export type Changes =
   | { completed: boolean; deleted?: never; title?: never; body?: never; starred?: never }
   | { deleted: boolean; completed?: never; title?: never; body?: never; starred?: never }
@@ -92,12 +133,22 @@ function isRecord(value: unknown): value is Record<string, unknown> {
   return value !== null && typeof value === 'object'
 }
 
+function isAttachment(value: unknown): value is Attachment {
+  return isRecord(value) && typeof value.id === 'string' && !!value.id &&
+    typeof value.originalName === 'string' && !!value.originalName && typeof value.mime === 'string' &&
+    typeof value.size === 'number' && Number.isSafeInteger(value.size) && value.size > 0 && value.size <= 2 * 1024 * 1024 &&
+    typeof value.isImage === 'boolean' && ['available', 'missing', 'corrupt'].includes(String(value.localState)) &&
+    typeof value.createdAtUtcMs === 'number' && Number.isSafeInteger(value.createdAtUtcMs) && value.createdAtUtcMs >= 0 &&
+    typeof value.sortOrder === 'number' && Number.isInteger(value.sortOrder) && value.sortOrder >= 0
+}
+
 function isTask(value: unknown): value is Task {
   return isRecord(value) && typeof value.id === 'string' && !!value.id &&
     typeof value.revision === 'string' && !!value.revision &&
     typeof value.listId === 'string' && typeof value.title === 'string' &&
     typeof value.body === 'string' && typeof value.completed === 'boolean' &&
-    typeof value.starred === 'boolean' && typeof value.desktopOpen === 'boolean'
+    typeof value.starred === 'boolean' && typeof value.desktopOpen === 'boolean' &&
+    Array.isArray(value.attachments) && value.attachments.every(isAttachment)
 }
 
 function isList(value: unknown): value is TaskList {
@@ -105,7 +156,9 @@ function isList(value: unknown): value is TaskList {
 }
 
 function isSettings(value: unknown): value is AppSettings {
-  return isRecord(value) && typeof value.autostart === 'boolean' && typeof value.autostartWritable === 'boolean'
+  return isRecord(value) && typeof value.autostart === 'boolean' && typeof value.autostartWritable === 'boolean' &&
+    typeof value.showCompleted === 'boolean' && typeof value.showDetails === 'boolean' && typeof value.sidebarHidden === 'boolean' &&
+    typeof value.calendarWeeks === 'number' && Number.isInteger(value.calendarWeeks) && value.calendarWeeks >= 4 && value.calendarWeeks <= 6
 }
 
 function isFolder(value: unknown): value is Folder {
@@ -118,28 +171,46 @@ function isSection(value: unknown): value is Section {
     typeof value.name === 'string' && typeof value.revision === 'string'
 }
 
+function readFilter(value: unknown): SavedFilter | null {
+  if (!isRecord(value) || typeof value.id !== 'string' || !value.id || typeof value.name !== 'string' ||
+      typeof value.revision !== 'string' || !value.revision || typeof value.sortOrder !== 'number' ||
+      !Number.isInteger(value.sortOrder) || value.sortOrder < 0)
+    return null
+  const parsed = validateFilterSpec(value.spec)
+  return parsed.ok ? { id: value.id, name: value.name, revision: value.revision, sortOrder: value.sortOrder, spec: parsed.spec } : null
+}
+
 function invalidResponse() {
   return new ApiError(0, '无法读取本机数据，请从托盘重新打开麒麟清单。')
 }
 
 function readSnapshot(result: Record<string, unknown>): Snapshot {
   const { tasks, lists, folders, sections, inboxId } = result
+  const filters = Array.isArray(result.filters) ? result.filters.map(readFilter) : null
   if (!Array.isArray(tasks) || !tasks.every(isTask) || !Array.isArray(lists) || !lists.every(isList) ||
       !Array.isArray(folders) || !folders.every(isFolder) || !Array.isArray(sections) || !sections.every(isSection) ||
-      typeof inboxId !== 'string') throw invalidResponse()
-  return { tasks, lists, folders, sections, inboxId }
+      !filters || filters.some(filter => !filter) || typeof inboxId !== 'string') throw invalidResponse()
+  return { tasks, lists, folders, sections, filters: filters as SavedFilter[], inboxId }
+}
+
+function encodedFileName(name: string) {
+  const bytes = new TextEncoder().encode(name)
+  let binary = ''
+  for (let index = 0; index < bytes.length; ++index) binary += String.fromCharCode(bytes[index])
+  return btoa(binary)
 }
 
 export function createApi(token: string) {
-  async function request(method: string, path: string, data?: object) {
+  async function request(method: string, path: string, data?: object | Blob,
+                         options: { binary?: boolean; headers?: Record<string, string> } = {}) {
     if (!token) throw new ApiError(401, '请从托盘打开麒麟清单。')
     const controller = new AbortController()
     const timer = setTimeout(() => controller.abort(), 12000)
     try {
-      const headers = new Headers({ Authorization: `Bearer ${token}`, Accept: 'application/json' })
-      if (data) headers.set('Content-Type', 'application/json')
+      const headers = new Headers({ Authorization: `Bearer ${token}`, Accept: 'application/json', ...options.headers })
+      if (data) headers.set('Content-Type', options.binary ? 'application/octet-stream' : 'application/json')
       const response = await fetch(`/api/v1/${path}`, {
-        method, headers, body: data ? JSON.stringify(data) : undefined,
+        method, headers, body: data ? (options.binary ? data as Blob : JSON.stringify(data)) : undefined,
         mode: 'same-origin', credentials: 'omit', redirect: 'error', cache: 'no-store',
         referrerPolicy: 'same-origin', signal: controller.signal,
       })
@@ -168,20 +239,51 @@ export function createApi(token: string) {
     async snapshot(): Promise<Snapshot> {
       return readSnapshot(await request('GET', 'tasks'))
     },
-    create(title: string, listId?: string, parentId?: string, allDayDate?: string, sectionId?: string) {
-      return write('POST', 'tasks', parentId ? { title, parentId } : { title, listId, allDayDate, sectionId })
+    create(title: string, listId?: string, parentId?: string, allDayDate?: string, sectionId?: string,
+           schedule?: CreateSchedule, kind: Kind = 'task') {
+      const { reminders, reminderAtUtcMs, ...fields } = schedule || {}
+      return write('POST', 'tasks', parentId ? { title, parentId } : {
+        title, listId, sectionId,
+        ...(kind === 'note' ? { kind } : {
+          ...fields,
+          ...(reminders !== undefined ? { reminders } : reminderAtUtcMs !== undefined ? { reminderAtUtcMs } : {}),
+          allDayDate: schedule?.allDayDate === undefined ? allDayDate : schedule.allDayDate,
+        }),
+      })
     },
     patch(task: Task, changes: Changes) {
       return write('PATCH', `tasks/${encodeURIComponent(task.id)}`, {
         revision: task.revision, ...changes,
       }, task.id)
     },
-    checklist({ id, revision }: Task, action: { text: string } | { id: string; done?: boolean }) {
+    duplicate(task: Task) {
+      return write('POST', `tasks/${encodeURIComponent(task.id)}/duplicate`, { revision: task.revision })
+    },
+    convert(task: Task, kind: Kind) {
+      return write('POST', `tasks/${encodeURIComponent(task.id)}/convert`, { revision: task.revision, kind }, task.id)
+    },
+    checklist({ id, revision }: Task, action: { text: string } | { id: string; done?: boolean; text?: string }) {
       const path = `tasks/${encodeURIComponent(id)}/checklist`
-      if ('text' in action) return write('POST', path, { revision, text: action.text }, id)
+      if (!('id' in action)) return write('POST', path, { revision, text: action.text }, id)
       const item = `${path}/${encodeURIComponent(action.id)}`
+      if (action.text !== undefined) return write('PATCH', item, { revision, text: action.text }, id)
       return action.done === undefined ? write('DELETE', item, { revision }, id)
         : write('PATCH', item, { revision, done: action.done }, id)
+    },
+    async uploadAttachment(current: Task, file: File) {
+      const { task } = await request('POST', `tasks/${encodeURIComponent(current.id)}/attachments`, file, {
+        binary: true,
+        headers: { 'X-KylinList-File-Name': encodedFileName(file.name), 'X-KylinList-Revision': current.revision },
+      })
+      if (!isTask(task) || task.id !== current.id || !Array.isArray(task.attachments)) throw invalidResponse()
+      return task
+    },
+    async openAttachment(current: Task, attachmentId: string) {
+      const { ok } = await request('POST', `tasks/${encodeURIComponent(current.id)}/attachments/${encodeURIComponent(attachmentId)}/open`, {
+        revision: current.revision,
+      })
+      if (ok !== true) throw invalidResponse()
+      return true
     },
     addReminder(id: string, triggerAtUtcMs: number) {
       return write('POST', `tasks/${encodeURIComponent(id)}/reminders`, { triggerAtUtcMs }, id)
@@ -202,23 +304,57 @@ export function createApi(token: string) {
       if (!isSettings(settings)) throw invalidResponse()
       return settings
     },
+    async setDisplayPreferences(changes: DisplayPreferences): Promise<AppSettings> {
+      const { settings } = await request('PUT', 'settings', changes)
+      if (!isSettings(settings)) throw invalidResponse()
+      return settings
+    },
     async drop(id: string, orderedIds: string[], targetSection: string): Promise<Snapshot> {
       return readSnapshot(await request('POST', `tasks/${encodeURIComponent(id)}/drop`, {
         orderedIds, targetSection, adjustDate: false, adjustPinned: false,
       }))
     },
-    async createList(name: string, kind: Kind, appearance: { folderId?: string; icon?: string; color?: string } = {}) {
-      const { list } = await request('POST', 'lists', { name, kind, ...appearance })
+    async setParent(task: Task, parentId: string, orderedIds: string[]): Promise<Snapshot> {
+      return readSnapshot(await request('POST', `tasks/${encodeURIComponent(task.id)}/drop`, {
+        orderedIds, targetSection: `list:${task.listId}`, targetParentId: parentId,
+        adjustDate: false, adjustPinned: false,
+      }))
+    },
+    async postpone(ids: string[]): Promise<Snapshot> {
+      return readSnapshot(await request('POST', 'postpone', { ids }))
+    },
+    async statistics(title: string, body: string, checklist: string[]) {
+      const { words, characters } = await request('POST', 'statistics', { title, body, checklist })
+      if (typeof words !== 'number' || !Number.isSafeInteger(words) || words < 0 ||
+          typeof characters !== 'number' || !Number.isSafeInteger(characters) || characters < 0)
+        throw invalidResponse()
+      return { words, characters }
+    },
+    async deletePermanently(current: Task): Promise<Snapshot> {
+      return readSnapshot(await request('DELETE', `tasks/${encodeURIComponent(current.id)}`, { revision: current.revision }))
+    },
+    async createList(name: string, appearance: { folderId?: string; icon?: string; color?: string } = {}) {
+      const { list } = await request('POST', 'lists', { name, ...appearance })
       if (!isList(list)) throw invalidResponse()
       return list
     },
     async updateList(current: TaskList, changes: { name?: string; icon?: string; color?: string; folderId?: string } |
-                                                { archived: boolean }) {
+                                                { archived: boolean } | { pinned: boolean }) {
       const { list } = await request('PATCH', `lists/${encodeURIComponent(current.id)}`, {
         revision: current.revision, ...changes,
       })
       if (!isList(list) || list.id !== current.id) throw invalidResponse()
       return list
+    },
+    async duplicateList(current: TaskList, mode: 'active' | 'all-preserve' | 'all-reset') {
+      const { list, snapshot } = await request('POST', `lists/${encodeURIComponent(current.id)}/duplicate`, {
+        revision: current.revision, mode,
+      })
+      if (!isList(list) || !isRecord(snapshot)) throw invalidResponse()
+      return { list, snapshot: readSnapshot(snapshot) }
+    },
+    async deleteList(current: TaskList): Promise<Snapshot> {
+      return readSnapshot(await request('DELETE', `lists/${encodeURIComponent(current.id)}`, { revision: current.revision }))
     },
     async createFolder(name: string, icon: string) {
       const { folder } = await request('POST', 'folders', { name, icon })
@@ -249,6 +385,21 @@ export function createApi(token: string) {
     },
     async deleteSection(current: Section): Promise<Snapshot> {
       return readSnapshot(await request('DELETE', `sections/${encodeURIComponent(current.id)}`, { revision: current.revision }))
+    },
+    async createFilter(name: string, spec: FilterSpec) {
+      const { filter } = await request('POST', 'filters', { name, spec })
+      const saved = readFilter(filter)
+      if (!saved) throw invalidResponse()
+      return saved
+    },
+    async updateFilter(current: SavedFilter, changes: { name?: string; spec?: FilterSpec }) {
+      const { filter } = await request('PATCH', `filters/${encodeURIComponent(current.id)}`, { revision: current.revision, ...changes })
+      const saved = readFilter(filter)
+      if (!saved || saved.id !== current.id) throw invalidResponse()
+      return saved
+    },
+    async deleteFilter(current: SavedFilter): Promise<Snapshot> {
+      return readSnapshot(await request('DELETE', `filters/${encodeURIComponent(current.id)}`, { revision: current.revision }))
     },
   }
 }

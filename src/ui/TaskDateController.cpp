@@ -13,19 +13,27 @@ Entity withPickerState(const Entity& base, const DatePickerPopup& state) {
         if (state.hasTime()) {
             updated.dueAt = state.dateTime();
             updated.allDayDate = QDate();
+            updated.allDayEndDate = QDate();
         } else {
             updated.dueAt = QDateTime();
             updated.allDayDate = state.allDayDate();
+            // 旧原生弹层仍是单日编辑器：选择新开始日时整体平移已有全天范围，
+            // 不能保留旧结束日而制造反向区间，也不能静默丢掉范围。
+            updated.allDayEndDate = base.allDayDate.isValid() && base.allDayEndDate.isValid()
+                ? base.allDayEndDate.addDays(base.allDayDate.daysTo(updated.allDayDate)) : QDate();
         }
         updated.startAt = QDateTime();
         updated.reminderAt = state.reminder();
         updated.recurrence = state.recurrence();
+        updated.continuousReminder = state.persistentReminder();
     } else {
         updated.dueAt = QDateTime();
         updated.startAt = QDateTime();
         updated.allDayDate = QDate();
+        updated.allDayEndDate = QDate();
         updated.reminderAt = QDateTime();
         updated.recurrence = QStringLiteral("none");
+        updated.continuousReminder = false;
     }
     return updated;
 }
@@ -67,6 +75,7 @@ void TaskDateController::openEntity(const Entity& entity, const QString& entityI
     else picker->setDateTime(entity.startAt);
     picker->setReminder(entity.reminderAt);
     picker->setRecurrence(entity.recurrence);
+    picker->setPersistentReminder(entity.continuousReminder);
     connect(picker, &QDialog::finished, this, [this, picker, entity, entityId](int result) {
         const DatePickerPopup& state = *picker;
         if (result == QDialog::Accepted || state.cleared()) {

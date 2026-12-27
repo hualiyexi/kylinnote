@@ -2163,6 +2163,55 @@ private slots:
         QCOMPARE(m_store->entity(first).body, updated.body);
         QVERIFY(!effectiveDate(m_store->entity(second)).isValid());
     }
+    void dateControllerPreservesAllDayRange() {
+        const QString id = m_store->createTask(QStringLiteral("原生全天范围"));
+        Entity range = m_store->entity(id);
+        range.allDayDate = QDate(2028, 2, 27);
+        range.allDayEndDate = QDate(2028, 3, 1);
+        QVERIFY(m_store->saveTask(range));
+        QWidget owner; owner.resize(400, 250); owner.show();
+        TaskDateController controller(m_store.get(), &owner);
+        QSignalSpy saved(&controller, &TaskDateController::saved);
+        controller.open(id, QRect(owner.mapToGlobal(QPoint(30, 30)), QSize(80, 30)));
+        auto* picker = owner.findChild<DatePickerPopup*>();
+        QVERIFY(picker); QTRY_VERIFY(picker->isVisible());
+        const QDate chosen(2028, 1, 30); // 早于旧结束日，必须整体平移而不是保存反向区间。
+        picker->setAllDayDate(chosen);
+        picker->setHasDate(true);
+        picker->accept();
+        QTRY_COMPARE(saved.count(), 1);
+        QCOMPARE(m_store->entity(id).allDayDate, chosen);
+        QCOMPARE(m_store->entity(id).allDayEndDate, QDate(2028, 2, 2));
+        QPointer<DatePickerPopup> closedPicker(picker);
+        QTRY_VERIFY(closedPicker.isNull());
+
+        controller.open(id, QRect(owner.mapToGlobal(QPoint(30, 30)), QSize(80, 30)));
+        const auto pickers = owner.findChildren<DatePickerPopup*>();
+        QVERIFY(!pickers.isEmpty());
+        picker = pickers.last(); // 上一个弹层可能仍在 deleteLater 队列中。
+        QTRY_VERIFY(picker->isVisible());
+        picker->setDateTime(fromAppTime(QDateTime(chosen, QTime(12, 30))));
+        picker->accept();
+        QTRY_COMPARE(saved.count(), 2);
+        QVERIFY(m_store->entity(id).dueAt.isValid());
+        QVERIFY(!m_store->entity(id).allDayDate.isValid());
+        QVERIFY(!m_store->entity(id).allDayEndDate.isValid());
+    }
+    void quickDateCommandsPreserveAllDayRange() {
+        const QString id = m_store->createTask(QStringLiteral("快捷全天范围"));
+        Entity range = m_store->entity(id);
+        range.allDayDate = QDate(2028, 2, 27);
+        range.allDayEndDate = QDate(2028, 3, 1);
+        QVERIFY(m_store->saveTask(range));
+        EntityCommands commands(m_store.get());
+        commands.execute(EntityCommand::SetDateTomorrow, id);
+        const QDate target = toAppTime(appNow()).date().addDays(1);
+        QCOMPARE(m_store->entity(id).allDayDate, target);
+        QCOMPARE(m_store->entity(id).allDayEndDate, target.addDays(3));
+        commands.execute(EntityCommand::SetDateNone, id);
+        QVERIFY(!m_store->entity(id).allDayDate.isValid());
+        QVERIFY(!m_store->entity(id).allDayEndDate.isValid());
+    }
     void appToolTipCompactAndContextual() {
         QToolButton probe;
         probe.setToolTip(QStringLiteral("添加清单"));
@@ -2391,6 +2440,128 @@ private slots:
         QString error; QVERIFY(reloaded.load(&error));
         QCOMPARE(reloaded.entity(id).allDayDate, today.addDays(1));
         QVERIFY(!reloaded.entity(id).dueAt.isValid());
+    }
+    void datePickerPersistentReminderReadsAndWrites() {
+        const QString id = m_store->createTask(QStringLiteral("持续提醒弹层"));
+        Entity task = m_store->entity(id);
+        task.allDayDate = QDate(2026, 12, 1);
+        task.recurrence = QStringLiteral("RRULE:FREQ=WEEKLY;INTERVAL=1;BYDAY=MO,TU,WE,TH,FR");
+        task.reminderAt = fromAppTime(QDateTime(QDate(2026, 12, 1), QTime(9, 0)));
+        task.continuousReminder = true;
+        QVERIFY2(m_store->saveTask(task), qPrintable(m_store->lastError()));
+        const QDateTime expectedReminder = task.reminderAt;
+        QWidget owner; owner.resize(400, 250); owner.show();
+        TaskDateController controller(m_store.get(), &owner);
+        QSignalSpy saved(&controller, &TaskDateController::saved);
+
+        controller.open(id, QRect(owner.mapToGlobal(QPoint(30, 30)), QSize(80, 30)));
+        QPointer<DatePickerPopup> picker = owner.findChildren<DatePickerPopup*>().last();
+        QVERIFY(picker); QTRY_VERIFY(picker->isVisible());
+        QVERIFY(picker->continuousReminder());
+        QPushButton* reminderEntry = nullptr;
+        for (auto* button : picker->findChildren<QPushButton*>(QStringLiteral("DatePickerEntry")))
+            if (button->accessibleName() == QStringLiteral("提醒")) reminderEntry = button;
+        QVERIFY(reminderEntry);
+        QTest::mouseClick(reminderEntry, Qt::LeftButton);
+        auto* check = picker->findChild<QCheckBox*>(QStringLiteral("DatePickerCheck"));
+        QVERIFY(check); QTRY_VERIFY(check->isVisible());
+        QVERIFY(check->isChecked());
+        check->click();
+        QVERIFY(!check->isChecked());
+        QPushButton* confirm = nullptr;
+        for (auto* button : picker->findChildren<QPushButton*>(QStringLiteral("DatePickerConfirm")))
+            if (button->isVisible()) confirm = button;
+        QVERIFY(confirm);
+        QTest::mouseClick(confirm, Qt::LeftButton);
+        picker->accept();
+        QTRY_COMPARE(saved.count(), 1);
+        QTRY_VERIFY(!picker);
+        Entity persisted = m_store->entity(id);
+        QVERIFY(!persisted.continuousReminder);
+        QCOMPARE(persisted.allDayDate, QDate(2026, 12, 1));
+        QCOMPARE(persisted.recurrence, QStringLiteral("FREQ=WEEKLY;INTERVAL=1;BYDAY=MO,TU,WE,TH,FR"));
+        QCOMPARE(persisted.reminders.size(), 1);
+        QCOMPARE(persisted.reminders.first().triggerAt, expectedReminder);
+        QSqlQuery checkRow(Database::instance().connection());
+        QVERIFY(checkRow.exec(QStringLiteral("SELECT continuous_reminder FROM entities WHERE id='%1'").arg(id)));
+        QVERIFY(checkRow.next());
+        QCOMPARE(checkRow.value(0).toInt(), 0);
+
+        controller.open(id, QRect(owner.mapToGlobal(QPoint(30, 30)), QSize(80, 30)));
+        picker = owner.findChildren<DatePickerPopup*>().last();
+        QVERIFY(picker); QTRY_VERIFY(picker->isVisible());
+        QVERIFY(!picker->continuousReminder());
+        reminderEntry = nullptr;
+        for (auto* button : picker->findChildren<QPushButton*>(QStringLiteral("DatePickerEntry")))
+            if (button->accessibleName() == QStringLiteral("提醒")) reminderEntry = button;
+        QVERIFY(reminderEntry);
+        QTest::mouseClick(reminderEntry, Qt::LeftButton);
+        check = picker->findChild<QCheckBox*>(QStringLiteral("DatePickerCheck"));
+        QVERIFY(check); QTRY_VERIFY(check->isVisible());
+        QVERIFY(!check->isChecked());
+        check->click();
+        QVERIFY(check->isChecked());
+        confirm = nullptr;
+        for (auto* button : picker->findChildren<QPushButton*>(QStringLiteral("DatePickerConfirm")))
+            if (button->isVisible()) confirm = button;
+        QVERIFY(confirm);
+        QTest::mouseClick(confirm, Qt::LeftButton);
+        picker->accept();
+        QTRY_COMPARE(saved.count(), 2);
+        QTRY_VERIFY(!picker);
+        persisted = m_store->entity(id);
+        QVERIFY(persisted.continuousReminder);
+        QCOMPARE(persisted.allDayDate, QDate(2026, 12, 1));
+        QCOMPARE(persisted.recurrence, QStringLiteral("FREQ=WEEKLY;INTERVAL=1;BYDAY=MO,TU,WE,TH,FR"));
+        QCOMPARE(persisted.reminders.size(), 1);
+        QCOMPARE(persisted.reminders.first().triggerAt, expectedReminder);
+
+        // 清除日期走同一控制器：日期/重复/提醒与持续开关一起回到关闭。
+        controller.open(id, QRect(owner.mapToGlobal(QPoint(30, 30)), QSize(80, 30)));
+        picker = owner.findChildren<DatePickerPopup*>().last();
+        QVERIFY(picker); QTRY_VERIFY(picker->isVisible());
+        QVERIFY(picker->continuousReminder());
+        QPushButton* clear = nullptr;
+        for (auto* button : picker->findChildren<QPushButton*>(QStringLiteral("DatePickerClear")))
+            if (button->isVisible()) clear = button;
+        QVERIFY(clear);
+        QTest::mouseClick(clear, Qt::LeftButton);
+        QTRY_COMPARE(saved.count(), 3);
+        QTRY_VERIFY(!picker);
+        persisted = m_store->entity(id);
+        QVERIFY(!persisted.continuousReminder);
+        QVERIFY(!persisted.allDayDate.isValid());
+        QVERIFY(!persisted.dueAt.isValid());
+        QVERIFY(!persisted.startAt.isValid());
+        QCOMPARE(persisted.recurrence, QStringLiteral("none"));
+        QVERIFY(persisted.reminders.isEmpty());
+    }
+    void recurrenceMetaLabelsNeverSayNone() {
+        struct Case { QString title; QString rule; QString expected; };
+        const QVector<Case> cases{
+            {QStringLiteral("工作周"), QStringLiteral("RRULE:FREQ=WEEKLY;INTERVAL=1;BYDAY=MO,TU,WE,TH,FR"), QStringLiteral("工作日")},
+            {QStringLiteral("法定工作日"), QStringLiteral("RRULE:FREQ=DAILY;INTERVAL=1;TT_SKIP=HOLIDAY,WEEKEND"), QStringLiteral("法定工作日")},
+            {QStringLiteral("法定节假日"), QStringLiteral("RRULE:FREQ=DAILY;INTERVAL=1;TT_SKIP=OFFICIAL_WORKDAY"), QStringLiteral("法定节假日")},
+            {QStringLiteral("年度"), QStringLiteral("yearly"), QStringLiteral("每年")},
+            {QStringLiteral("记忆曲线"), QStringLiteral("ERULE:NAME=FORGETTINGCURVE;CYCLE=0"), QStringLiteral("记忆曲线")}
+        };
+        QStringList ids;
+        for (const Case &item : cases) {
+            const QString id = m_store->createTask(item.title);
+            Entity task = m_store->entity(id);
+            task.allDayDate = QDate(2026, 10, 1);
+            task.recurrence = item.rule;
+            QVERIFY2(m_store->saveTask(task), qPrintable(m_store->lastError()));
+            ids << id;
+        }
+        TaskListModel model(m_store.get());
+        for (int i = 0; i < cases.size(); ++i) {
+            const QModelIndex index = model.indexForTask(ids.at(i));
+            QVERIFY(index.isValid());
+            const QString meta = model.data(index, TaskListModel::MetaRole).toString();
+            QVERIFY2(meta.contains(cases.at(i).expected), qPrintable(meta));
+            QVERIFY2(!meta.contains(QStringLiteral("不重复")), qPrintable(meta));
+        }
     }
     void dirtyDesktopNoteSurvivesListArchiveAndDeletion() {
         const QString list = m_store->createList(QStringLiteral("待归档清单"));

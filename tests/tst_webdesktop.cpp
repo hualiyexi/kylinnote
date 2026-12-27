@@ -23,6 +23,7 @@
 #include <QPointer>
 #include <QPushButton>
 #include <QSettings>
+#include <QSqlQuery>
 #include <QTemporaryDir>
 #include <QTextEdit>
 #include <QTimer>
@@ -82,6 +83,8 @@ private slots:
         auto *notes = app.findChild<NoteManager *>();
         auto *scheduler = app.findChild<ReminderScheduler *>();
         QVERIFY(server && notes && scheduler);
+        auto *storeForAck = app.findChild<TaskStore *>();
+        QVERIFY(storeForAck);
 
         // Keep the fragment out of request URLs and test diagnostics. Use only
         // the app's listener, without proxy lookup, redirects or a browser.
@@ -126,6 +129,15 @@ private slots:
         QVERIFY(!preferences.value("autostartWritable").toBool(true));
         QCOMPARE(request("PUT", QStringLiteral("/api/v1/settings"), {{"autostart", true}}).status, 409);
         QCOMPARE(request("PUT", QStringLiteral("/api/v1/settings"), {{"autostart", 1}}).status, 400);
+        const auto display = request("PUT", QStringLiteral("/api/v1/settings"),
+            {{"showCompleted", true}, {"showDetails", true}, {"sidebarHidden", true}, {"calendarWeeks", 6}});
+        QCOMPARE(display.status, 200);
+        QVERIFY(display.body.value("settings").toObject().value("showCompleted").toBool());
+        QVERIFY(Settings::instance().showCompleted());
+        QVERIFY(Settings::instance().showDetails());
+        QVERIFY(Settings::instance().sidebarHidden());
+        QCOMPARE(Settings::instance().calendarWeeks(), 6);
+        QVERIFY(!display.body.value("settings").toObject().value("autostartWritable").toBool(true));
         const QString title = QStringLiteral("核对离线清单");
         const auto created = request("POST", tasks, {{"title", title}});
         QCOMPARE(created.status, 201);
@@ -138,6 +150,15 @@ private slots:
             for (const auto &value : response.body.value("tasks").toArray()) {
                 const auto task = value.toObject();
                 if (task.value("id").toString() == id) return task;
+            }
+            return {};
+        };
+        const auto snapshotById = [&](const QString &targetId) -> QJsonObject {
+            const auto response = request("GET", tasks, {});
+            if (response.status != 200) return {};
+            for (const auto &value : response.body.value("tasks").toArray()) {
+                const auto task = value.toObject();
+                if (task.value("id").toString() == targetId) return task;
             }
             return {};
         };
@@ -208,6 +229,14 @@ private slots:
         QVERIFY(dismiss);
         dismiss->click();
         QTRY_VERIFY(!popup);
+        {
+            QSqlQuery ack(Database::instance().connection());
+            ack.prepare(QStringLiteral("SELECT acknowledged_at_utc_ms FROM reminder_deliveries WHERE reminder_id=? AND installation_id=?"));
+            ack.addBindValue(firstId);
+            ack.addBindValue(storeForAck->installationId());
+            QVERIFY(ack.exec() && ack.next());
+            QVERIFY(ack.value(0).isNull()); // 普通单次关闭不写持续确认
+        }
         scheduler->checkDue(second.addMSecs(-1));
         QCOMPARE(triggered.count(), 1);
         QVERIFY(visibleReminders().isEmpty());
@@ -240,6 +269,44 @@ private slots:
         QVERIFY(reminderAt(finalTask, second).value("delivered").toBool());
         QVERIFY(!finalTask.value("completed").toBool(true));
         QCOMPARE(finalTask.value("revision"), scheduled.value("revision"));
+
+        // 持续提醒：到点投递一次，弹窗明确关闭写入 acknowledgedAt 后不再重复。
+        const QDateTime continuousBase = second.addSecs(120);
+        const auto continuousCreated = request("POST", tasks, {{"title", "持续提醒桌面"},
+            {"allDayDate", "2026-12-01"}, {"continuousReminder", true},
+            {"reminders", QJsonArray{double(continuousBase.toMSecsSinceEpoch())}}});
+        QCOMPARE(continuousCreated.status, 201);
+        const auto continuousTask = continuousCreated.body.value("task").toObject();
+        const QString continuousId = continuousTask.value("id").toString();
+        QVERIFY(continuousTask.value("continuousReminder").toBool());
+        const QString continuousReminderId = reminderAt(continuousTask, continuousBase).value("id").toString();
+        QVERIFY(isUuid(continuousReminderId));
+        const int triggersBeforeContinuous = triggered.count();
+        scheduler->checkDue(continuousBase);
+        QCOMPARE(triggered.count(), triggersBeforeContinuous + 1);
+        QCOMPARE(triggered.last().at(1).toString(), continuousReminderId);
+        QTRY_COMPARE(visibleReminders().size(), 1);
+        QPointer<ReminderPopup> continuousPopup = visibleReminders().first();
+        QCOMPARE(continuousPopup->entityId(), continuousId);
+        QCOMPARE(continuousPopup->reminderId(), continuousReminderId);
+        auto *continuousDismiss = continuousPopup->findChild<QToolButton *>(QStringLiteral("ReminderDismissButton"));
+        QVERIFY(continuousDismiss);
+        continuousDismiss->click();
+        QTRY_VERIFY(!continuousPopup);
+        {
+            QSqlQuery ack(Database::instance().connection());
+            ack.prepare(QStringLiteral("SELECT acknowledged_at_utc_ms FROM reminder_deliveries WHERE reminder_id=? AND installation_id=?"));
+            ack.addBindValue(continuousReminderId);
+            ack.addBindValue(storeForAck->installationId());
+            QVERIFY(ack.exec() && ack.next());
+            QVERIFY(ack.value(0).isNull() == false);
+        }
+        scheduler->checkDue(continuousBase.addSecs(30));
+        QCOMPARE(triggered.count(), triggersBeforeContinuous + 1);
+        QVERIFY(visibleReminders().isEmpty());
+        const auto continuousTaskAfter = snapshotById(continuousId);
+        QCOMPARE(continuousTaskAfter.value("revision"), continuousTask.value("revision"));
+        QVERIFY(!continuousTaskAfter.value("completed").toBool(true));
 
         // An old tab must not write into a restored snapshot, even if the
         // task ID and revision survived. A failed restore keeps the session.

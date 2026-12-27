@@ -20,14 +20,20 @@ class LocalWebServer : public QObject
 public:
     using Handler = std::function<QJsonObject(const QByteArray &method, const QString &path,
                                               const QJsonObject &body, int *status)>;
+    // Exact task attachment upload route: raw bytes plus still-encoded metadata.
+    using UploadHandler = std::function<QJsonObject(const QString &path, const QByteArray &body,
+                                                    const QByteArray &encodedFileName,
+                                                    const QByteArray &revision, int *status)>;
 
     explicit LocalWebServer(QObject *parent = nullptr);
     bool start(const QString &webRoot, QString *error = nullptr);
+    static bool isBrowserPortAllowed(quint16 port);
     // Invalidate open tabs and in-flight writes when replacing the database.
     void rotateSession();
     // Contains a session secret in the fragment. Never log this URL.
     QUrl launchUrl(const QString &taskId = QString()) const;
     void setHandler(Handler handler);
+    void setUploadHandler(UploadHandler handler);
 
 private:
     struct Request;
@@ -40,6 +46,7 @@ private:
     QByteArray m_host;
     QByteArray m_token;
     Handler m_handler;
+    UploadHandler m_uploadHandler;
 };
 
 } // namespace kl

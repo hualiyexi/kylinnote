@@ -9,10 +9,12 @@
 
 #include <QDate>
 #include <QHash>
+#include <QJsonObject>
 #include <QObject>
 #include <QSet>
 #include <QSqlDatabase>
 #include <QStringList>
+#include <functional>
 #include <memory>
 
 namespace kl {
@@ -22,6 +24,7 @@ class TaskStore : public QObject
     Q_OBJECT
 public:
     explicit TaskStore(const QSqlDatabase &database, QObject *parent = nullptr);
+    ~TaskStore() override;
     bool load(QString *error = nullptr);
 
     QVector<Entity> entities() const;
@@ -31,11 +34,21 @@ public:
     QVector<Folder> folders() const;
     QVector<Section> sections() const;
     Entity entity(const QString &id) const;
+    // allDayEndDate 是可选的全天结束日期（含）：空 = 单日；有值时必须同时有 allDayDate，
+    // 且不能与 startAt/dueAt 并存。校验统一在 entitycodec::validate。
+    // reminders 非空时按给定顺序一次写入全部提醒，与逐条 addReminder 一样不按触发时刻去重；
+    // 此时忽略 reminderAt，门面由最早一条重算。提醒与实体走同一次 prepareSave/commit，
+    // 任一条时刻无效则整单失败、零写入。
+    // continuousReminder 为任务级持续提醒开关，与提醒在同一事务写入。
     QString createTask(const QString &title, const QString &listId = QString(),
                        const QString &sectionId = QString(), const QString &parentId = QString(),
-                       const QDate &allDayDate = QDate());
+                       const QDate &allDayDate = QDate(), const QDateTime &startAt = QDateTime(),
+                       const QDateTime &dueAt = QDateTime(), const QDateTime &reminderAt = QDateTime(),
+                       const QString &recurrence = QString(), const QDate &allDayEndDate = QDate(),
+                       const QVector<QDateTime> &reminders = QVector<QDateTime>(),
+                       bool continuousReminder = false);
     // 在 parentId 下创建子任务：父项必须是存在、未删除、active 的任务。
-    // 子任务继承 listId/sectionId/allDayDate/startAt/dueAt/timeZone（时间视图立即可见），
+    // 子任务继承 listId/sectionId/allDayDate/allDayEndDate/startAt/dueAt/timeZone（时间视图立即可见），
     // 不继承置顶、提醒、重复与完成状态；sortOrder 为同级末尾 max+1。
     // 复用 createTask 的 prepareSave/commit 与父子校验，失败返回空 id。
     QString createSubtask(const QString &title, const QString &parentId);
@@ -86,14 +99,20 @@ public:
     // 归档只改清单本身（archivedAtUtcMs），绝不批量改任务状态、日期或生成重复实例；
     // 收集箱禁止归档。归档清单的任务不再提醒、不进活动视图。
     bool setListArchived(const QString &id, bool archived);
+    // 清单置顶只切换 lists.pinned，不修改 sortOrder；收集箱固定不可置顶。
+    bool setListPinned(const QString &id, bool pinned);
     bool isListArchived(const QString &id) const;
     QSet<QString> archivedListIds() const;        // 供 ViewSpec 归档过滤上下文使用
+    // 整清单原子复制：一次 commit 生成新清单、分区、任务/笔记、检查项、标签关联、
+    // 提醒、重复序列/链接与附件受管文件副本。mode 为 active / all-preserve / all-reset。
+    // 返回新清单 id；失败时清理本次新建附件文件，数据库零部分写入。
+    QString cloneList(const QString &id, const QString &mode);
     bool deleteList(const QString &id);
     QString createGroup(const QString &name) { return createList(name); }
     bool renameGroup(const QString &id, const QString &name) { return renameList(id, name); }
     bool deleteGroup(const QString &id) { return deleteList(id); }
     // 顺延至今天：只处理 active、未删除、未归档清单且 effectiveDate<today 的任务。
-    // 按 effectiveDate 到 today 的天数统一平移 allDayDate/due/start；
+    // 按 effectiveDate 到 today 的天数统一平移 allDayDate/allDayEndDate/due/start；
     // 带时刻的值在应用时区下保留时刻和跨日跨度；提醒及其余字段不动。
     // 单事务提交，失败不产生部分成功；返回 false 时可用 lastError() 查原因。
     bool postponeOverdueTasks(const QStringList &ids, const QDate &today);
@@ -106,8 +125,8 @@ public:
     // 实际变化的行；adjustPinned=true 时才修改 source 的 pinnedAt：pinned 置位时
     // 未置顶取当前时刻、已置顶保持原值，清除时清空 pinnedAt；detachParent 清 parentId。
     // 时间分区（TaskDrop::isTimeSection）要求 targetDate 与 TaskDrop::dateForSection
-    // 的映射一致，并按 source effectiveDate 到 targetDate 平移 allDayDate/startAt/dueAt
-    // （应用时区下保留时刻与跨度，提醒/重复不动）；无有效原日期的时间分区拖入拒绝。
+    // 的映射一致，并按 source effectiveDate 到 targetDate 平移 allDayDate/allDayEndDate/startAt/dueAt
+    // （应用时区下保留时刻与跨度，全天范围保持天数不变，提醒/重复不动）；无有效原日期的时间分区拖入拒绝。
     // 非时间分区要求 targetDate 无效，不暗改日期。adjustPinned=true 且
     // targetSection="pinned" 时 pinned 必须为 true（明显矛盾拒绝）。adjustDate=false
     // 用于同段手动排序：targetDate 必须无效，保留“最近7天”段内原有的后天以后日期。
@@ -126,6 +145,7 @@ public:
 
     QString addChecklistItem(const QString &entityId, const QString &text);
     bool setChecklistDone(const QString &itemId, bool done);
+    bool setChecklistText(const QString &itemId, const QString &text);
     bool removeChecklistItem(const QString &itemId);
     QVector<TaskReminder> reminders(const QString &entityId) const;
     TaskReminder addReminder(const QString &entityId, const QDateTime &triggerAt);
@@ -133,6 +153,14 @@ public:
     bool markReminderDelivered(const QString &reminderId, const QDateTime &expectedTrigger, const QDateTime &now);
     bool markReminderNotified(const QString &entityId, const QDateTime &expectedReminder, const QDateTime &now);
     bool isReminderDelivered(const QString &reminderId) const;
+    bool isReminderAcknowledged(const QString &reminderId) const;
+    // 持续提醒：按本安装最近 deliveredAt 做 CAS 再投递（30 秒间隔、triggerAt+30 分钟窗口），
+    // 只更新 reminder_deliveries，不推进实体正文 revision。
+    bool repeatReminderDelivered(const QString &reminderId, const QDateTime &expectedDeliveredAt,
+                                 const QDateTime &now);
+    // 持续提醒明确关闭/处理：以当前 deliveredAt 与未确认状态做 CAS 写入 acknowledgedAt。
+    bool acknowledgeReminder(const QString &reminderId, const QDateTime &now = QDateTime::currentDateTimeUtc());
+    static bool acknowledgeActiveReminder(const QString &reminderId, const QDateTime &now = QDateTime());
     QString installationId() const;
     QString deviceId() const;
     QString inboxListId() const;
@@ -147,6 +175,12 @@ public:
     QVector<Attachment> attachments(const QString &entityId) const;
     QString attachmentFilePath(const Attachment &attachment) const;
     Attachment importAttachment(const QString &entityId, const QString &sourcePath);
+    // Web 原始字节导入入口：复用 importContent 与 importAttachment 的事务/touch/清理语义；
+    // 回收站任务与归档清单拒绝，笔记与已完成任务按现有可编辑语义允许。
+    Attachment importAttachmentBytes(const QString &entityId, const QString &originalName,
+                                     const QByteArray &bytes);
+    // 测试用最小系统打开注入；未设置时保持 QDesktopServices 默认打开。
+    void setAttachmentOpener(std::function<bool(const QString &)> opener);
     bool removeAttachment(const QString &entityId, const QString &attachmentId);
     bool refreshAttachmentState(const QString &attachmentId);
     bool openAttachment(const QString &attachmentId);
@@ -160,11 +194,23 @@ public:
     bool endEditSession(const QString &sessionId);
     bool endAllSessions();
 
+    // 保存过滤器（ViewDef）CRUD：name trim 后 1..64；spec 经 filterspec 规范化后存储。
+    // 旧的非 FilterSpec view_defs 仍可加载，但不能作为更新/删除目标。
+    QVector<ViewDef> viewDefs() const;
+    ViewDef viewDef(const QString &id) const;
+    QString createViewDef(const QString &name, const QString &specJson);
+    QString createViewDef(const QString &name, const QJsonObject &spec);
+    bool saveViewDef(const ViewDef &viewDef);
+    bool deleteViewDef(const QString &id);
+    QString createFilter(const QString &name, const QString &specJson) { return createViewDef(name, specJson); }
+    bool saveFilter(const ViewDef &viewDef) { return saveViewDef(viewDef); }
+    bool deleteFilter(const QString &id) { return deleteViewDef(id); }
+
     QString localMeta(const QString &key) const;
     bool setLocalMeta(const QString &key, const QString &value);
     QVector<OutboxItem> outbox() const { return m_snapshot.outbox; }
 
-    // 仅接受 KylinList.Entities v2/v3 + KLB1 magic 的新 .klb 容器；不兼容旧备份。
+    // 仅接受 KylinList.Entities v2..v5 + KLB1 magic 的新 .klb 容器；不兼容旧备份。
     bool exportBackup(const QString &path);
     bool importBackup(const QString &path);
     QString lastError() const { return m_lastError; }

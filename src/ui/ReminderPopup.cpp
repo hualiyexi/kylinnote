@@ -15,6 +15,7 @@
 #include <QVBoxLayout>
 #include "../domain/ViewSpec.h"
 #include "../app/Branding.h"
+#include "../app/TaskStore.h"
 #include "AppIcons.h"
 #include "design/ThemeManager.h"
 #include "design/TypeSystem.h"
@@ -155,6 +156,11 @@ ReminderPopup::ReminderPopup(const Entity& task, QString reminderId, QWidget* pa
         close();
     });
     connect(m_close, &QToolButton::clicked, this, &QDialog::close);
+    // 持续提醒在弹窗被明确关闭/处理（含完成、打开任务等关闭路径）时记录本地确认，
+    // 只对仍有效的 active 持续任务生效；普通单次提醒与已完成/归档等由 Store 闸门忽略。
+    connect(this, &QDialog::finished, this, [this](int) {
+        if (!m_reminderId.isEmpty()) TaskStore::acknowledgeActiveReminder(m_reminderId);
+    });
     connect(&ThemeManager::instance(), &ThemeManager::themeChanged, this,
             [this](ds::Theme) { applyTheme(); });
     applyTheme();

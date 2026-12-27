@@ -14,9 +14,9 @@ KylinList 使用 C++14、Qt Widgets、Qt Sql/SQLite 和 Qt Network。Linux 系�
 
 具体环境、已验证结果及何时需要重新检查见[兼容性基线](kylin-development-workflow.md)。**部署用客户端安装包只从上述 GitHub CI 获取，不在开发机本地编译。**日常内网发布可直接用 `python -I kylinlist-deploy/fetch_ci_release.py <RUN_ID> <新目录>` 下载并核验完整 `kylinlist-update-bundle`，再用 `bash kylinlist-deploy/package.sh <目录>` 生成自动发布的 incoming；详见[更新流程](updates.md)与 `kylinlist-deploy/README.txt`。以下本地构建命令只用于开发、兼容性诊断或单独测试，不是日常发布步骤。
 
-## WebUI 分支：先构建离线资源
+## WebUI：先构建离线资源
 
-以下步骤用于 WebUI 开发分支，不适用于旧版发布包。构建机使用 Node.js 22.23.4，在仓库根目录、运行下文任一平台的 CMake 或打包命令**之前**执行：
+以下步骤用于 1.3.0 起的 WebUI 版本，旧版发布包仍可参考原有路径。构建机使用 Node.js 22.23.4，在仓库根目录、运行下文任一平台的 CMake 或打包命令**之前**执行：
 
 ```powershell
 npm --prefix web ci --ignore-scripts --no-audit --no-fund
@@ -254,7 +254,7 @@ GitHub Actions 的 Linux ARM64、Linux amd64 与 Windows x64 三个构建目标�
 
 默认令牌仅有 `contents: read`。只有已有 `v*` 标签触发、且两个 Linux 架构和 Windows 的打包 job 都成功后，独立 release job 才获得 `contents: write` 并上传该次产物；普通分支上的 push、PR、手工运行不会创建 Release，也不会自动创建标签。
 
-Qt 的 LGPLv3 文本、MD4C MIT 许可证及第三方说明会随包保留。Qt 对应版本源代码可从 https://code.qt.io/ 获取；fcitx-qt5 平台输入法插件的版本、许可证与源地址，以及其他组件信息见仓库根的 `THIRD_PARTY.md`。
+Qt 的 LGPLv3 文本、MD4C MIT 许可证、Twemoji CC-BY-4.0 全文与署名及第三方说明会随包保留。Qt 对应版本源代码可从 https://code.qt.io/ 获取；fcitx-qt5 平台输入法插件的版本、许可证与源地址，以及彩色 Emoji 的固定版本和校验信息见仓库根的 `THIRD_PARTY.md`。
 
 三个构建目标全部通过后，`update-bundle` 作业运行 `packaging/generate-update-manifest.py`，把六个安装包汇总为内网更新发布目录并上传为 `kylinlist-update-bundle`；`v*` 标签构建还会校验标签与 `CMakeLists.txt` 项目版本严格一致。本地只验证单架构时，可对已有产物单独运行生成器：
 

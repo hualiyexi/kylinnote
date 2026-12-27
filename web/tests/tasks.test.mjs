@@ -4,8 +4,9 @@ import { createPinia } from 'pinia'
 import { useTasks } from '../src/tasks.ts'
 import { createApi } from '../src/api.ts'
 import { readLaunch, rememberDraft, takeDraft } from '../src/launch.ts'
-import { calendarDays, localTime, matches, shiftDay, shiftMonth, taskDay } from '../src/views.ts'
+import { calendarDays, emptySearchFilters, localTime, matches, matchesSearch, shiftDay, shiftMonth, taskDay } from '../src/views.ts'
 import { fixture } from './fixture.mjs'
+import { isSupportedRecurrence } from '../src/recurrence.ts'
 
 function setup(t) {
   const fake = fixture()
@@ -27,7 +28,7 @@ test('consume the fragment once, do not expose the token, and isolate restored d
   }
   assert.deepEqual(readLaunch(browser), { token: 'fixture-only', taskId: 'abc+1', quick: true })
   assert.equal(location.hash, '')
-  const edit = { id: 't1', revision: '3', title: '修改', body: '草稿' }
+  const edit = { id: 't1', revision: '3', title: '修改', body: '草稿', check: '未提交检查项', child: '未提交子任务', tag: '' }
   rememberDraft(browser, '新任务', edit)
   assert.equal(readLaunch(browser).token, 'fixture-only')
   assert.deepEqual(takeDraft(browser), { quick: '新任务', edit })
@@ -50,12 +51,64 @@ test('checklist writes follow the latest saved revision and operate on a single 
   const [{ id }] = store.current.checklist
   assert.ok(await store.change(store.current, { checklist: { id, done: true } }))
   assert.equal(store.current.checklist[0].done, true)
+  assert.ok(await store.change(store.current, { checklist: { id, text: '复查并更新' } }))
+  assert.equal(store.current.checklist[0].text, '复查并更新')
+  assert.equal(store.current.checklist[0].id, id)
+  assert.equal(store.current.checklist[0].done, true)
   assert.ok(await store.change(store.current, { checklist: { id } }))
   assert.deepEqual(store.current.checklist, [])
   assert.equal(store.current.body, '保留编辑中的正文')
-  assert.deepEqual(calls.slice(-3).map(call => [call.method, call.body]), [
-    ['POST', { revision: '2', text: '校对' }], ['PATCH', { revision: '3', done: true }], ['DELETE', { revision: '4' }],
+  assert.deepEqual(calls.slice(-4).map(call => [call.method, call.body]), [
+    ['POST', { revision: '2', text: '校对' }], ['PATCH', { revision: '3', done: true }],
+    ['PATCH', { revision: '4', text: '复查并更新' }], ['DELETE', { revision: '5' }],
   ])
+})
+
+test('attachment uploads flush once, advance revisions per file and preserve every local input draft', async t => {
+  const { store, calls } = setup(t)
+  await store.start('fixture-only', 't1')
+  store.draft.body = '先保存这段正文'
+  store.detailInputs.check = '尚未提交的检查项'
+  store.detailInputs.child = '尚未提交的子任务'
+  const excel = new File([new Uint8Array([0x50, 0x4b, 0x03, 0x04, 0, 13, 10])], '季度报表.xlsx')
+  const archive = new File([new Uint8Array([0x50, 0x4b, 0x03, 0x04, 1, 2, 3])], '原始压缩包.zip')
+  assert.equal(await store.uploadAttachments([excel, archive]), 2)
+  assert.deepEqual(store.current.attachments.map(item => [item.originalName, item.mime]), [
+    ['季度报表.xlsx', 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet'],
+    ['原始压缩包.zip', 'application/zip'],
+  ])
+  assert.equal(store.current.revision, '4')
+  assert.equal(store.draft.base.revision, '4')
+  assert.equal(store.draft.body, '先保存这段正文')
+  assert.equal(store.detailInputs.check, '尚未提交的检查项')
+  assert.equal(store.detailInputs.child, '尚未提交的子任务')
+  assert.equal(store.conflict, false)
+  const uploads = calls.filter(call => call.path.endsWith('/attachments'))
+  assert.equal(uploads.length, 2)
+  assert.deepEqual(uploads.map(call => call.options.headers.get('X-KylinList-Revision')), ['2', '3'])
+  assert.equal(uploads[0].body, excel)
+  assert.equal(Buffer.from(uploads[0].options.headers.get('X-KylinList-File-Name'), 'base64').toString('utf8'), '季度报表.xlsx')
+  assert.ok(await store.refresh())
+  assert.equal(store.conflict, false)
+  assert.equal(store.detailInputs.check, '尚未提交的检查项')
+  assert.equal(await store.openAttachment(store.current.attachments[0]), true)
+  const opening = calls.at(-1)
+  assert.equal(opening.path, `/api/v1/tasks/t1/attachments/${store.current.attachments[0].id}/open`)
+  assert.deepEqual(opening.body, { revision: '4' })
+  assert.equal(store.current.revision, '4')
+})
+
+test('invalid or unattached file drops stay local and explain the required target', async t => {
+  const { store, calls } = setup(t)
+  await store.start('fixture-only')
+  assert.equal(await store.uploadAttachments([new File(['x'], 'x.txt')]), 0)
+  assert.match(store.commandError, /先选择任务/)
+  await store.select('t1')
+  const before = calls.length
+  assert.equal(await store.uploadAttachments([new File([], 'empty.txt')]), 0)
+  assert.match(store.commandError, /1 字节到 2 MiB/)
+  assert.equal(calls.length, before)
+  assert.equal(store.current.attachments.length, 0)
 })
 
 test('sorting within a list preserves the snapshot and keeps undated tasks last', async t => {
@@ -116,12 +169,101 @@ test('adding, searching, list navigation and native desktop changes share one sn
   assert.deepEqual(store.visible.map(item => item.id), ['t1'])
   store.query = '例会'
   assert.deepEqual(store.visible.map(item => item.id), ['t2'])
+  store.tasks.get('t4').checklist = [{ id: 'c1', text: '归还转接头', done: false }]
+  store.query = '转接头'
+  assert.deepEqual(store.visible.map(item => item.id), ['t4'])
   await store.navigate('list:work')
   assert.equal(store.query, '')
   assert.equal(store.counts.get('list:work'), 2)
   assert.equal(store.visible.length, 2)
   store.showCompleted = true
   assert.equal(store.visible.length, 3)
+})
+
+test('search stays empty without criteria and combines keyword, list, tag, kind and status filters', async t => {
+  const { store } = setup(t)
+  await store.start('fixture-only')
+  await store.navigate('search')
+  assert.equal(store.visible.length, 0)
+  store.query = '核对'
+  assert.deepEqual(store.visible.map(item => item.id), ['t1'])
+  store.searchFilters = { ...emptySearchFilters(), listId: 'home' }
+  assert.equal(store.visible.length, 0)
+  store.searchFilters = { ...emptySearchFilters(), priority: '2' }
+  assert.deepEqual(store.visible.map(item => item.id), ['t1'])
+  store.query = ''
+  store.searchFilters = { ...emptySearchFilters(), tag: '例会' }
+  assert.deepEqual(store.visible.map(item => item.id), ['t2'])
+  store.searchFilters = { ...emptySearchFilters(), kind: 'note', status: 'active' }
+  assert.deepEqual(store.visible.map(item => item.id), ['t5'])
+  store.searchFilters = { ...emptySearchFilters(), kind: 'task', status: 'completed' }
+  assert.deepEqual(store.visible.map(item => item.id), ['t6'])
+  assert.equal(matchesSearch(store.tasks.get('t1'), store.lists, store.today, '', emptySearchFilters()), false)
+})
+
+test('statistics sends live text and checklist without saving the task', async t => {
+  const { store, calls } = setup(t)
+  await store.start('fixture-only', 't1')
+  store.draft.title = 'Two words'
+  store.draft.body = '**bold** draft'
+  const stats = await store.measureText(store.draft.title, store.draft.body, ['check item'])
+  assert.deepEqual(stats, { words: 7, characters: 35 })
+  const request = calls.at(-1)
+  assert.equal(request.path, '/api/v1/statistics')
+  assert.equal(request.method, 'POST')
+  assert.deepEqual(request.body, { title: 'Two words', body: '**bold** draft', checklist: ['check item'] })
+  assert.equal(store.current.title, '核对本周工作计划')
+  assert.equal(store.current.revision, '1')
+})
+
+test('detail input drafts are tracked and reset only when the selected task changes', async t => {
+  const { store } = setup(t)
+  await store.start('fixture-only', 't1')
+  assert.equal(store.hasInputDraft, false)
+  store.detailInputs.check = '  '
+  assert.equal(store.hasInputDraft, false)
+  store.detailInputs.check = '未提交检查项'
+  store.detailInputs.child = '未提交子任务'
+  store.detailInputs.tag = ''
+  assert.equal(store.hasInputDraft, true)
+  assert.ok(await store.select('t2'))
+  assert.deepEqual(store.detailInputs, { check: '', child: '', tag: null })
+  assert.equal(store.hasInputDraft, false)
+  store.detailInputs.tag = ''
+  assert.equal(store.hasInputDraft, true)
+  store.detailInputs.tag = null
+  store.detailInputs.child = '另一项'
+  assert.ok(await store.select('t2'))
+  assert.equal(store.detailInputs.child, '另一项')
+  assert.ok(await store.select())
+  assert.equal(store.hasInputDraft, false)
+})
+
+test('a blank quick title creates nothing and never blocks navigation', async t => {
+  const { store, calls, snapshot } = setup(t)
+  await store.start('fixture-only')
+  const before = snapshot.tasks.map(task => ({ ...task }))
+  assert.equal(await store.add('   '), undefined)
+  assert.equal(await store.navigate('today'), true)
+  assert.equal(store.scope, 'today')
+  assert.equal(store.saveError, '')
+  assert.deepEqual(snapshot.tasks, before)
+  assert.ok(calls.every(call => call.method === 'GET'))
+})
+
+test('an existing task with a cleared title stays intact and blocks leaving the draft', async t => {
+  const { store, calls, snapshot } = setup(t)
+  await store.start('fixture-only', 't1')
+  const original = { ...snapshot.tasks[0] }
+  store.draft.title = ''
+  store.draft.body = ''
+  assert.equal(await store.navigate('all'), false)
+  assert.equal(await store.select('t2'), false)
+  assert.equal(store.draft.base.id, 't1')
+  assert.equal(store.saveError, '请输入非空的单行标题后再保存。')
+  assert.deepEqual(snapshot.tasks[0], original)
+  assert.equal(store.tasks.get('t1').title, original.title)
+  assert.ok(calls.every(call => call.method === 'GET'))
 })
 
 test('polling never replaces a dirty draft, and a stale write cannot navigate away', async t => {
@@ -207,6 +349,30 @@ test('incremental reminder commands preserve sibling reminders and never send an
   assert.equal(calls.at(-1).method, 'DELETE')
   assert.equal(calls.at(-1).path, `/api/v1/tasks/t1/reminders/${a.id}`)
   assert.deepEqual(store.current.reminders, [b])
+  await store.change(store.current, { addReminder: ms - 3600000 })
+  assert.equal(store.current.reminders.length, 2)
+  assert.ok(await store.change(store.current, {
+    allDayDate: null, startAtUtcMs: null, dueAtUtcMs: null, recurrence: 'none', clearPrimaryReminder: true,
+  }))
+  assert.deepEqual(calls.at(-1).body, {
+    revision: calls.at(-1).body.revision, allDayDate: null, startAtUtcMs: null, dueAtUtcMs: null,
+    recurrence: 'none', clearPrimaryReminder: true,
+  })
+  assert.deepEqual(store.current.reminders, [b])
+})
+
+test('overdue postponement updates only the requested tasks and shows a non-undo notice', async t => {
+  const { store, calls, snapshot } = setup(t)
+  snapshot.tasks[0].allDayDate = '2000-01-01'
+  snapshot.tasks[1].allDayDate = '2999-01-01'
+  await store.start('fixture-only')
+  const future = snapshot.tasks[1].allDayDate
+  assert.ok(await store.postpone(['t1']))
+  assert.deepEqual(calls.at(-1).body, { ids: ['t1'] })
+  assert.equal(store.tasks.get('t1').allDayDate, store.today)
+  assert.equal(store.tasks.get('t2').allDayDate, future)
+  assert.equal(store.notice, '已顺延')
+  assert.equal(store.undo, null)
 })
 
 test('settings entry reads and saves autostart without rewriting tasks', async t => {
@@ -214,13 +380,26 @@ test('settings entry reads and saves autostart without rewriting tasks', async t
   await store.start('fixture-only')
   const revision = snapshot.tasks[0].revision
   assert.ok(await store.loadSettings())
-  assert.deepEqual(store.settings, { autostart: false, autostartWritable: true })
+  assert.deepEqual(store.settings, {
+    autostart: false, autostartWritable: true, showCompleted: false, showDetails: false, sidebarHidden: false, calendarWeeks: 5,
+  })
   assert.ok(await store.changeAutostart(true))
   assert.equal(store.settings.autostart, true)
   assert.deepEqual(calls.slice(-2).map(call => [call.method, call.path, call.body]), [
     ['GET', '/api/v1/settings', null],
     ['PUT', '/api/v1/settings', { autostart: true }],
   ])
+  assert.ok(await store.changeDisplayPreferences({ showCompleted: true, showDetails: true, sidebarHidden: true, calendarWeeks: 6 }))
+  assert.equal(store.showCompleted, true)
+  assert.equal(store.showBody, true)
+  assert.equal(store.calendarWeeks, 6)
+  assert.deepEqual(calls.at(-1).body, { showCompleted: true, showDetails: true, sidebarHidden: true, calendarWeeks: 6 })
+  store.showCompleted = false
+  store.showBody = false
+  assert.ok(await store.loadSettings())
+  assert.equal(store.showCompleted, true)
+  assert.equal(store.showBody, true)
+  assert.equal(store.calendarWeeks, 6)
   assert.equal(snapshot.tasks[0].revision, revision)
 })
 
@@ -269,7 +448,7 @@ test('folders, list appearance and sections share the backend snapshot through d
   await store.start('fixture-only')
   assert.ok(await store.saveFolder({ name: '项目', icon: '📁' }))
   const folder = store.data.folders[0]
-  assert.ok(await store.saveList({ name: '新清单', kind: 'task', folderId: folder.id, icon: '🗂', color: '#EC6666' }))
+  assert.ok(await store.saveList({ name: '新清单', folderId: folder.id, icon: '🗂', color: '#EC6666' }))
   assert.equal(store.list.folderId, folder.id)
   assert.equal(store.list.color, '#EC6666')
   assert.ok(await store.saveFolder({ folder, changes: { name: '工作', icon: '' } }))
@@ -289,6 +468,23 @@ test('folders, list appearance and sections share the backend snapshot through d
   assert.equal(store.data.folders.length, 0)
   assert.equal(store.lists.get(task.listId).folderId, null)
   assert.ok(store.tasks.has(task.id))
+})
+
+test('moving lists clears sections, deleting lists trashes tasks and permanent deletion removes them', async t => {
+  const { store, snapshot } = setup(t)
+  snapshot.tasks[0].sectionId = 's1'
+  await store.start('fixture-only', 't1')
+  assert.ok(await store.change(store.current, { listId: 'home' }))
+  assert.equal(store.current.listId, 'home')
+  assert.equal(store.current.sectionId, null)
+  const home = store.lists.get('home')
+  assert.ok(await store.removeList(home))
+  assert.equal(store.lists.has('home'), false)
+  assert.equal(store.tasks.get('t1').deleted, true)
+  assert.ok(await store.removePermanently(store.tasks.get('t1')))
+  assert.equal(store.tasks.has('t1'), false)
+  assert.equal(store.scope, 'trash')
+  assert.equal(store.notice, '已永久删除')
 })
 
 test('default order follows sortOrder then newest creation before and after reload', async t => {
@@ -317,8 +513,112 @@ test('quick-date override and subtask creation never mix parent, date and list f
   await store.navigate('tomorrow')
   const parent = await store.add('约时间', 'work', undefined, '2031-04-02')
   assert.deepEqual(calls.at(-1).body, { title: '约时间', listId: 'work', allDayDate: '2031-04-02' })
+  await store.select(parent.id)
+  store.detailInputs.child = '准备材料'
   await store.add('准备材料', undefined, parent.id)
-  assert.deepEqual(calls.at(-1).body, { title: '准备材料', parentId: parent.id })
+  assert.equal(store.detailInputs.child, '')
+  assert.equal(store.conflict, false)
+  assert.deepEqual(calls.filter(call => call.method === 'POST' && call.path === '/api/v1/tasks').at(-1).body, {
+    title: '准备材料', parentId: parent.id,
+  })
+  const dueAtUtcMs = Date.parse('2031-04-02T18:30:00+08:00')
+  const reminderAtUtcMs = Date.parse('2031-04-02T18:00:00+08:00')
+  const timed = await store.add('定时任务', 'work', undefined, undefined, undefined, {
+    allDayDate: null, startAtUtcMs: null, dueAtUtcMs, recurrence: 'weekly', reminderAtUtcMs,
+  })
+  assert.deepEqual(calls.at(-1).body, {
+    title: '定时任务', listId: 'work', allDayDate: null, startAtUtcMs: null,
+    dueAtUtcMs, recurrence: 'weekly', reminderAtUtcMs,
+  })
+  assert.equal(timed.dueAtUtcMs, dueAtUtcMs)
+  assert.equal(timed.reminders.length, 1)
+  await store.navigate('tomorrow')
+  const next = await store.add('连续添加', 'work')
+  assert.equal(next.allDayDate, shiftDay(store.today, 1))
+  assert.equal(next.dueAtUtcMs, undefined)
+  assert.equal(next.reminders.length, 0)
+})
+
+test('one list holds tasks and notes while schedules belong only to tasks', async t => {
+  const { store, calls } = setup(t)
+  await store.start('fixture-only')
+  const task = await store.add('混合任务', 'work', undefined, '2026-12-31')
+  const note = await store.add('混合笔记', 'work', undefined, '2026-12-31', undefined, undefined, 'note')
+  assert.equal(task.kind, 'task')
+  assert.equal(note.kind, 'note')
+  assert.equal(note.listId, task.listId)
+  assert.equal(calls.at(-1).body.kind, 'note')
+  assert.equal('allDayDate' in calls.at(-1).body, false)
+  await store.navigate('list:work')
+  assert.ok(store.visible.some(item => item.id === task.id))
+  assert.ok(store.visible.some(item => item.id === note.id))
+})
+
+test('duplicate, conversion and parent linking use the latest revision and returned task state', async t => {
+  const { store, calls, snapshot } = setup(t)
+  await store.start('fixture-only', 't1')
+  const original = store.current
+  assert.ok(await store.change(original, {
+    allDayDate: '2027-01-02', allDayEndDate: '2027-01-04', startAtUtcMs: null, dueAtUtcMs: null,
+    recurrence: 'weekly', tags: ['计划'],
+  }))
+  assert.ok(await store.change(store.current, { checklist: { text: '检查材料' } }))
+  assert.ok(await store.change(store.current, { addReminder: Date.parse('2027-01-02T09:00:00+08:00') }))
+  const source = store.current
+  const copy = await store.duplicateTask(source)
+  assert.ok(copy)
+  assert.notEqual(copy.id, source.id)
+  assert.notEqual(copy.checklist[0].id, source.checklist[0].id)
+  assert.equal(copy.reminders.length, 0)
+  assert.equal(copy.recurrence, 'none')
+  assert.equal(source.reminders.length, 1)
+  assert.equal(source.recurrence, 'weekly')
+  assert.equal(copy.allDayEndDate, '2027-01-04')
+  assert.deepEqual(calls.at(-1).body, { revision: source.revision })
+  assert.equal(store.current.id, copy.id)
+  assert.equal(store.notice, '已创建副本')
+
+  await store.select(original.id)
+  const conversionRevision = store.current.revision
+  assert.ok(await store.convertTask(store.current, 'note'))
+  assert.equal(calls.at(-1).body.kind, 'note')
+  assert.equal(calls.at(-1).body.revision, conversionRevision)
+  assert.equal(store.current.kind, 'note')
+  assert.equal(store.current.allDayDate, '2027-01-02')
+  assert.equal(store.current.allDayEndDate, '2027-01-04')
+  assert.equal(store.current.recurrence, 'none')
+  assert.deepEqual(store.current.reminders, [])
+  const suspended = snapshot.tasks.find(item => item.id === original.id)
+  assert.equal(suspended.allDayEndDate, '2027-01-04')
+  assert.equal(suspended.recurrence, 'weekly')
+  assert.equal(suspended.reminders.length, 1)
+  assert.equal(store.notice, '已转换')
+  assert.ok(await store.convertTask(store.current, 'task'))
+  assert.equal(store.current.kind, 'task')
+  assert.equal(store.current.allDayEndDate, '2027-01-04')
+  assert.equal(store.current.recurrence, 'weekly')
+  assert.equal(store.current.reminders.length, 1)
+  const descendant = await store.add('随主任务移动的后代', undefined, original.id)
+  assert.ok(descendant)
+
+  const parent = snapshot.tasks.find(item => item.id === 't2')
+  parent.sortOrder = 2
+  store.tasks.get(parent.id).sortOrder = 2
+  const parentRevision = parent.revision
+  assert.ok(await store.setParent(store.current, parent.id))
+  const { orderedIds, ...dropFields } = calls.at(-1).body
+  assert.deepEqual(dropFields, {
+    targetSection: 'list:work', targetParentId: parent.id, adjustDate: false, adjustPinned: false,
+  })
+  assert.equal(new Set(orderedIds).size, orderedIds.length)
+  assert.ok(orderedIds.includes(parent.id))
+  assert.ok(orderedIds.indexOf(parent.id) < orderedIds.indexOf(original.id))
+  assert.ok(orderedIds.indexOf(original.id) < orderedIds.indexOf(descendant.id))
+  assert.equal(store.current.parentId, parent.id)
+  assert.equal(parent.sortOrder, 2)
+  assert.notEqual(parent.revision, parentRevision)
+  assert.equal(store.notice, '已关联主任务')
+  assert.ok(snapshot.tasks.some(item => item.id === copy.id))
 })
 
 test('date scopes, archived lists, discarded entries and note lists follow desktop semantics', async t => {
@@ -337,11 +637,137 @@ test('date scopes, archived lists, discarded entries and note lists follow deskt
   assert.equal(store.isActive(task), false)
   await store.navigate('list:work')
   assert.equal(store.visible.length, 2)
-  await store.saveList({ name: '资料', kind: 'note' })
-  const note = await store.add('待整理', store.list.id)
+  await store.saveList({ name: '资料' })
+  const note = await store.add('待整理', store.list.id, undefined, undefined, undefined, undefined, 'note')
   assert.equal(note.kind, 'note')
   assert.equal(store.isActive(note), false)
   await store.change(note, { deleted: true })
   await store.navigate('trash')
   assert.deepEqual(store.visible.map(item => item.title), ['待整理'])
+})
+
+test('folder scopes aggregate mixed lists, counts and the valid quick-add target', async t => {
+  const { store, snapshot, calls } = setup(t)
+  snapshot.folders.push({ id: 'folder-a', name: '聚合文件夹', revision: '1', icon: '', sortOrder: 0 })
+  snapshot.lists.find(list => list.id === 'work').folderId = 'folder-a'
+  snapshot.lists.find(list => list.id === 'home').folderId = 'folder-a'
+  snapshot.lists.find(list => list.id === 'work').sortOrder = 1
+  snapshot.lists.find(list => list.id === 'home').sortOrder = 2
+  await store.start('fixture-only')
+  await store.navigate('folder:folder-a')
+  assert.equal(store.heading, '聚合文件夹')
+  assert.equal(store.creationList.id, 'work')
+  assert.equal(store.counts.get('folder:folder-a'), 3)
+  assert.deepEqual(store.visible.map(item => item.id).sort(), ['t1', 't2', 't4'].sort())
+  assert.deepEqual(store.groups.map(([, group]) => group.name), ['工作安排', '个人事务'])
+  const created = await store.add('聚合清单新任务', store.creationList.id, undefined, undefined, undefined, {
+    allDayDate: store.today, reminders: [Date.parse(`${store.today}T09:00+08:00`), Date.parse(`${store.today}T10:00+08:00`)],
+  })
+  assert.ok(created)
+  assert.equal(store.scope, 'folder:folder-a')
+  assert.equal(created.reminders.length, 2)
+  const post = calls.filter(call => call.method === 'POST' && call.path === '/api/v1/tasks').at(-1)
+  assert.deepEqual(post.body.reminders, created.reminders.map(item => item.triggerAtUtcMs))
+  assert.equal(Object.prototype.hasOwnProperty.call(post.body, 'reminderAtUtcMs'), false)
+  snapshot.folders = []
+  await store.refresh(true)
+  assert.equal(store.scope, 'all')
+})
+
+test('folder aggregates exclude archived members and search week includes overdue tasks', async t => {
+  const { store, snapshot } = setup(t)
+  snapshot.folders.push({ id: 'folder-a', name: '聚合文件夹', revision: '1', icon: '', sortOrder: 0 })
+  snapshot.lists.find(list => list.id === 'work').folderId = 'folder-a'
+  snapshot.lists.find(list => list.id === 'home').folderId = 'folder-a'
+  snapshot.lists.find(list => list.id === 'work').archived = true
+  const overdue = snapshot.tasks[0]
+  overdue.allDayDate = '2026-12-20'
+  const lists = new Map(snapshot.lists.map(list => [list.id, list]))
+  assert.equal(matches(overdue, 'folder:folder-a', lists, '2026-12-27'), false)
+  assert.equal(matchesSearch(overdue, lists, '2026-12-27', '', { ...emptySearchFilters(), date: 'week' }), false)
+  const active = snapshot.tasks.find(item => item.id === 't4')
+  active.allDayDate = '2026-12-20'
+  assert.equal(matches(active, 'folder:folder-a', lists, '2026-12-27'), true)
+  assert.equal(matchesSearch(active, lists, '2026-12-27', '', { ...emptySearchFilters(), date: 'week' }), true)
+})
+
+test('the recurrence editor accepts only the backend-supported rule family', () => {
+  for (const rule of ['none', 'daily', 'weekly', 'monthly', 'yearly', 'RRULE:FREQ=DAILY;INTERVAL=2', 'FREQ=WEEKLY;INTERVAL=999',
+    'RRULE:FREQ=YEARLY', 'RRULE:FREQ=WEEKLY;BYDAY=MO,TU,WE,TH,FR', 'RRULE:FREQ=DAILY;TT_SKIP=HOLIDAY',
+    'RRULE:FREQ=DAILY;TT_SKIP=OFFICIAL_WORKDAY', 'ERULE:NAME=FORGETTINGCURVE;CYCLE=0']) {
+    assert.equal(isSupportedRecurrence(rule), true, rule)
+  }
+  for (const rule of ['RRULE:FREQ=DAILY;COUNT=3', 'RRULE:FREQ=DAILY;UNTIL=20270101T000000Z',
+    'RRULE:FREQ=DAILY;INTERVAL=0', 'RRULE:FREQ=DAILY;INTERVAL=1000', 'RRULE:FREQ=DAILY;BYDAY=MO',
+    'ERULE:NAME=FORGETTINGCURVE']) {
+    assert.equal(isSupportedRecurrence(rule), false, rule)
+  }
+})
+
+test('date edits submit the complete reminder draft and continuous flag in one revision-checked patch', async t => {
+  const { store, snapshot, calls } = setup(t)
+  const trigger = Date.parse('2027-01-01T09:00+08:00')
+  snapshot.tasks[0].reminders = [{ id: 'r-existing', triggerAtUtcMs: trigger, delivered: true }]
+  await store.start('fixture-only', 't1')
+  const next = Date.parse('2027-01-02T09:00+08:00')
+  assert.ok(await store.change(store.current, {
+    allDayDate: '2027-01-02', continuousReminder: true,
+    reminders: [{ id: 'r-existing', triggerAtUtcMs: next }, { triggerAtUtcMs: next + 3600000 }],
+  }))
+  const patch = calls.filter(call => call.method === 'PATCH').at(-1)
+  assert.equal(patch.path, '/api/v1/tasks/t1')
+  assert.deepEqual(patch.body.reminders, [{ id: 'r-existing', triggerAtUtcMs: next }, { triggerAtUtcMs: next + 3600000 }])
+  assert.equal(patch.body.continuousReminder, true)
+  assert.equal(calls.some(call => call.path.includes('/reminders')), false)
+  assert.equal(store.current.reminders.length, 2)
+  assert.equal(store.current.reminders[0].id, 'r-existing')
+  assert.equal(store.current.reminders.every(reminder => !reminder.delivered), true)
+})
+
+test('list pinning preserves the current view and duplication honors all three completion modes', async t => {
+  const { store } = setup(t)
+  await store.start('fixture-only')
+  assert.ok(await store.setListPinned(store.lists.get('work'), true))
+  assert.equal(store.scope, 'all')
+  assert.equal(store.lists.get('work').pinned, true)
+  const source = store.lists.get('work')
+  assert.ok(await store.duplicateList(source, 'active'), store.commandError)
+  const active = store.list
+  assert.equal(active.pinned, false)
+  assert.equal(store.data.tasks.filter(task => task.listId === active.id).length, 2)
+  assert.ok(await store.duplicateList(source, 'all-preserve'))
+  const preserved = store.list
+  assert.equal(store.data.tasks.filter(task => task.listId === preserved.id).length, 3)
+  assert.equal(store.data.tasks.filter(task => task.listId === preserved.id && task.completed).length, 1)
+  assert.ok(await store.duplicateList(source, 'all-reset'))
+  const reset = store.list
+  assert.equal(store.data.tasks.filter(task => task.listId === reset.id).length, 3)
+  assert.equal(store.data.tasks.filter(task => task.listId === reset.id && task.completed).length, 0)
+})
+
+test('saved filters drive CRUD, calendar intersections, builtin notes and deletion fallback', async t => {
+  const { store } = setup(t)
+  await store.start('fixture-only')
+  const spec = {
+    version: 1, mode: 'normal', listIds: ['work'], tags: [], date: 'any', startDate: '', endDate: '',
+    priorities: [], kinds: [], status: 'any', keyword: '',
+  }
+  const saved = await store.saveFilter({ name: '工作过滤', spec })
+  assert.ok(saved)
+  assert.equal(store.data.filters.length, 1)
+  store.selectCalendarFilter(saved.id)
+  assert.deepEqual(store.calendarViewTasks.map(task => task.listId), ['work', 'work'])
+  store.toggleCalendarList('home')
+  assert.deepEqual(store.calendarViewTasks, [])
+  store.toggleCalendarList('home')
+  store.toggleCalendarTag('例会')
+  assert.deepEqual(store.calendarViewTasks.map(task => task.id), ['t2'])
+  store.toggleCalendarTag('例会')
+  store.selectCalendarFilter('builtin:notes')
+  assert.deepEqual(store.calendarViewTasks.map(task => task.kind), ['note'])
+  assert.equal(store.calendarFilterCounts.get('builtin:notes'), 1)
+  store.selectCalendarFilter(saved.id)
+  assert.ok(await store.removeFilter(saved))
+  assert.equal(store.calendarFilterId, '')
+  assert.equal(store.data.filters.length, 0)
 })

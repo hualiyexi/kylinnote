@@ -2,6 +2,7 @@
 import { nextTick, ref } from 'vue'
 import { useTasks } from './tasks.ts'
 import type { Folder } from './api.ts'
+import EmojiField from './EmojiField.vue'
 
 const store = useTasks()
 const dialog = ref<HTMLDialogElement>()
@@ -42,7 +43,8 @@ defineExpose({ open })
     <form @submit.prevent="save">
       <h2 id="folder-title">{{ current ? '编辑文件夹' : '新建文件夹' }}</h2>
       <label>文件夹名称<input ref="field" v-model="name" type="text" maxlength="64" required autofocus></label>
-      <label>自定义 emoji（留空使用默认图标）<input v-model="icon" type="text" maxlength="16" placeholder="例如 🗂"></label>
+      <label>文件夹图标</label>
+      <EmojiField v-model="icon" label="文件夹图标" fallback="folder" :disabled="!!store.writing" />
       <p v-if="store.commandError" class="error" role="alert">{{ store.commandError }}</p>
       <footer>
         <button v-if="current" type="button" class="text-action danger-action" :disabled="!!store.writing" @click="remove">删除文件夹</button>

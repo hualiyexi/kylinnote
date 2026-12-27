@@ -14,9 +14,10 @@
 namespace kl {
 namespace backupcodec {
 
-// v4：folders 增加 icon。读入兼容 v2/v3（缺省补默认值：文件夹无图标）；
-// 更旧版本与 v5+ 一律拒绝，旧程序（只认 v3）也会拒绝 v4。
-const int kVersion = 4;
+// v5：lists 增加 pinned，entities 增加 continuousReminder/recurrenceCycle；
+// 读入兼容 v2/v3/v4（缺省补默认值：pinned=false、continuousReminder=false、
+// recurrenceCycle=0），更旧版本与 v6+ 一律拒绝，旧程序（只认 v4）也会拒绝 v5。
+const int kVersion = 5;
 const int kMinimumVersion = 2;
 const qint64 kMaximumRevision = 9007199254740991LL;
 inline QString formatName() { return QStringLiteral("KylinList.Entities"); }
@@ -48,6 +49,16 @@ inline bool readListAppearance(const QJsonObject &object, QString *icon, QString
     }
     if (!isValidListIcon(*icon) || !isValidListColor(*color))
         return entitycodec::fail(error, QStringLiteral("清单 icon 或 color 非法"));
+    return true;
+}
+inline bool readListPinned(const QJsonObject &object, bool *pinned, QString *error)
+{
+    *pinned = false;
+    if (object.contains(QStringLiteral("pinned"))) {
+        if (!object.value(QStringLiteral("pinned")).isBool())
+            return entitycodec::fail(error, QStringLiteral("清单 pinned 必须为布尔值"));
+        *pinned = object.value(QStringLiteral("pinned")).toBool();
+    }
     return true;
 }
 inline int entityPosition(const EntitySnapshot &snapshot, const QString &id)
@@ -208,6 +219,7 @@ inline QJsonObject toJson(const EntitySnapshot &snapshot, const QVector<EntityEv
         object.insert(QStringLiteral("kind"), entityKindName(row.kind)); object.insert(QStringLiteral("isInbox"), row.inbox);
         object.insert(QStringLiteral("icon"), row.icon); object.insert(QStringLiteral("color"), row.color);
         object.insert(QStringLiteral("archivedAtUtcMs"), static_cast<double>(row.archivedAtUtcMs));
+        object.insert(QStringLiteral("pinned"), row.pinned);
         lists.append(object);
     }
     for (const Section &row : snapshot.sections)
@@ -274,7 +286,7 @@ inline bool fromJson(const QJsonObject &root, EntitySnapshot *out, QVector<Entit
     if (root.value(QStringLiteral("format")).toString() != formatName()
         || !entitycodec::readInteger(root.value(QStringLiteral("version")), kMinimumVersion, kVersion, &version)
         || !entitycodec::validTimeZone(defaultTimezone))
-        return entitycodec::fail(error, QStringLiteral("不是受支持的 KylinList.Entities v2/v3/v4 备份；旧格式不迁移"));
+        return entitycodec::fail(error, QStringLiteral("不是受支持的 KylinList.Entities v2/v3/v4/v5 备份；旧格式不迁移"));
     const char *const arrays[] = {"folders","lists","sections","recurrenceSeries","entities","recurrenceLinks",
         "attachments","events","checklistItems","tags","entityTags","reminders","viewDefs"};
     for (const char *key : arrays) if (!root.value(QLatin1String(key)).isArray())
@@ -297,7 +309,8 @@ inline bool fromJson(const QJsonObject &root, EntitySnapshot *out, QVector<Entit
         const QJsonObject object = value.toObject(); TaskList row;
         if (!readNamed(object, QStringLiteral("folderId"), &row.id, &row.name, &row.folderId,
                        &row.sortOrder, &row.createdAt, &row.updatedAt, &row.revision, &row.serverRevision, error)) return false;
-        if (!readListAppearance(object, &row.icon, &row.color, &row.archivedAtUtcMs, error)) return false;
+        if (!readListAppearance(object, &row.icon, &row.color, &row.archivedAtUtcMs, error)
+            || !readListPinned(object, &row.pinned, error)) return false;
         if (listIds.contains(row.id) || (!row.folderId.isEmpty() && !folderIds.contains(row.folderId))
             || !object.value(QStringLiteral("isInbox")).isBool())
             return entitycodec::fail(error, QStringLiteral("清单 id、文件夹或 inbox 字段非法"));

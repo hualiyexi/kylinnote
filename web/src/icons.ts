@@ -7,9 +7,20 @@ export const icons = {
   flag: 'priority-0', bell: 'item-reminder', done: 'sidebar-completed-list', abandoned: 'wont-do',
   check: 'selected', checkbox: 'checkbox', hoverCheck: 'hover-checkbox', completed: 'completed',
   checklist: 'md-item-checked', trash: 'delete', archive: 'archive', archived: 'closed-list',
-  restore: 'restore', undo: 'undo', refresh: 'sidebar-sync', panel: 'sidebar-collapse', expandPanel: 'sidebar-expand',
+  unarchive: 'unarchive', restore: 'restore', undo: 'undo', refresh: 'sidebar-sync', panel: 'sidebar-collapse', expandPanel: 'sidebar-expand',
   info: 'note-info', tag: 'tag', clock: 'timecard_time', repeat: 'item-repeat', format: 'md-tl-text',
+  attachment: 'attachment',
   plus: 'add', quickAdd: 'add-kanban-task', close: 'close', right: 'chevron-right', down: 'thin-triangle-down',
+  lastMonth: 'last-month', nextMonth: 'next-month',
+  // Month navigator arrows are the original kalendae pair; lastMonth/nextMonth keep their own glyphs.
+  chevronLeft: 'kalendae-chevron-left', chevronRight: 'kalendae-chevron-right',
+  // Date shortcuts and the statutory holiday badges (休 / 班).
+  quickToday: 'quick-today', quickTomorrow: 'quick-tomorrow', quickNextWeek: 'quick-nextweek',
+  quickNextMonth: 'quick-nextmonth', quickClear: 'quick-clear',
+  calendarHoliday: 'calendar-holiday', calendarWorkday: 'calendar-workday',
+  // Task context menu.
+  addSubtask: 'subtask-bold', linkParent: 'bind-parent', moveTo: 'move-list', copy: 'copy',
+  link: 'md-tl-link', convertTask: 'convert-task', convertNote: 'convert_note',
   more: 'more', titleMore: 'more-titlebar', enter: 'send', subtask: 'subtask-bold', edit: 'edit',
   settings: 'setting',
   text: 'item-text', sort: 'sort', hideDone: 'hide-completed', hideDetails: 'hide-details',

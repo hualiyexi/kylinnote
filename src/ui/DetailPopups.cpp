@@ -1,5 +1,6 @@
 #include "DetailPopups.h"
 #include "ListAppearance.h"
+#include "../app/TextStatistics.h"
 
 #include <QGraphicsDropShadowEffect>
 #include <QGuiApplication>
@@ -7,7 +8,6 @@
 #include <QLabel>
 #include <QLineEdit>
 #include <QScreen>
-#include <QTextBoundaryFinder>
 #include <QTreeWidget>
 #include <QTreeWidgetItemIterator>
 #include <QVBoxLayout>
@@ -18,25 +18,6 @@
 namespace kl {
 namespace {
 constexpr int shadowMargin = 10;
-
-int wordCount(const QString& text) {
-    QTextBoundaryFinder finder(QTextBoundaryFinder::Word, text);
-    int count = 0;
-    int start = 0;
-    while (true) {
-        const int end = finder.toNextBoundary();
-        if (end < 0) break;
-        const QString part = text.mid(start, end - start);
-        for (const QChar ch : part) {
-            if (ch.isLetterOrNumber()) {
-                ++count;
-                break;
-            }
-        }
-        start = end;
-    }
-    return count;
-}
 
 QString displayDate(const QDateTime& date) {
     return date.isValid() ? toAppTime(date).toString(QStringLiteral("yyyy年M月d日"))
@@ -135,13 +116,10 @@ EntityInfoPopup::EntityInfoPopup(QWidget* parent) : DetailPopup(parent) {
 
 void EntityInfoPopup::setDocument(const Entity& entity, const QString& title,
                                   const QString& plainBody, const QStringList& checklist) {
-    const QString text = title + QLatin1Char('\n') + plainBody + QLatin1Char('\n') + checklist.join(QLatin1Char('\n'));
-    QString characters = text;
-    characters.remove(QLatin1Char('\r'));
-    characters.remove(QLatin1Char('\n'));
-    m_words->setNum(wordCount(text));
+    const TextStatistics stats = statisticsFromPlainText(title, plainBody, checklist);
+    m_words->setNum(stats.words);
     m_words->setToolTip(QStringLiteral("标题、正文与检查项中的中文字符及英文单词，不计格式标记与标点"));
-    m_characters->setNum(characters.toUcs4().size());
+    m_characters->setNum(stats.characters);
     m_characters->setToolTip(QStringLiteral("标题、正文与检查项中的字符，含空格和标点，不含换行与格式标记"));
     m_created->setText(displayDate(entity.createdAt));
     m_updated->setText(displayDate(entity.updatedAt));

@@ -1,10 +1,15 @@
 #include "WebTaskApi.h"
 
+#include "AttachmentStore.h"
 #include "TaskStore.h"
+#include "TextStatistics.h"
 #include "../domain/EntityCodec.h"
+#include "../domain/FilterSpec.h"
 #include "../domain/ViewSpec.h"
 
 #include <QJsonArray>
+#include <QJsonDocument>
+#include <QSet>
 #include <QThread>
 #include <utility>
 
@@ -24,6 +29,8 @@ QJsonObject storeFailure(const TaskStore &store, int *status)
     if (message.endsWith(QStringLiteral("已被其他操作修改，请重新加载"))
         || message.startsWith(QStringLiteral("下一重复实例")))
         return failure(status, 409, message);
+    if (message.contains(QStringLiteral("节假日")))
+        return failure(status, 400, message);
     return failure(status, 500, QStringLiteral("保存失败，请保留当前编辑内容并重试。"));
 }
 
@@ -51,6 +58,69 @@ bool validName(const QString &text, int maxLength)
 {
     return !text.isEmpty() && text.size() <= maxLength && !text.contains(QChar::Null)
         && !text.contains(QLatin1Char('\n')) && !text.contains(QLatin1Char('\r'));
+}
+
+bool decodeCanonicalBase64(const QByteArray &encoded, QByteArray *out)
+{
+    if (encoded.isEmpty() || encoded.size() > 4096 || encoded.size() % 4 != 0) return false;
+    const QByteArray decoded = QByteArray::fromBase64(encoded);
+    if (decoded.isEmpty() || decoded.toBase64() != encoded) return false;
+    *out = decoded;
+    return true;
+}
+
+bool decodeStrictUtf8(const QByteArray &bytes, QString *out)
+{
+    if (bytes.isEmpty()) return false;
+    QString result;
+    result.reserve(bytes.size());
+    const unsigned char *data = reinterpret_cast<const unsigned char *>(bytes.constData());
+    const int size = bytes.size();
+    int index = 0;
+    while (index < size) {
+        const unsigned char first = data[index++];
+        if (first < 0x80) {
+            if (first == 0) return false;
+            result.append(QChar(first));
+            continue;
+        }
+        int extra = 0;
+        uint codePoint = 0;
+        uint minimum = 0;
+        if (first >= 0xC2 && first <= 0xDF) { extra = 1; codePoint = first & 0x1F; minimum = 0x80; }
+        else if (first >= 0xE0 && first <= 0xEF) { extra = 2; codePoint = first & 0x0F; minimum = 0x800; }
+        else if (first >= 0xF0 && first <= 0xF4) { extra = 3; codePoint = first & 0x07; minimum = 0x10000; }
+        else return false;
+        if (index + extra > size) return false;
+        for (int i = 0; i < extra; ++i) {
+            const unsigned char next = data[index++];
+            if ((next & 0xC0) != 0x80) return false;
+            codePoint = (codePoint << 6) | (next & 0x3F);
+        }
+        if (codePoint < minimum || codePoint > 0x10FFFF || (codePoint >= 0xD800 && codePoint <= 0xDFFF))
+            return false;
+        if (codePoint <= 0xFFFF) {
+            result.append(QChar(static_cast<ushort>(codePoint)));
+        } else {
+            const uint value = codePoint - 0x10000;
+            result.append(QChar(static_cast<ushort>(0xD800 + (value >> 10))));
+            result.append(QChar(static_cast<ushort>(0xDC00 + (value & 0x3FF))));
+        }
+    }
+    *out = result;
+    return true;
+}
+
+QJsonObject attachmentJson(const Attachment &attachment)
+{
+    return {{QStringLiteral("id"), attachment.id},
+            {QStringLiteral("originalName"), attachment.originalName},
+            {QStringLiteral("mime"), attachment.mime},
+            {QStringLiteral("size"), static_cast<double>(attachment.size)},
+            {QStringLiteral("isImage"), attachment.isImage},
+            {QStringLiteral("localState"), attachmentFileStateName(attachment.localState)},
+            {QStringLiteral("createdAtUtcMs"), entitycodec::dateJson(attachment.createdAt)},
+            {QStringLiteral("sortOrder"), attachment.sortOrder}};
 }
 
 TaskList findList(const TaskStore &store, const QString &id)
@@ -92,11 +162,42 @@ QJsonObject listJson(const TaskList &list)
 {
     return {{QStringLiteral("id"), list.id}, {QStringLiteral("name"), list.name},
             {QStringLiteral("revision"), QString::number(list.revision)},
-            {QStringLiteral("kind"), entityKindName(list.kind)},
             {QStringLiteral("folderId"), list.folderId.isEmpty() ? QJsonValue(QJsonValue::Null) : QJsonValue(list.folderId)},
             {QStringLiteral("icon"), list.icon}, {QStringLiteral("color"), list.color},
             {QStringLiteral("sortOrder"), list.sortOrder},
-            {QStringLiteral("archived"), list.archivedAtUtcMs > 0}};
+            {QStringLiteral("archived"), list.archivedAtUtcMs > 0},
+            {QStringLiteral("pinned"), list.pinned}};
+}
+
+bool normalizedFilterSpec(const ViewDef &row, QJsonObject *specOut)
+{
+    QJsonParseError parseError;
+    const QJsonDocument document = QJsonDocument::fromJson(row.specJson.toUtf8(), &parseError);
+    if (parseError.error != QJsonParseError::NoError || !document.isObject()) return false;
+    QJsonObject normalized;
+    if (!filterspec::normalize(document.object(), &normalized, nullptr)) return false;
+    if (specOut) *specOut = normalized;
+    return true;
+}
+
+QJsonObject filterJson(const ViewDef &row, const QJsonObject &spec)
+{
+    return {{QStringLiteral("id"), row.id}, {QStringLiteral("name"), row.name},
+            {QStringLiteral("revision"), QString::number(row.revision)},
+            {QStringLiteral("sortOrder"), row.sortOrder}, {QStringLiteral("spec"), spec}};
+}
+
+bool findLegalFilter(const TaskStore &store, const QString &id, ViewDef *filterOut, QJsonObject *specOut)
+{
+    for (const ViewDef &row : store.viewDefs()) {
+        if (row.id != id) continue;
+        QJsonObject spec;
+        if (!normalizedFilterSpec(row, &spec)) return false;
+        if (filterOut) *filterOut = row;
+        if (specOut) *specOut = spec;
+        return true;
+    }
+    return false;
 }
 
 bool activeTask(const TaskStore &store, const Entity &task)
@@ -109,8 +210,13 @@ QJsonObject taskJson(const TaskStore &store, const Entity &task, qint64 revision
 {
     // 空 DesktopNote 的 open 默认是 true，必须同时检查本机是否真的存在该行。
     const DesktopNote note = store.desktopNote(task.id);
+    // 转成笔记后，日期字段仍按实体保留值输出（月历“所有笔记”与有日期笔记过滤依赖它们）；
+    // 提醒与重复继续暂停展示，continuousReminder/recurrence 对外隐藏，调度与状态资格不变。
+    const bool suspended = task.kind == EntityKind::Note;
+    const auto shownDate = [](const QDateTime &value) { return entitycodec::dateJson(value); };
+    const auto shownDay = [](const QDate &value) { return entitycodec::allDayJson(value); };
     QJsonArray reminders;
-    for (const TaskReminder &row : task.reminders) {
+    if (!suspended) for (const TaskReminder &row : task.reminders) {
         reminders.append(QJsonObject{{QStringLiteral("id"), row.id},
                                      {QStringLiteral("triggerAtUtcMs"), entitycodec::dateJson(row.triggerAt)},
                                      {QStringLiteral("delivered"), row.deliveredAt.isValid()}});
@@ -121,9 +227,12 @@ QJsonObject taskJson(const TaskStore &store, const Entity &task, qint64 revision
                                      {QStringLiteral("text"), item.text},
                                      {QStringLiteral("done"), item.done}});
     }
+    QJsonArray attachments;
+    for (const Attachment &attachment : store.attachments(task.id))
+        attachments.append(attachmentJson(attachment));
     return {{QStringLiteral("id"), task.id}, {QStringLiteral("title"), task.title},
             {QStringLiteral("reminders"), reminders}, {QStringLiteral("checklist"), checklist},
-            {QStringLiteral("body"), task.body}, {QStringLiteral("completed"), task.completed},
+            {QStringLiteral("attachments"), attachments}, {QStringLiteral("body"), task.body}, {QStringLiteral("completed"), task.completed},
             {QStringLiteral("abandoned"), task.status == TaskStatus::Abandoned},
             {QStringLiteral("revision"), QString::number(revision)},
             {QStringLiteral("listId"), task.listId},
@@ -136,15 +245,18 @@ QJsonObject taskJson(const TaskStore &store, const Entity &task, qint64 revision
             {QStringLiteral("sectionId"), task.sectionId.isEmpty() ? QJsonValue(QJsonValue::Null) : QJsonValue(task.sectionId)},
             {QStringLiteral("sortOrder"), task.sortOrder},
             {QStringLiteral("priority"), task.priority},
-            {QStringLiteral("allDayDate"), entitycodec::allDayJson(task.allDayDate)},
-            {QStringLiteral("effectiveDate"), entitycodec::allDayJson(effectiveDate(task))},
-            {QStringLiteral("startAtUtcMs"), entitycodec::dateJson(task.startAt)},
-            {QStringLiteral("dueAtUtcMs"), entitycodec::dateJson(task.dueAt)},
+            {QStringLiteral("allDayDate"), shownDay(task.allDayDate)},
+            {QStringLiteral("allDayEndDate"), shownDay(task.allDayEndDate)},
+            {QStringLiteral("effectiveDate"), shownDay(effectiveDate(task))},
+            {QStringLiteral("startAtUtcMs"), shownDate(task.startAt)},
+            {QStringLiteral("dueAtUtcMs"), shownDate(task.dueAt)},
             {QStringLiteral("createdAtUtcMs"), entitycodec::dateJson(task.createdAt)},
             {QStringLiteral("updatedAtUtcMs"), entitycodec::dateJson(task.updatedAt)},
             {QStringLiteral("completedAtUtcMs"), entitycodec::dateJson(task.completedAt)},
             {QStringLiteral("tags"), QJsonArray::fromStringList(task.tags)},
-            {QStringLiteral("recurrence"), task.recurrence}};
+            {QStringLiteral("recurrence"), suspended ? QStringLiteral("none") : task.recurrence},
+            {QStringLiteral("recurrenceCycle"), suspended ? 0 : task.recurrenceCycle},
+            {QStringLiteral("continuousReminder"), suspended ? false : task.continuousReminder}};
 }
 
 QJsonObject taskResult(const TaskStore &store, const QString &id)
@@ -156,15 +268,21 @@ QJsonObject taskResult(const TaskStore &store, const QString &id)
 QJsonObject snapshot(const TaskStore &store)
 {
     const auto revisions = store.entityRevisions();
-    QJsonArray tasks, lists, folders, sections;
+    QJsonArray tasks, lists, folders, sections, filters;
     for (const Entity &task : store.entities()) tasks.append(taskJson(store, task, revisions.value(task.id)));
     for (const TaskList &list : store.lists()) lists.append(listJson(list));
     for (const Folder &folder : store.folders()) folders.append(folderJson(folder));
     for (const Section &section : store.sections()) sections.append(sectionJson(section));
+    for (const ViewDef &filter : store.viewDefs()) {
+        QJsonObject spec;
+        if (normalizedFilterSpec(filter, &spec)) filters.append(filterJson(filter, spec));
+    }
     return {{QStringLiteral("tasks"), tasks}, {QStringLiteral("lists"), lists},
             {QStringLiteral("folders"), folders}, {QStringLiteral("sections"), sections},
-            {QStringLiteral("inboxId"), store.inboxListId()}};
+            {QStringLiteral("filters"), filters}, {QStringLiteral("inboxId"), store.inboxListId()}};
 }
+
+QString applySchedule(const QJsonObject &body, Entity *draft);
 
 QJsonObject createTask(TaskStore &store, const QJsonObject &body, int *status)
 {
@@ -183,9 +301,16 @@ QJsonObject createTask(TaskStore &store, const QJsonObject &body, int *status)
             return failure(status, 409, QStringLiteral("只能在未归档的进行中任务下添加子任务。"));
         id = store.createSubtask(title, parent.id);
     } else {
-        if (!onlyFields(body, {QStringLiteral("title"), QStringLiteral("listId"), QStringLiteral("allDayDate"),
-                QStringLiteral("sectionId")}))
-            return failure(status, 400, QStringLiteral("新建任务包含不支持的字段。"));
+        if (!onlyFields(body, {QStringLiteral("title"), QStringLiteral("kind"), QStringLiteral("listId"), QStringLiteral("allDayDate"),
+                QStringLiteral("allDayEndDate"), QStringLiteral("sectionId"), QStringLiteral("startAtUtcMs"), QStringLiteral("dueAtUtcMs"),
+                QStringLiteral("recurrence"), QStringLiteral("reminderAtUtcMs"), QStringLiteral("reminders"),
+                QStringLiteral("continuousReminder")}))
+            return failure(status, 400, QStringLiteral("新建内容包含不支持的字段。"));
+        const QString kind = body.contains(QStringLiteral("kind"))
+            ? body.value(QStringLiteral("kind")).toString() : QStringLiteral("task");
+        if ((body.contains(QStringLiteral("kind")) && !body.value(QStringLiteral("kind")).isString())
+            || (kind != QStringLiteral("task") && kind != QStringLiteral("note")))
+            return failure(status, 400, QStringLiteral("新建内容的类型无效。"));
         const QJsonValue listId = body.value(QStringLiteral("listId"));
         if (!listId.isUndefined() && !isUuid(listId.toString()))
             return failure(status, 400, QStringLiteral("清单编号无效。"));
@@ -201,13 +326,45 @@ QJsonObject createTask(TaskStore &store, const QJsonObject &body, int *status)
             if (section.id.isEmpty() || section.listId != list.id)
                 return failure(status, 404, QStringLiteral("分区不存在或不属于目标清单。"));
         }
-        QDate date;
-        if (body.contains(QStringLiteral("allDayDate"))
-            && (!entitycodec::readAllDay(body.value(QStringLiteral("allDayDate")), &date, nullptr)
-                || (date.isValid() && list.kind == EntityKind::Note)))
-            return failure(status, 400, QStringLiteral("只能为任务指定有效的全天日期。"));
-        id = list.kind == EntityKind::Note ? store.createNote(title, list.id, sectionId)
-                                           : store.createTask(title, list.id, sectionId, QString(), date);
+        Entity schedule;
+        schedule.kind = entityKindFromName(kind);
+        const QString scheduleError = applySchedule(body, &schedule);
+        if (!scheduleError.isEmpty()) return failure(status, 400, scheduleError);
+        QDateTime reminderAt;
+        if (body.contains(QStringLiteral("reminderAtUtcMs"))
+            && (schedule.kind != EntityKind::Task
+                || !entitycodec::readDate(body.value(QStringLiteral("reminderAtUtcMs")), &reminderAt, nullptr)
+                || (!body.value(QStringLiteral("reminderAtUtcMs")).isNull() && !reminderAt.isValid())))
+            return failure(status, 400, QStringLiteral("只能为任务指定有效的提醒时间。"));
+        // 一次创建多条提醒：与单条字段互斥；全部校验通过后才交给 Store 在同一次提交里写入，
+        // 任一元素非法整单拒绝。去重口径与逐条新增接口一致——不按触发时刻去重，每个元素各建一条；
+        // 空数组表示没有提醒。与单条字段一样，笔记不允许出现这个键。
+        bool continuousReminder = false;
+        if (body.contains(QStringLiteral("continuousReminder"))) {
+            if (!body.value(QStringLiteral("continuousReminder")).isBool())
+                return failure(status, 400, QStringLiteral("持续提醒必须为布尔值。"));
+            continuousReminder = body.value(QStringLiteral("continuousReminder")).toBool();
+            if (schedule.kind != EntityKind::Task)
+                return failure(status, 400, QStringLiteral("只能为任务指定持续提醒。"));
+        }
+        QVector<QDateTime> reminders;
+        if (body.contains(QStringLiteral("reminders"))) {
+            const QJsonValue rows = body.value(QStringLiteral("reminders"));
+            if (body.contains(QStringLiteral("reminderAtUtcMs")))
+                return failure(status, 400, QStringLiteral("单条提醒与提醒数组不能同时提交。"));
+            if (schedule.kind != EntityKind::Task || !rows.isArray())
+                return failure(status, 400, QStringLiteral("只能为任务指定有效的提醒时间。"));
+            for (const QJsonValue &row : rows.toArray()) {
+                QDateTime trigger;
+                if (!entitycodec::readDate(row, &trigger, nullptr) || !trigger.isValid())
+                    return failure(status, 400, QStringLiteral("只能为任务指定有效的提醒时间。"));
+                reminders.append(trigger);
+            }
+        }
+        id = schedule.kind == EntityKind::Note ? store.createNote(title, list.id, sectionId)
+                                               : store.createTask(title, list.id, sectionId, QString(), schedule.allDayDate,
+                                               schedule.startAt, schedule.dueAt, reminderAt, schedule.recurrence,
+                                               schedule.allDayEndDate, reminders, continuousReminder);
     }
     if (id.isEmpty()) return storeFailure(store, status);
     if (status) *status = 201;
@@ -217,17 +374,24 @@ QJsonObject createTask(TaskStore &store, const QJsonObject &body, int *status)
 QString applySchedule(const QJsonObject &body, Entity *draft)
 {
     const QJsonValue day = body.value(QStringLiteral("allDayDate"));
+    const QJsonValue end = body.value(QStringLiteral("allDayEndDate"));
     const QJsonValue start = body.value(QStringLiteral("startAtUtcMs"));
     const QJsonValue due = body.value(QStringLiteral("dueAtUtcMs"));
     const QJsonValue recurrence = body.value(QStringLiteral("recurrence"));
-    if (day.isUndefined() && start.isUndefined() && due.isUndefined() && recurrence.isUndefined()) return {};
+    if (day.isUndefined() && end.isUndefined() && start.isUndefined() && due.isUndefined() && recurrence.isUndefined()) return {};
     if (draft->kind != EntityKind::Task) return QStringLiteral("笔记不支持任务日期和重复规则。");
+    // 全天结束日期与开始日期一样只接受 ISO 日期或 null；数字、布尔、数组等类型一律拒绝。
     if ((!day.isUndefined() && !entitycodec::readAllDay(day, &draft->allDayDate, nullptr))
+        || (!end.isUndefined() && !entitycodec::readAllDay(end, &draft->allDayEndDate, nullptr))
         || (!start.isUndefined() && !entitycodec::readDate(start, &draft->startAt, nullptr))
         || (!due.isUndefined() && !entitycodec::readDate(due, &draft->dueAt, nullptr)))
         return QStringLiteral("请使用有效的全天日期、UTC 毫秒时间或 null。");
     const bool timed = draft->startAt.isValid() || draft->dueAt.isValid();
     if (draft->allDayDate.isValid() && timed) return QStringLiteral("全天日期与具体时刻不能同时设置，请显式清空另一项。");
+    if (draft->allDayEndDate.isValid() && !draft->allDayDate.isValid())
+        return QStringLiteral("全天结束日期必须与开始日期一起设置。");
+    if (draft->allDayEndDate.isValid() && draft->allDayEndDate < draft->allDayDate)
+        return QStringLiteral("全天结束日期不能早于开始日期。");
     if (draft->startAt.isValid() && draft->dueAt.isValid() && draft->startAt > draft->dueAt)
         return QStringLiteral("开始时间不能晚于截止时间。");
     if (!recurrence.isUndefined()) {
@@ -237,16 +401,33 @@ QString applySchedule(const QJsonObject &body, Entity *draft)
     }
     if (!draft->allDayDate.isValid() && !timed && draft->recurrence != QStringLiteral("none"))
         return QStringLiteral("重复任务必须指定日期或时间。");
+    if (!draft->recurrence.isEmpty() && draft->recurrence != QStringLiteral("none")) {
+        recurrence::Rule parsed;
+        if (recurrence::parse(draft->recurrence, &parsed) && parsed.kind != recurrence::Kind::None
+            && recurrence::usesCalendar(parsed)) {
+            QDate anchorDate = draft->allDayDate;
+            if (!anchorDate.isValid()) {
+                const QDateTime plan = draft->dueAt.isValid() ? draft->dueAt : draft->startAt;
+                if (plan.isValid()) anchorDate = toAppTime(plan).date();
+            }
+            QString coverageError;
+            if (!recurrence::validateDateCoverage(parsed, anchorDate, &coverageError))
+                return coverageError;
+        }
+    }
     return {};
 }
 
 QString applyEdits(const TaskStore &store, const QJsonObject &body, Entity *draft)
 {
     if (body.size() < 2 || !onlyFields(body, {QStringLiteral("revision"), QStringLiteral("title"),
-            QStringLiteral("body"), QStringLiteral("starred"), QStringLiteral("priority"),
-            QStringLiteral("tags"), QStringLiteral("sectionId"), QStringLiteral("allDayDate"), QStringLiteral("startAtUtcMs"),
-            QStringLiteral("dueAtUtcMs"), QStringLiteral("recurrence")}))
+            QStringLiteral("body"), QStringLiteral("starred"), QStringLiteral("priority"), QStringLiteral("listId"),
+            QStringLiteral("tags"), QStringLiteral("sectionId"), QStringLiteral("allDayDate"), QStringLiteral("allDayEndDate"),
+            QStringLiteral("startAtUtcMs"), QStringLiteral("dueAtUtcMs"), QStringLiteral("recurrence"),
+            QStringLiteral("reminders"), QStringLiteral("continuousReminder"), QStringLiteral("clearPrimaryReminder")}))
         return QStringLiteral("缺少修改内容或包含不支持的字段。");
+    if (body.contains(QStringLiteral("reminders")) && body.contains(QStringLiteral("clearPrimaryReminder")))
+        return QStringLiteral("提醒数组不能与清除主提醒同时提交。");
     if (body.contains(QStringLiteral("title"))) {
         draft->title = body.value(QStringLiteral("title")).toString().trimmed();
         if (!validName(draft->title, 500)) return QStringLiteral("请输入 1 到 500 个字符的单行标题。");
@@ -273,6 +454,15 @@ QString applyEdits(const TaskStore &store, const QJsonObject &body, Entity *draf
         }
     }
     const auto priority = body.value(QStringLiteral("priority"));
+    if (body.contains(QStringLiteral("listId"))) {
+        const auto value = body.value(QStringLiteral("listId"));
+        if (body.contains(QStringLiteral("sectionId"))) return QStringLiteral("移动清单时不能同时保留旧分区。");
+        const TaskList target = value.isString() ? findList(store, value.toString()) : TaskList();
+        if (target.id.isEmpty()) return QStringLiteral("目标清单不存在。");
+        if (target.archivedAtUtcMs > 0) return QStringLiteral("请先取消目标清单归档。");
+        draft->listId = target.id;
+        draft->sectionId.clear();
+    }
     if (body.contains(QStringLiteral("sectionId"))) {
         const auto value = body.value(QStringLiteral("sectionId"));
         const QString sectionId = value.toString();
@@ -288,6 +478,54 @@ QString applyEdits(const TaskStore &store, const QJsonObject &body, Entity *draf
         qint64 number = 0;
         if (!entitycodec::readInteger(priority, 0, 3, &number)) return QStringLiteral("优先级必须为 0 到 3 的整数。");
         draft->priority = static_cast<int>(number);
+    }
+    const auto clearReminder = body.value(QStringLiteral("clearPrimaryReminder"));
+    if (!clearReminder.isUndefined()) {
+        if (!clearReminder.isBool()) return QStringLiteral("清除主提醒必须为布尔值。");
+        // 笔记的提醒只是被暂停且对页面隐藏，不能借这个开关把转回任务后要恢复的提醒删掉。
+        if (clearReminder.toBool() && draft->kind != EntityKind::Task) return QStringLiteral("笔记不支持提醒。");
+        if (clearReminder.toBool()) draft->reminderAt = QDateTime();
+    }
+    if (body.contains(QStringLiteral("reminders"))) {
+        if (draft->kind != EntityKind::Task) return QStringLiteral("笔记不支持提醒。");
+        const QJsonValue rows = body.value(QStringLiteral("reminders"));
+        if (!rows.isArray()) return QStringLiteral("提醒必须为对象数组。");
+        QHash<QString, TaskReminder> existing;
+        for (const TaskReminder &row : draft->reminders) existing.insert(row.id, row);
+        QSet<QString> seen;
+        QVector<TaskReminder> parsed;
+        for (const QJsonValue &value : rows.toArray()) {
+            if (!value.isObject()) return QStringLiteral("提醒必须为对象数组。");
+            const QJsonObject object = value.toObject();
+            if (!onlyFields(object, {QStringLiteral("id"), QStringLiteral("triggerAtUtcMs")})
+                || !object.contains(QStringLiteral("triggerAtUtcMs")))
+                return QStringLiteral("提醒项包含不支持的字段。");
+            QString id;
+            if (object.contains(QStringLiteral("id"))) {
+                const QJsonValue idValue = object.value(QStringLiteral("id"));
+                id = idValue.toString();
+                if (!idValue.isString() || !isUuid(id) || !existing.contains(id) || seen.contains(id))
+                    return QStringLiteral("提醒编号无效或不属于当前任务。");
+                seen.insert(id);
+            }
+            QDateTime trigger;
+            if (!entitycodec::readDate(object.value(QStringLiteral("triggerAtUtcMs")), &trigger, nullptr)
+                || !trigger.isValid())
+                return QStringLiteral("提醒时间必须为有效的 UTC 毫秒整数。");
+            TaskReminder row;
+            if (!id.isEmpty()) row = existing.value(id);
+            row.triggerAt = trigger.toUTC();
+            parsed.append(row);
+        }
+        // 完整替换草稿数组；不修改 reminderAt 门面，由 prepareSave 统一 diff、分配 UUID、
+        // 失效旧投递并在同一次 commit 中写入。
+        draft->reminders = parsed;
+    }
+    if (body.contains(QStringLiteral("continuousReminder"))) {
+        if (!body.value(QStringLiteral("continuousReminder")).isBool())
+            return QStringLiteral("持续提醒必须为布尔值。");
+        if (draft->kind != EntityKind::Task) return QStringLiteral("笔记不支持持续提醒。");
+        draft->continuousReminder = body.value(QStringLiteral("continuousReminder")).toBool();
     }
     return applySchedule(body, draft);
 }
@@ -357,9 +595,17 @@ QJsonObject changeChecklist(TaskStore &store, const Entity &task, const QString 
             return failure(status, 404, QStringLiteral("找不到此检查项。"));
         if (method == "PATCH") {
             const auto done = body.value(QStringLiteral("done"));
-            if (body.size() != 2 || !done.isBool())
-                return failure(status, 400, QStringLiteral("请提交布尔值形式的检查项完成状态。"));
-            if (!store.setChecklistDone(itemId, done.toBool())) return storeFailure(store, status);
+            if (body.size() != 2 || !onlyFields(body, {QStringLiteral("revision"), QStringLiteral("done"),
+                    QStringLiteral("text")}))
+                return failure(status, 400, QStringLiteral("检查项修改包含不支持的字段。"));
+            if (body.contains(QStringLiteral("done"))) {
+                if (!done.isBool()) return failure(status, 400, QStringLiteral("请提交布尔值形式的检查项完成状态。"));
+                if (!store.setChecklistDone(itemId, done.toBool())) return storeFailure(store, status);
+            } else {
+                const QString text = body.value(QStringLiteral("text")).toString().trimmed();
+                if (!validName(text, 32767)) return failure(status, 400, QStringLiteral("请输入非空的单行检查项。"));
+                if (!store.setChecklistText(itemId, text)) return storeFailure(store, status);
+            }
         } else {
             if (body.size() != 1) return failure(status, 400, QStringLiteral("删除检查项仅接受版本号。"));
             if (!store.removeChecklistItem(itemId)) return storeFailure(store, status);
@@ -385,6 +631,45 @@ QJsonObject changeReminder(TaskStore &store, const Entity &task, const QString &
         if (!ownsItem(task.reminders, task.id, reminderId))
             return failure(status, 404, QStringLiteral("该任务没有此提醒。"));
         if (!store.removeReminder(reminderId)) return storeFailure(store, status);
+    }
+    return taskResult(store, task.id);
+}
+
+QJsonObject duplicateTask(TaskStore &store, const Entity &task, const QJsonObject &body, int *status)
+{
+    if (body.size() != 1)
+        return failure(status, 400, QStringLiteral("创建副本仅接受版本号。"));
+    const auto error = checkRevision(body, store.entityRevisions().value(task.id), status);
+    if (!error.isEmpty()) return error;
+    if (task.deleted) return failure(status, 409, QStringLiteral("请先恢复任务。"));
+    if (store.isListArchived(task.listId)) return failure(status, 409, QStringLiteral("请先取消清单归档。"));
+    // 新 id、重置状态、检查项换新 id、提醒/附件/桌面便签不复制等语义全部由 Store 的 cloneTask 决定，
+    // Web 层不重实现；这里只负责校验并返回新副本。
+    const QString created = store.cloneTask(task.id);
+    if (created.isEmpty()) return storeFailure(store, status);
+    if (status) *status = 201;
+    return taskResult(store, created);
+}
+
+QJsonObject convertTask(TaskStore &store, const Entity &task, const QJsonObject &body, int *status)
+{
+    if (body.size() != 2 || !onlyFields(body, {QStringLiteral("revision"), QStringLiteral("kind")}))
+        return failure(status, 400, QStringLiteral("类型转换需要版本号和目标类型。"));
+    const auto error = checkRevision(body, store.entityRevisions().value(task.id), status);
+    if (!error.isEmpty()) return error;
+    const QJsonValue kind = body.value(QStringLiteral("kind"));
+    if (!kind.isString() || (kind.toString() != QStringLiteral("task") && kind.toString() != QStringLiteral("note")))
+        return failure(status, 400, QStringLiteral("目标类型无效。"));
+    const EntityKind target = entityKindFromName(kind.toString());
+    if (target == task.kind) return failure(status, 400, QStringLiteral("内容已经是该类型。"));
+    if (task.deleted) return failure(status, 409, QStringLiteral("请先恢复任务。"));
+    if (store.isListArchived(task.listId)) return failure(status, 409, QStringLiteral("请先取消清单归档。"));
+    // Store 内单事务原地改 kind，不删除重建：正文、日程、提醒、重复、清单项、附件全部保留，
+    // 笔记期间只是暂停，转回任务后恢复。父子限制沿用 Store 的拒绝规则。
+    if (!store.convertKind(task.id, target)) {
+        if (store.lastError().endsWith(QStringLiteral("不能转为笔记")))
+            return failure(status, 409, QStringLiteral("子任务或含有子任务的内容不能转为笔记。"));
+        return storeFailure(store, status);
     }
     return taskResult(store, task.id);
 }
@@ -434,23 +719,18 @@ QJsonObject saveList(TaskStore &store, QString id, const QJsonObject &body, int 
 {
     const QString name = body.value(QStringLiteral("name")).toString().trimmed();
     if (id.isEmpty()) {
-        const QString kind = body.contains(QStringLiteral("kind"))
-            ? body.value(QStringLiteral("kind")).toString() : QStringLiteral("task");
         const QString folderId = body.value(QStringLiteral("folderId")).toString();
         const QString icon = body.value(QStringLiteral("icon")).toString();
         const QString color = body.value(QStringLiteral("color")).toString();
-        if (!onlyFields(body, {QStringLiteral("name"), QStringLiteral("kind"), QStringLiteral("folderId"),
-                QStringLiteral("icon"), QStringLiteral("color")})
+        if (!onlyFields(body, {QStringLiteral("name"), QStringLiteral("folderId"), QStringLiteral("icon"), QStringLiteral("color")})
             || !validName(name, kListNameMaxLength)
-            || (kind != QStringLiteral("task") && kind != QStringLiteral("note"))
-            || (body.contains(QStringLiteral("kind")) && !body.value(QStringLiteral("kind")).isString())
             || (body.contains(QStringLiteral("folderId")) && !body.value(QStringLiteral("folderId")).isString())
             || (body.contains(QStringLiteral("icon")) && !body.value(QStringLiteral("icon")).isString())
             || (body.contains(QStringLiteral("color")) && !body.value(QStringLiteral("color")).isString())
             || (!folderId.isEmpty() && (!isUuid(folderId) || findFolder(store, folderId).id.isEmpty()))
             || !isValidListIcon(icon) || !isValidListColor(color))
-            return failure(status, 400, QStringLiteral("清单名称、类型、文件夹或外观不正确。"));
-        id = store.createList(name, folderId, entityKindFromName(kind), icon, color);
+            return failure(status, 400, QStringLiteral("清单名称、文件夹或外观不正确。"));
+        id = store.createList(name, folderId, EntityKind::Task, icon, color);
         if (id.isEmpty()) return storeFailure(store, status);
         if (status) *status = 201;
     } else {
@@ -459,7 +739,12 @@ QJsonObject saveList(TaskStore &store, QString id, const QJsonObject &body, int 
         const auto error = checkRevision(body, list.revision, status);
         if (!error.isEmpty()) return error;
         if (list.inbox) return failure(status, 400, QStringLiteral("收集箱不支持外观或归档编辑。"));
-        if (body.value(QStringLiteral("archived")).isBool()) {
+        if (body.contains(QStringLiteral("pinned"))) {
+            if (body.size() != 2 || !body.value(QStringLiteral("pinned")).isBool())
+                return failure(status, 400, QStringLiteral("请单独提交布尔值形式的清单置顶状态。"));
+            if (!store.setListPinned(id, body.value(QStringLiteral("pinned")).toBool()))
+                return storeFailure(store, status);
+        } else if (body.value(QStringLiteral("archived")).isBool()) {
             if (body.size() != 2) return failure(status, 400, QStringLiteral("请单独提交清单归档状态。"));
             if (!store.setListArchived(id, body.value(QStringLiteral("archived")).toBool()))
                 return storeFailure(store, status);
@@ -554,6 +839,115 @@ QJsonObject saveSection(TaskStore &store, const QString &id, const QJsonObject &
     return {{QStringLiteral("section"), sectionJson(findSection(store, id))}};
 }
 
+QJsonObject duplicateList(TaskStore &store, const TaskList &list, const QJsonObject &body, int *status)
+{
+    const auto error = checkRevision(body, list.revision, status);
+    if (!error.isEmpty()) return error;
+    if (list.inbox) return failure(status, 400, QStringLiteral("收集箱不可复制。"));
+    if (body.size() != 2 || !onlyFields(body, {QStringLiteral("revision"), QStringLiteral("mode")}))
+        return failure(status, 400, QStringLiteral("复制清单需要版本号和复制模式。"));
+    const QJsonValue modeValue = body.value(QStringLiteral("mode"));
+    const QString mode = modeValue.toString();
+    if (!modeValue.isString() || (mode != QStringLiteral("active")
+            && mode != QStringLiteral("all-preserve") && mode != QStringLiteral("all-reset")))
+        return failure(status, 400, QStringLiteral("复制模式无效。"));
+    const QString created = store.cloneList(list.id, mode);
+    if (created.isEmpty()) return storeFailure(store, status);
+    if (status) *status = 201;
+    return {{QStringLiteral("list"), listJson(findList(store, created))},
+            {QStringLiteral("snapshot"), snapshot(store)}};
+}
+
+QJsonObject createFilter(TaskStore &store, const QJsonObject &body, int *status)
+{
+    if (body.size() != 2 || !onlyFields(body, {QStringLiteral("name"), QStringLiteral("spec")}))
+        return failure(status, 400, QStringLiteral("创建过滤器需要名称和条件。"));
+    const QJsonValue nameValue = body.value(QStringLiteral("name"));
+    if (!nameValue.isString()) return failure(status, 400, QStringLiteral("过滤器名称不正确。"));
+    const QString name = nameValue.toString().trimmed();
+    if (!validName(name, 64))
+        return failure(status, 400, QStringLiteral("过滤器名称必须为 1 到 64 个字符。"));
+    const QJsonValue specValue = body.value(QStringLiteral("spec"));
+    if (!specValue.isObject()) return failure(status, 400, QStringLiteral("过滤器条件必须是对象。"));
+    QJsonObject normalized;
+    QString specError;
+    if (!filterspec::normalize(specValue.toObject(), &normalized, &specError))
+        return failure(status, 400, specError.isEmpty() ? QStringLiteral("过滤器条件无效。") : specError);
+    const QString specJson = QString::fromUtf8(QJsonDocument(normalized).toJson(QJsonDocument::Compact));
+    const QString id = store.createViewDef(name, specJson);
+    if (id.isEmpty()) return storeFailure(store, status);
+    ViewDef row;
+    QJsonObject savedSpec;
+    if (!findLegalFilter(store, id, &row, &savedSpec)) return failure(status, 500, QStringLiteral("过滤器保存失败。"));
+    if (status) *status = 201;
+    return {{QStringLiteral("filter"), filterJson(row, savedSpec)}};
+}
+
+QJsonObject updateFilter(TaskStore &store, const QString &id, const QJsonObject &body, int *status)
+{
+    ViewDef current;
+    QJsonObject currentSpec;
+    if (!findLegalFilter(store, id, &current, &currentSpec))
+        return failure(status, 404, QStringLiteral("过滤器不存在。"));
+    const auto error = checkRevision(body, current.revision, status);
+    if (!error.isEmpty()) return error;
+    if (body.size() < 2 || !onlyFields(body, {QStringLiteral("revision"), QStringLiteral("name"), QStringLiteral("spec")}))
+        return failure(status, 400, QStringLiteral("过滤器修改包含不支持的字段或缺少修改内容。"));
+    ViewDef updated = current;
+    if (body.contains(QStringLiteral("name"))) {
+        if (!body.value(QStringLiteral("name")).isString())
+            return failure(status, 400, QStringLiteral("过滤器名称不正确。"));
+        updated.name = body.value(QStringLiteral("name")).toString().trimmed();
+        if (!validName(updated.name, 64))
+            return failure(status, 400, QStringLiteral("过滤器名称必须为 1 到 64 个字符。"));
+    }
+    if (body.contains(QStringLiteral("spec"))) {
+        if (!body.value(QStringLiteral("spec")).isObject())
+            return failure(status, 400, QStringLiteral("过滤器条件必须是对象。"));
+        QJsonObject normalized;
+        QString specError;
+        if (!filterspec::normalize(body.value(QStringLiteral("spec")).toObject(), &normalized, &specError))
+            return failure(status, 400, specError.isEmpty() ? QStringLiteral("过滤器条件无效。") : specError);
+        updated.specJson = QString::fromUtf8(QJsonDocument(normalized).toJson(QJsonDocument::Compact));
+    }
+    if (!store.saveViewDef(updated)) return storeFailure(store, status);
+    ViewDef row;
+    QJsonObject savedSpec;
+    if (!findLegalFilter(store, id, &row, &savedSpec))
+        return failure(status, 500, QStringLiteral("过滤器保存失败。"));
+    return {{QStringLiteral("filter"), filterJson(row, savedSpec)}};
+}
+
+QJsonObject deleteFilter(TaskStore &store, const QString &id, const QJsonObject &body, int *status)
+{
+    ViewDef current;
+    QJsonObject ignoredSpec;
+    if (!findLegalFilter(store, id, &current, &ignoredSpec))
+        return failure(status, 404, QStringLiteral("过滤器不存在。"));
+    if (body.size() != 1) return failure(status, 400, QStringLiteral("删除过滤器仅接受版本号。"));
+    const auto error = checkRevision(body, current.revision, status);
+    if (!error.isEmpty()) return error;
+    if (!store.deleteViewDef(id)) return storeFailure(store, status);
+    return snapshot(store);
+}
+
+QJsonObject openAttachment(TaskStore &store, const Entity &task, const QString &attachmentId,
+                           const QJsonObject &body, int *status)
+{
+    if (body.size() != 1 || !body.value(QStringLiteral("revision")).isString())
+        return failure(status, 400, QStringLiteral("打开附件仅接受版本号。"));
+    const auto error = checkRevision(body, store.entityRevisions().value(task.id), status);
+    if (!error.isEmpty()) return error;
+    bool owned = false;
+    for (const Attachment &row : store.attachments(task.id))
+        if (row.id == attachmentId) { owned = true; break; }
+    if (!owned) return failure(status, 404, QStringLiteral("该任务没有此附件。"));
+    if (!store.openAttachment(attachmentId))
+        return failure(status, 409, QStringLiteral("附件文件不可用或无法打开，请刷新后重试。"));
+    if (status) *status = 200;
+    return {{QStringLiteral("ok"), true}};
+}
+
 } // namespace
 
 WebTaskApi::WebTaskApi(TaskStore *store, QObject *parent) : QObject(parent), m_store(store)
@@ -587,6 +981,23 @@ QJsonObject WebTaskApi::handle(const QByteArray &method, const QString &path, co
     if (!path.startsWith(prefix)) return notFound();
     const QStringList parts = path.mid(prefix.size()).split(QLatin1Char('/'));
     if (parts.size() > 1 && !isUuid(parts.at(1))) return notFound();
+    if (parts.first() == QStringLiteral("statistics")) {
+        if (parts.size() != 1) return notFound();
+        if (method != "POST") return wrongMethod();
+        const auto items = body.value(QStringLiteral("checklist"));
+        if (body.size() != 3 || !onlyFields(body, {QStringLiteral("title"), QStringLiteral("body"), QStringLiteral("checklist")})
+            || !body.value(QStringLiteral("title")).isString() || !body.value(QStringLiteral("body")).isString()
+            || !items.isArray())
+            return failure(status, 400, QStringLiteral("请提供标题、正文和检查项文本。"));
+        QStringList checklist;
+        for (const auto &item : items.toArray()) {
+            if (!item.isString()) return failure(status, 400, QStringLiteral("检查项文本必须为字符串。"));
+            checklist.append(item.toString());
+        }
+        const TextStatistics stats = statisticsFromPlainText(body.value(QStringLiteral("title")).toString(),
+            statisticsPlainText(body.value(QStringLiteral("body")).toString()), checklist);
+        return {{QStringLiteral("words"), stats.words}, {QStringLiteral("characters"), stats.characters}};
+    }
     if (parts.first() == QStringLiteral("folders")) {
         if (parts.size() > 2 || (parts.size() == 1 && method != "POST")
             || (parts.size() == 2 && method != "PATCH" && method != "DELETE")) return wrongMethod();
@@ -611,20 +1022,78 @@ QJsonObject WebTaskApi::handle(const QByteArray &method, const QString &path, co
         if (!m_store->deleteSection(section.id)) return storeFailure(*m_store, status);
         return snapshot(*m_store);
     }
-    if (parts.first() == QStringLiteral("lists")) {
+    if (parts.first() == QStringLiteral("filters")) {
         if (parts.size() > 2) return notFound();
-        if ((parts.size() == 1 && method != "POST") || (parts.size() == 2 && method != "PATCH"))
-            return wrongMethod();
+        if (parts.size() == 1) {
+            if (method != "POST") return wrongMethod();
+            return createFilter(*m_store, body, status);
+        }
+        if (method != "PATCH" && method != "DELETE") return wrongMethod();
+        if (method == "PATCH") return updateFilter(*m_store, parts.at(1), body, status);
+        return deleteFilter(*m_store, parts.at(1), body, status);
+    }
+    if (parts.first() == QStringLiteral("lists")) {
+        if (parts.size() > 3) return notFound();
+        if (parts.size() == 3) {
+            if (parts.at(2) != QStringLiteral("duplicate")) return notFound();
+            if (method != "POST") return wrongMethod();
+            const TaskList list = findList(*m_store, parts.at(1));
+            if (list.id.isEmpty()) return failure(status, 404, QStringLiteral("清单不存在。"));
+            return duplicateList(*m_store, list, body, status);
+        }
+        if ((parts.size() == 1 && method != "POST")
+            || (parts.size() == 2 && method != "PATCH" && method != "DELETE")) return wrongMethod();
+        if (method == "DELETE" && parts.size() == 2) {
+            const TaskList list = findList(*m_store, parts.at(1));
+            if (list.id.isEmpty()) return failure(status, 404, QStringLiteral("清单不存在。"));
+            if (body.size() != 1) return failure(status, 400, QStringLiteral("删除清单仅接受版本号。"));
+            const auto error = checkRevision(body, list.revision, status);
+            if (!error.isEmpty()) return error;
+            if (list.inbox) return failure(status, 400, QStringLiteral("收集箱不可删除。"));
+            if (!m_store->deleteList(list.id)) return storeFailure(*m_store, status);
+            return snapshot(*m_store);
+        }
         return saveList(*m_store, parts.value(1), body, status);
     }
     if (parts.first() == QStringLiteral("settings")) {
         if (parts.size() != 1) return notFound();
         if (method != "GET" && method != "PUT") return wrongMethod();
-        const auto enabled = body.value(QStringLiteral("autostart"));
-        if (method == "PUT" && (body.size() != 1 || !enabled.isBool()))
-            return failure(status, 400, QStringLiteral("请单独提交布尔值形式的开机自启状态。"));
+        const QStringList fields{QStringLiteral("autostart"), QStringLiteral("showCompleted"),
+                                 QStringLiteral("showDetails"), QStringLiteral("sidebarHidden"),
+                                 QStringLiteral("calendarWeeks")};
+        if (method == "PUT" && (body.isEmpty() || !onlyFields(body, fields))) return failure(status, 400, QStringLiteral("设置包含不支持的字段。"));
+        if (method == "PUT") {
+            for (const QString &field : fields) {
+                if (field == QStringLiteral("calendarWeeks")) continue;
+                if (body.contains(field) && !body.value(field).isBool())
+                    return failure(status, 400, QStringLiteral("设置开关必须为布尔值。"));
+            }
+            const QJsonValue weeks = body.value(QStringLiteral("calendarWeeks"));
+            if (!weeks.isUndefined() && (!weeks.isDouble() || weeks.toDouble() != weeks.toInt()
+                                         || weeks.toInt() < 4 || weeks.toInt() > 6))
+                return failure(status, 400, QStringLiteral("日历显示周数必须为 4、5 或 6。"));
+        }
         if (!m_settingsHandler) return failure(status, 503, QStringLiteral("设置服务暂不可用。"));
         return m_settingsHandler(method, body, status);
+    }
+    if (parts.first() == QStringLiteral("postpone")) {
+        if (parts.size() != 1) return notFound();
+        if (method != "POST") return wrongMethod();
+        const auto ids = body.value(QStringLiteral("ids"));
+        if (!onlyFields(body, {QStringLiteral("ids")}) || !ids.isArray()
+            || ids.toArray().isEmpty() || ids.toArray().size() > 5000)
+            return failure(status, 400, QStringLiteral("请提供要顺延的任务编号。"));
+        QStringList entities;
+        QSet<QString> seen;
+        for (const auto &id : ids.toArray()) {
+            if (!id.isString() || !isUuid(id.toString()) || seen.contains(id.toString()))
+                return failure(status, 400, QStringLiteral("顺延任务编号无效或重复。"));
+            seen.insert(id.toString());
+            entities.append(id.toString());
+        }
+        if (!m_store->postponeOverdueTasks(entities, toAppTime(appNow()).date()))
+            return failure(status, 409, QStringLiteral("部分任务已变化，请刷新后重试。"));
+        return snapshot(*m_store);
     }
     if (parts.first() != QStringLiteral("tasks")) return notFound();
     if (parts.size() == 1) {
@@ -635,13 +1104,33 @@ QJsonObject WebTaskApi::handle(const QByteArray &method, const QString &path, co
     const Entity task = m_store->entity(parts.at(1));
     if (task.id.isEmpty()) return failure(status, 404, QStringLiteral("任务不存在。"));
     if (parts.size() == 2) {
-        if (method != "PATCH") return wrongMethod();
+        if (method != "PATCH" && method != "DELETE") return wrongMethod();
+        if (method == "DELETE") {
+            if (!task.deleted) return failure(status, 409, QStringLiteral("请先把任务移到回收站。"));
+            if (body.size() != 1) return failure(status, 400, QStringLiteral("永久删除仅接受版本号。"));
+            const auto error = checkRevision(body, m_store->entityRevisions().value(task.id), status);
+            if (!error.isEmpty()) return error;
+            if (!m_store->deletePermanently(task.id)) return storeFailure(*m_store, status);
+            return snapshot(*m_store);
+        }
         return patchTask(*m_store, task, body, status);
+    }
+    if (parts.at(2) == QStringLiteral("attachments")) {
+        if (parts.size() != 5 || parts.at(4) != QStringLiteral("open") || !isUuid(parts.at(3)))
+            return notFound();
+        if (method != "POST") return wrongMethod();
+        return openAttachment(*m_store, task, parts.at(3), body, status);
     }
     if (parts.at(2) == QStringLiteral("drop")) {
         if (parts.size() != 3) return notFound();
         if (method != "POST") return wrongMethod();
         return dropTask(*m_store, task.id, body, status);
+    }
+    if (parts.at(2) == QStringLiteral("duplicate") || parts.at(2) == QStringLiteral("convert")) {
+        if (parts.size() != 3) return notFound();
+        if (method != "POST") return wrongMethod();
+        if (parts.at(2) == QStringLiteral("duplicate")) return duplicateTask(*m_store, task, body, status);
+        return convertTask(*m_store, task, body, status);
     }
     const bool checklist = parts.at(2) == QStringLiteral("checklist");
     if (checklist || parts.at(2) == QStringLiteral("reminders")) {
@@ -661,6 +1150,70 @@ QJsonObject WebTaskApi::handle(const QByteArray &method, const QString &path, co
     if (!m_desktopHandler) return failure(status, 503, QStringLiteral("桌面便签服务暂不可用。"));
     if (!m_desktopHandler(task.id, open.toBool()))
         return failure(status, 500, QStringLiteral("桌面便签状态保存失败，请重试。"));
+    return taskResult(*m_store, task.id);
+}
+
+QJsonObject WebTaskApi::handleUpload(const QString &path, const QByteArray &body,
+                                     const QByteArray &encodedFileName, const QByteArray &revision,
+                                     int *status)
+{
+    if (status) *status = 200;
+    if (QThread::currentThread() != thread() || !m_store || m_store->thread() != thread()
+        || m_store->inboxListId().isEmpty())
+        return failure(status, 503, QStringLiteral("任务服务暂不可用。"));
+
+    const QString prefix = QStringLiteral("/api/v1/tasks/");
+    const QString suffix = QStringLiteral("/attachments");
+    if (!path.startsWith(prefix) || !path.endsWith(suffix)
+        || path.size() < prefix.size() + suffix.size())
+        return failure(status, 404, QStringLiteral("接口不存在。"));
+    const QString taskId = path.mid(prefix.size(), path.size() - prefix.size() - suffix.size());
+    if (!isUuid(taskId) || path != prefix + taskId + suffix)
+        return failure(status, 404, QStringLiteral("接口不存在。"));
+
+    const Entity task = m_store->entity(taskId);
+    if (task.id.isEmpty()) return failure(status, 404, QStringLiteral("任务不存在。"));
+
+    bool revisionOk = false;
+    const QString revisionText = QString::fromLatin1(revision);
+    const qint64 expectedRevision = revisionText.toLongLong(&revisionOk);
+    if (revision.size() > 32 || !revisionOk || expectedRevision < 1
+        || revisionText != QString::number(expectedRevision))
+        return failure(status, 400, QStringLiteral("请提供十进制字符串格式的版本号。"));
+
+    if (body.isEmpty())
+        return failure(status, 400, QStringLiteral("附件必须大小为 1 字节到 2 MiB。"));
+    if (body.size() > attachmentcodec::kMaximumAttachmentBytes)
+        return failure(status, 413, QStringLiteral("附件必须大小为 1 字节到 2 MiB。"));
+
+    if (encodedFileName.isEmpty() || encodedFileName.size() > 4096)
+        return failure(status, 400, QStringLiteral("附件文件名编码无效。"));
+    QByteArray nameBytes;
+    if (!decodeCanonicalBase64(encodedFileName, &nameBytes))
+        return failure(status, 400, QStringLiteral("附件文件名编码无效。"));
+    QString originalName;
+    if (!decodeStrictUtf8(nameBytes, &originalName))
+        return failure(status, 400, QStringLiteral("附件文件名编码无效。"));
+    if (!AttachmentStore::isValidOriginalName(originalName))
+        return failure(status, 400, QStringLiteral("附件文件名无效。"));
+
+    if (expectedRevision != m_store->entityRevisions().value(task.id))
+        return failure(status, 409, QStringLiteral("内容已被修改，请保留草稿并重新加载。"));
+    if (task.deleted || m_store->isListArchived(task.listId))
+        return failure(status, 409, QStringLiteral("回收站或已归档清单中的项目不能添加附件。"));
+
+    const Attachment imported = m_store->importAttachmentBytes(task.id, originalName, body);
+    if (imported.id.isEmpty()) {
+        const QString message = m_store->lastError();
+        if (message.contains(QStringLiteral("回收站")) || message.contains(QStringLiteral("归档")))
+            return failure(status, 409, message);
+        if (message.contains(QStringLiteral("文件名")))
+            return failure(status, 400, message);
+        if (message.contains(QStringLiteral("2 MiB")))
+            return failure(status, 413, QStringLiteral("附件必须大小为 1 字节到 2 MiB。"));
+        return storeFailure(*m_store, status);
+    }
+    if (status) *status = 201;
     return taskResult(*m_store, task.id);
 }
 

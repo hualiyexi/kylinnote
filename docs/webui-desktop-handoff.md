@@ -1,8 +1,8 @@
 # 麒麟清单 WebUI 重构交接文档
 
-更新日期：2026-12-26。适用分支：`refactor/webui-desktop`（从 `main` 的 `be520b8` 切出）。
+更新日期：2026-12-27。当前基线：`main` 的 1.3.0 发布提交（紧接 `39f7312` 之后的工作区改动已并入）；本文 §6.6–§6.12 记录 `39f7312` 之后的结果，最新结果以 §6.12 为准。早期章节中的 `refactor/webui-desktop` 和旧测试计数是当时的交接快照。
 
-> **先看这一句**：主面板已经换成系统浏览器打开的本地 Vue 3 页面，SQLite、提醒调度、桌面便签、今日小组件和置顶提醒弹窗仍在原 Qt 常驻进程里。**这是开发中分支，不是可发布成品**：功能尚未与旧原生主面板对齐，旧面板 29 个源码文件仍在 `kylinlist_ui_fixtures` 里供旧测试链接，尚未物理删除；Linux 构建、CI 和用户级安装包在真实 Linux/麒麟上的执行尚未跑通验证。用户明确要求“一步到位”，不做双界面过渡期，不交付半成品。
+> **当前状态**：1.3.0 已按用户当次授权提交、推送并打标签发版；主面板由系统默认浏览器打开本地 Vue 3 WebUI，SQLite、提醒调度、桌面便签、今日小组件和置顶提醒弹窗仍在原 Qt 常驻进程里。旧面板 29 个源码文件仍在 `kylinlist_ui_fixtures` 里供旧测试链接，尚未物理删除；Linux 构建、CI 和用户级安装包在真实 Linux/麒麟上的执行仍以 CI/用户实机结果为准。
 
 相关文档：
 
@@ -63,10 +63,11 @@
 
 - **遵守根目录 `AGENTS.md`**：Qt Widgets 自绘 8 条规则（圆角不用 `setMask`、阴影内容分开裁、浮层 flags、颜色只来自 `ds::` 令牌、原生 `windows`/`xcb` 平台验证窗口合成等）继续约束所有原生便签、小组件、提醒弹窗和安装器窗口。Web 页面只是浏览器里的 HTML/CSS，不冲突。
 - **不碰真实用户数据做测试**：测试一律用 `QTemporaryDir`、`--data-dir` 或环境变量 `KYLINLIST_DATA_DIR` 指向临时目录，并隔离 `QSettings`（`QSettings::setPath` 到临时目录）。绝不读写本机真实的 `%APPDATA%/kylinlist` 或 Linux `~/.local/share/kylinlist`，不修改真实开机自启，不自动上报统计（`isolatedRun` 已禁用自启默认写入和自动统计/更新检查）。
+- **当前主线从 V7 起必须迁移真实用户数据库**：提交记录确认 `main` 的 `HEAD` 在本轮改动前为 schema 7（最近结构提交为 2026-11-15 的 `864b4bb`），schema 8 来自未提交工作区。后续升级必须提供 V7→…→当前版本的逐级事务迁移，不得删库、直接重建或要求重新导入。新增字段使用安全默认值；表重建必须逐行校验并保证失败回滚。迁移测试只构造带代表性的 V7/V8 合成旧库，不读取试用用户的真实文件。旧 `build/1.0.x` 分支及 v1.0.1/v1.0.3 标签曾用 schema 10，不是当前 `main` 的祖先；遇到该旧线数据须单独核查映射，不得套用主线 V7→V9。
 - **绝不泄露启动凭据**：URL fragment 里的 `token` 是 256 位随机值。不打印到 stdout/stderr/日志/测试输出，不放查询串或 Cookie。测试里需要用时从 `launchUrl().fragment()` 解析并放 `Authorization: Bearer` 头。
 - **滴答参考账号只读且已关闭**：用户曾亲自登录一个临时 Chrome（Playwright 启动、独立临时 profile，非默认浏览器 profile）供测量滴答网页版。全程只读取 DOM 标签/通用类名/`getBoundingClientRect`/计算样式，**没有读取或复制任务正文、Cookie、密码，也没有修改账号任何数据或截图账号内容**。该临时浏览器已在收尾时通过 `.tools/dida-reference-live/close` 信号正常关闭。后续如需再测网页细节，重新开独立临时 Chrome 请用户登录，不要在脚本里保存凭据。验收应用本身一律用本地合成数据。
 - **安装与外发授权**：未经用户明确许可，不安装系统工具、不改系统软件源、不向外部发送源码/二进制/机器信息/报告。用户已批准的 npm 授权范围**仅限** `web/` 项目内依赖安装，且必须带 `--ignore-scripts --no-audit --no-fund`，不全局安装。下载新 Docker 基础镜像、apt 包、其他工具前要先问用户。
-- **Git**：当前分支 `refactor/webui-desktop`，不要直接在 `main` 上做。仓库根目录有一个未跟踪文件 `NUL`（本次工作之前就存在），**绝对不要碰它、不要 `git add -A` 把它加进去**，提交时显式指定路径或用 `git add -u` 加显式新文件。本次已按用户要求做了一次阶段性 commit；后续 commit/push/PR 仍需用户明确指示。
+- **Git**：当前工作分支是 `main`；commit/push/PR 仍需用户当次明确指示。仓库根目录有一个未跟踪文件 `NUL`（本次工作之前就存在），**绝对不要碰它、不要 `git add -A` 把它加进去**，提交时显式指定路径或用 `git add -u` 加显式新文件。此前已按用户要求做过阶段性 commit 和合并推送；本轮新改动尚未提交或推送。
 - **如实汇报**：区分“写好了 / 编译过了 / 跑过测试了 / 真机验过了”。容器测试、Windows 测试、WSL 合成测试都不能冒充麒麟真机双击安装或飞腾 ARM64 实测。
 
 ---
@@ -98,10 +99,11 @@ Qt 常驻进程 kylinlist (C++14 / Qt 5.12.8)
 
 - Qt 5.12 没有公开 HTTP 服务端 API，因此用 `QTcpServer`/`QTcpSocket` 自己实现了受限 HTTP/1.1 子集（不引第三方依赖，保证老基线能编译）。
 - 安全模型：
-  - 只监听 `QHostAddress::LocalHost`（127.0.0.1），`NoProxy`，最多 16 个并发连接，每连接 5 秒绝对超时，头最大 16 KiB，请求体最大 1 MiB，单静态资源最大 16 MiB。
+  - 只监听 `QHostAddress::LocalHost`（127.0.0.1），`NoProxy`，最多 16 个并发连接，每连接 5 秒绝对超时，头最大 16 KiB，普通请求体最大 1 MiB，单静态资源最大 16 MiB；精确附件上传路由单独允许 1 字节至 2 MiB 的原始二进制 body。
   - `Host` 必须精确等于 `127.0.0.1:<port>`；拒绝重复头、折行、Transfer-Encoding、Upgrade、Expect；非 GET 仅允许 API 路径的 POST/PATCH/PUT/DELETE。
   - 写请求和带 `Origin` 的请求必须 `Origin: http://127.0.0.1:<port>`；`Sec-Fetch-Site` 若非空只能是 `same-origin` 或 `none`（拒绝跨站 `cross-site` 和 `Origin: null`）。前端 `fetch` 显式设了 `referrerPolicy: 'same-origin'`，所以同源请求 Origin 正常。
   - API 必须 `Authorization: Bearer <token>`（查询串 `?token=` 和 Cookie 明确无效，有测试覆盖）。
+  - 唯一二进制例外是 `POST /api/v1/tasks/{taskId}/attachments`：仅接受 `application/octet-stream`，`X-KylinList-File-Name` 为 UTF-8 原始文件名的标准 Base64，`X-KylinList-Revision` 为十进制字符串 revision。传输层只负责精确路由、头长度与有界读取；业务层严格重编码校验 Base64/UTF-8、文件名和 revision。其他 API 继续保持 JSON 与 1 MiB 上限，不实现 multipart。
   - 静态文件只允许 `/`、`/index.html` 和 `/assets/` 下的白名单扩展名（js/css/svg/png/webp/jpg/jpeg/woff2/woff/ttf），拒绝 `.map`、数据库文件、符号链接和逃逸路径。
   - 响应头：`Cache-Control: no-store`、`X-Content-Type-Options: nosniff`、`X-Frame-Options: DENY`、`Referrer-Policy: no-referrer`、严格 CSP（`default-src 'none'; script-src 'self'; style-src 'self'; img-src 'self'; font-src 'self'; connect-src 'self'; frame-ancestors 'none'; base-uri 'none'; form-action 'none'`）。**注意：因为 CSP 禁止 inline style，图标里的 `<style>` 标签必须剥掉改写成 SVG 属性，`icon-sprite.mjs` 已经处理了 `more` 图标。**
 - **会话轮换 `rotateSession()`（本次收尾新增）**：`importBackup` 成功覆盖数据库后立即轮换 token。原因：恢复后的备份可能包含与恢复前相同 ID、相同 revision 的任务，旧标签页如果还能写，会把旧草稿覆盖到恢复后的数据上。另外修复了一个真实 bug：如果请求头已通过旧 token 校验、body 还在分段上传途中发生了轮换，原逻辑会在中途直接 401 并带未读完 body 关闭 socket，导致 Qt 客户端收到连接重置（状态码 0）而不是 401；现在先把有界请求体读完，再检查 `authenticatedSession == token` 返回 401。已用 `test_localweb` 单测和 `test_webdesktop` 连续 15 次复跑验证稳定。
@@ -115,21 +117,27 @@ Qt 常驻进程 kylinlist (C++14 / Qt 5.12.8)
 
 | 方法 | 路径 | 说明 |
 |---|---|---|
-| GET | `/tasks` | 快照 `{tasks, lists, folders, sections, inboxId}`；任务含 `id,title,body,completed,abandoned,revision(string),listId,sectionId,sortOrder,desktopOpen,starred,kind,status,deleted,parentId,priority,allDayDate,effectiveDate,startAtUtcMs,dueAtUtcMs,createdAtUtcMs,updatedAtUtcMs,completedAtUtcMs,tags,recurrence,reminders[{id,triggerAtUtcMs,delivered}],checklist[{id,text,done}]`；清单含 `folderId,icon,color,sortOrder` |
-| POST | `/tasks` | `{title, listId?, allDayDate?}` 或 `{title, parentId}`（子任务继承父清单，不与 listId/allDayDate 混传）；清单 `kind == note` 时调 `store.createNote` |
-| PATCH | `/tasks/{id}` | 普通字段 `{revision, title?, body?, starred?, priority?, tags?, sectionId?, allDayDate?, startAtUtcMs?, dueAtUtcMs?, recurrence?}`；或单独 `{revision, completed}` / `{revision, deleted}` / `{revision, abandoned}` |
+| GET | `/tasks` | 快照 `{tasks, lists, folders, sections, filters, inboxId}`；任务含 `id,title,body,completed,abandoned,revision(string),listId,sectionId,sortOrder,desktopOpen,starred,kind,status,deleted,parentId,priority,allDayDate,allDayEndDate,effectiveDate,startAtUtcMs,dueAtUtcMs,createdAtUtcMs,updatedAtUtcMs,completedAtUtcMs,tags,recurrence,recurrenceCycle,continuousReminder,reminders[{id,triggerAtUtcMs,delivered}],attachments[{id,originalName,mime,size,isImage,localState,createdAtUtcMs,sortOrder}],checklist[{id,text,done}]`；清单含 `folderId,icon,color,sortOrder,archived,pinned`；附件不暴露受管路径或 SHA-256 |
+| POST | `/tasks` | `{title, listId?, allDayDate?, allDayEndDate?, sectionId?, startAtUtcMs?, dueAtUtcMs?, recurrence?, reminderAtUtcMs?, reminders?}` 原子创建完整日程；`reminders` 是毫秒整数数组，与单条 `reminderAtUtcMs` 互斥，任一元素非法整单零写入；或 `{title, parentId}`（子任务继承父清单，不与日程字段混传）；清单 `kind == note` 时调 `store.createNote` |
+| PATCH | `/tasks/{id}` | 普通字段 `{revision, title?, body?, starred?, priority?, tags?, listId?, sectionId?, allDayDate?, allDayEndDate?, startAtUtcMs?, dueAtUtcMs?, recurrence?, continuousReminder?, reminders?, clearPrimaryReminder?}`；完整 `reminders[{id?,triggerAtUtcMs}]` 与日期/重复/持续提醒共用一次 CAS 和事务，`clearPrimaryReminder` 不能与完整数组混用；移动清单清空旧分区；或单独 `{revision, completed}` / `{revision, deleted}` / `{revision, abandoned}` |
+| DELETE | `/tasks/{id}` | `{revision}`；仅回收站任务可永久删除，子任务级联删除，返回完整快照 |
+| POST | `/statistics` | `{title, body, checklist: string[]}` 对当前未保存草稿做只读统计；共享旧详情弹层的 Markdown 去标记、Qt 单词边界和 Unicode 码点算法，返回 `{words, characters}`，不保存任务 |
+| POST | `/postpone` | `{ids: string[]}`；只顺延指定逾期任务，任何无效编号使整批失败，返回完整快照 |
 | POST | `/tasks/{id}/drop` | 原子拖放：`{orderedIds,targetSection,targetDate?,pinned?,detachParent?,adjustDate?,adjustPinned?,targetParentId?}`，复用 `TaskStore::moveEntityForDrop`；当前 Web 界面只开放同清单默认排序，固定 `adjustDate=false, adjustPinned=false` |
 | PUT | `/tasks/{id}/desktop-note` | `{open: bool}`，通过 `KylinListApp` 注入的 `m_desktopHandler` 调 `TaskStore::saveDesktopState` 开关本机原生便签；只有进行中未归档任务可贴桌面 |
 | POST | `/tasks/{id}/reminders` | `{triggerAtUtcMs}`（epoch 毫秒 number）新增一条提醒，返回更新后的 `{task}` |
 | DELETE | `/tasks/{id}/reminders/{reminderId}` | 校验提醒属于该任务后按提醒 UUID 删除，不动同任务其他提醒 |
 | POST | `/tasks/{id}/checklist` | `{revision, text}` 新增检查项 |
-| PATCH | `/tasks/{id}/checklist/{itemId}` | `{revision, done}` 勾选/取消检查项 |
+| PATCH | `/tasks/{id}/checklist/{itemId}` | `{revision, done}` 勾选/取消，或 `{revision, text}` 改名且保持检查项 UUID |
 | DELETE | `/tasks/{id}/checklist/{itemId}` | body `{revision}`（JSON）删除指定检查项 |
-| POST | `/lists` | `{name, kind?}`（`task` 或 `note`）新建清单 |
-| PATCH | `/lists/{id}` | `{revision, name?, folderId?, icon?, color?}` 编辑普通清单，或单独 `{revision, archived}` 归档/取消归档 |
+| POST | `/tasks/{id}/attachments` | 唯一原始二进制上传路由，请求头携带 Base64 文件名和十进制字符串 revision；单文件 1 字节至 2 MiB，复用 TaskStore 原子导入，成功 `201 {task}`，多文件由前端按最新 revision 逐个提交 |
+| POST | `/tasks/{id}/attachments/{attachmentId}/open` | `{revision}`；校验附件归属后由 Qt 调用系统默认打开器，返回 `{ok:true}`；不接受网页传入路径，不推进任务 revision |
+| POST / PATCH / DELETE | `/lists[/{id}]` | 新建、编辑外观/归档/置顶；删除清单须带 `{revision}`，收集箱不可删，清单内任务/笔记进入回收站，删除返回完整快照 |
+| POST | `/lists/{id}/duplicate` | `{revision,mode}` 原子复制整清单；`active / all-preserve / all-reset` 分别只复制未完成、全部保留完成、全部重置完成，返回 `201 {list,snapshot}`，附件生成独立记录和受管文件副本 |
 | POST / PATCH / DELETE | `/folders[/{id}]` | 新建/改名及 emoji/删除文件夹；写操作带字符串 `revision`，删除返回完整快照，清单移至顶层且任务保留 |
 | POST / PATCH / DELETE | `/sections[/{id}]` | 新建/改名/删除分区；删除返回完整快照，任务移至未分区且内容保留 |
-| GET / PUT | `/settings` | 读取设置 / `{autostart: boolean}` 修改登录自启；`KylinListApp` 注入平台处理器，隔离运行不读真实自启且拒绝写入 |
+| POST / PATCH / DELETE | `/filters[/{id}]` | 保存过滤器 CRUD；复用 `ViewDef/view_defs`，名称 1..64，spec 经原生 FilterSpec 白名单规范化，PATCH/DELETE 使用字符串 revision CAS，删除返回完整快照并写 tombstone/outbox |
+| GET / PUT | `/settings` | 读取设置 / 修改 `{autostart?, showCompleted?, showDetails?, sidebarHidden?, calendarWeeks?}`；显示偏好复用 QSettings 并跨重启持久化，`calendarWeeks` 只接受整数 4/5/6；隔离运行不读真实自启且拒绝 autostart 写入，但允许写临时设置目录中的显示偏好 |
 
 **两个容易误解的数据语义（重要）**：
 - 接口和前端字段 `starred` 实际映射的是 `TaskStore` 的 `pinnedAt`（置顶），UI 文案已经统一改为“置顶 / 取消置顶 / 已置顶”，图标用 `pin-task` / `pin-task-section`（`pin-task-section` 是图钉样式）。如果要恢复滴答的“星标/重要”独立语义，需要改模型映射，不要混着叫。
@@ -152,14 +160,17 @@ Qt 常驻进程 kylinlist (C++14 / Qt 5.12.8)
   - 代次号 `generation` 防止迟到的 GET 覆盖刚完成的写入；写入期间暂停轮询。
   - 详情草稿 `draft` 只跟踪 `title` 和 `body`（800ms 防抖自动保存 + `Ctrl+S` 立即保存）；输入法组词 `compositionstart/end`（含 `keyCode === 229` 判断）期间不触发保存；保存过程中继续输入的字符会保留在新 revision 上继续保存。
   - 409 冲突不丢草稿，界面显示冲突提示、可查看服务端最新版本并选择放弃重载。
-  - 切换任务/视图前 `flush()` 草稿，失败则阻止切换并提示；`beforeunload` 在有脏数据时拦截，`pagehide` 把未提交草稿写入 `sessionStorage` 供同标签页恢复（恢复时若 revision 已变会标冲突而不直接覆盖）。
+  - 切换任务/视图前 `flush()` 草稿，失败则阻止切换并提示；`beforeunload` 在有脏数据时拦截，`pagehide` 把未提交草稿写入 `sessionStorage` 供同标签页恢复（恢复时若 revision 已变会标冲突而不直接覆盖）。快添标题仍是组件局部输入，完全为空时切换视图不创建实体、不发请求也不阻塞；已有任务被清空标题则继续严格校验，绝不能套用“空草稿直接丢弃”而误删或静默放走已有数据。
 - 视图与组件：
-  - `App.vue`：左侧 50px 工具栏（任务、日历、搜索 `Ctrl+K`、笔记、底部设置）、240px `Sidebar`、中间 `TaskPane` 或 `MonthView`（布尔 `monthOpen` 切换，不改 store 的 scope）、右侧 `DetailPane`（`:key="store.draft?.base.id"` 保证切换任务重置内部状态）、清单/文件夹/分区/设置对话框与全局撤销 Toast。快捷键：`Ctrl+S` 保存、`Ctrl+K`/`Ctrl+F` 搜索、`Alt+N` 聚焦快添、`Esc` 关详情/抽屉。注意 **`Ctrl+N` 被浏览器保留新建窗口，Web 端改用 `Alt+N` 并在输入框上标了 `aria-keyshortcuts`**。
-  - `Sidebar.vue`：智能视图（所有、今天、明天、最近 7 天、已置顶、已贴桌面）、收集箱、顶层清单与文件夹混合排序/折叠、清单归属和外观（含已归档折叠、新建清单/文件夹）、底部历史视图（已完成、已放弃、回收站）、底部 78px 迷你周历条（点某天进入 `day:YYYY-MM-DD`）。
-  - `TaskPane.vue`：64px 标题栏（折叠侧栏按钮、标题、排序菜单、更多菜单）、39px 快添栏（带日期与可选分区，回车添加）、分组任务行（40px 高、17px 原生复选框图标、标题、说明图标/重复图标/提醒铃/桌面图标、右侧清单名与日期、悬停显示置顶按钮），上下方向键在行间移动。排序菜单支持默认/日期/优先级/创建时间/标题；**默认排序在同清单内可用 HTML5 拖放持久化，其他模式仍仅前端视图排序**。普通清单可新建/编辑分区，快速添加和详情均可分配分区。
-  - `DetailPane.vue`：48px 顶栏（关闭按钮窄屏显示、复选框、日期与提醒 chip、提醒铃、信息弹层含创建/修改/完成时间和字数）、父任务链接、标题 input（Enter 聚焦正文）、正文 textarea（支持 `Ctrl+B`/`Ctrl+I`/`Ctrl+Shift+X` 插入 Markdown 标记，底栏“文本格式”菜单有更多标记）、检查项列表与连续回车添加、标签显示、提醒列表（单条删除）、子任务列表与添加、底栏（所属清单、保存状态/保存按钮、文本格式、更多操作：优先级 4 色旗帜、子任务、检查项、放弃/恢复、标签编辑对话框、置顶、贴到桌面、移到回收站/恢复）。
-  - `ScheduleDialog.vue` + `DateGrid.vue`：260×540 的日期/提醒弹窗，处理北京时间（`Asia/Shanghai`）转换、全天/起止时间、每天/每周/每月/自定义 RRULE、多提醒增删；不是独立日历页。
-  - `MonthView.vue` + `month.ts`：独立月视图（工具栏第二个图标进入），周一至周日 42 格，按 `effectiveDate` 聚合可见任务，日格预览前 2 项，点日期弹窗可查看全部、勾选完成、向收集箱添加当日任务且不改变当前月份，支持方向键移动焦点。
+  - `App.vue`：左侧 50px 工具栏（任务、搜索、日历、底部设置；没有独立“笔记”rail）、240px `Sidebar`、中间 `TaskPane` 或 `MonthView`、右侧 `DetailPane`，以及清单/文件夹/分区/设置对话框、搜索浮层、全局撤销 Toast 和唯一 Tooltip。搜索按钮先打开模态 `SearchPalette`，再由“完整搜索”携带关键词进入筛选页；`Ctrl+K`/`Ctrl+F` 同样打开浮层。月历无选中任务时全宽，有选中任务时详情为可关闭覆盖层。快捷键：`Ctrl+S` 保存、`Alt+N` 聚焦快添、`Esc` 分层关闭；浏览器保留的 `Ctrl+N` 不拦截。文件拖放只拦截 `DataTransfer.types` 含 `Files` 的事件，不影响任务排序/月历拖放；目标是当前已选任务，上传前先 flush，未选择任务、回收站、归档清单或模态对话框状态下不会误传。
+  - `Sidebar.vue`：智能视图（所有、今天、明天、最近 7 天、已置顶、已贴桌面）、收集箱、顶层清单与文件夹混合排序/折叠、清单归属和外观（含已归档折叠、新建清单/文件夹）、底部历史视图（已完成、已放弃、回收站）。清单右键支持编辑、置顶/取消置顶、整清单复制、归档/取消归档和删除；置顶只在当前容器内优先排序，复制弹窗提供“只复制未完成 / 全部保留完成 / 全部不保留完成”三种范围。主导航 20px 图标使用完整正文墨色、图标到文字 6px，弱色只留给计数和次级操作；底部 78px 迷你周历可展开为 42 格月历。清单与文件夹图标统一由 `EmojiGlyph` 显示。
+  - `CalendarSidebar.vue`：完整月历打开时替代普通任务导航，提供小日历、清单多选、标签多选、全部/所有笔记/已过期内置过滤器及自定义过滤器列表与数量。日历选择独立于普通 `scope` 和搜索条件；清单/标签内部按任一匹配，维度之间取交集。普通过滤器与高级 AND/OR 条件树通过 `FilterDialog.vue`、`FilterGroupEditor.vue` 编辑，保存后同时可在 `SearchPalette` 应用；有日期的笔记可以进入月历，无日期笔记只参与数量和预览。
+  - `TaskPane.vue`：64px 标题栏、39px 快添栏（带日期与可选分区，回车始终创建任务，不提供任务/笔记切换）、分组任务行和右侧详情。任务行左侧 3px 全高色条来自所属清单 `TaskList.color`，与优先级旗帜是不同语义；排序、键盘和拖放语义保持原实现。笔记仍可与任务混在同一清单，通过既有实体/搜索类型能力处理。
+  - `DetailPane.vue`：48px 顶栏（关闭按钮窄屏显示、复选框、日期与提醒 chip、提醒铃、信息弹层含创建/修改/完成时间和字数）、父任务链接、标题 input（Enter 聚焦正文）、正文 textarea（支持 `Ctrl+B`/`Ctrl+I`/`Ctrl+Shift+X` 插入 Markdown 标记，底栏“文本格式”菜单有更多标记）、附件区（原始文件名、大小、缺失/损坏状态、多文件选择入口，点击交给系统默认程序打开）、检查项列表与连续回车添加、标签显示、提醒列表（单条删除）、子任务列表与添加、底栏（所属清单、保存状态/保存按钮、文本格式、更多操作：优先级 4 色旗帜、子任务、检查项、放弃/恢复、标签编辑对话框、置顶、贴到桌面、移到回收站/恢复）。附件响应推进 revision 时只移动草稿基线，保留正在输入的正文、检查项、子任务和标签草稿。
+  - `ScheduleDialog.vue` + `DateGrid.vue`：快添与详情共用的 260px 日期/提醒弹层（时间段 300px），主日期卡片保持挂载，时间、提醒和重复在原位层进入/返回，不显示“北京时间”但继续使用 `Asia/Shanghai` 与 UTC 毫秒。时间段开始/结束日期在对应行下展开共享 `DateGrid`，时间为受控 `HH:mm` 与 48 个半小时选项。提醒使用可多选的相对提前量、自定义数字+分钟/小时/天/周和真实时刻预览；子页取消恢复、确定保留到主草稿，主确定才把日期、完整提醒数组和任务级持续提醒开关一次 PATCH。重复覆盖年/工作日/法定节假日/艾宾浩斯及每 N 天周月年、星期多选和跳过法定节假日。月份导航统一 8×8、1px 灰色空心圆回今天和 12px 同灰色箭头，任务数量点仍为蓝色。
+  - `MonthView.vue` + `calendar.ts`：连续月份、周一至周日网格、ISO-8601 周序号、离线农历/固定节日（1900-01-31 至 2101-01-28，明确不含二十四节气）、4/5/6 周显示密度（QSettings 持久化）、日格创建/完成/当天弹窗和键盘导航。定时跨日任务按 Asia/Shanghai 闭区间展开；从任意日段拖动时按抓取日整体平移，只 PATCH `allDayDate/startAtUtcMs/dueAtUtcMs`，保留时刻、时长、正文、提醒和重复规则。
+  - `EmojiField.vue` + `EmojiGlyph.vue`：清单/文件夹使用分类、中文别名搜索、键盘网格、随机和恢复默认的预置选择器，不再是 Emoji 文本输入。固定 Twemoji 14.0.2 的 306 个彩色 SVG symbol 随 JS 离线打包，许可与校验见 `THIRD_PARTY.md`；库外历史字符串仍保留，但界面显示项目默认 SVG，不退化为系统字体。
+  - `tooltip.ts` + `Tooltip.vue`：全局唯一黑底白字提示，鼠标静止 500ms 后显示，支持视口翻转/夹取、键盘焦点、触摸忽略和 `aria-describedby` 精确恢复；锚点位于模态 dialog 时把提示层移入该 top-layer。业务组件不再依赖原生 `title`。
 - 时间处理统一走 `views.ts` 里的 `Intl.DateTimeFormat('zh-CN', { timeZone: 'Asia/Shanghai', ... })`，与 Qt 端默认 `Asia/Shanghai` 一致，不依赖浏览器所在时区（有对应测试覆盖 UTC 跨日边界）。
 
 ### 4.5 图标管线（复用原库，别再手画）
@@ -171,6 +182,13 @@ Qt 常驻进程 kylinlist (C++14 / Qt 5.12.8)
   - 内联在 HTML 里使 `index.html` 约 303 KB（gzip 约 79 KB），本地回环加载无压力，且符合 `assetsInlineLimit: 0` 与 CSP `img-src 'self'`（没有用 `data:` URL）。
 - `web/src/icons.ts` 维护“语义名 → 原始图标 ID”映射，`Icon.vue` 只渲染 `<svg><use href="#kl-..."/></svg>`。支持 props：`name, size(默认20), filled, day(1-31 用 today-icon-N), weekday(0-6 用 today-icon-su..sa), priority(1-3 用 priority-N)`。`TaskCheck.vue` 用 `checkbox`（常态）/ `hover-checkbox`（悬停）/ `completed`（已完成）/ `abandoned`（已放弃）原图标切换，CSS 控制显隐。
 - 需要新图标时：先在 `IconData.gen.cpp` 里 `grep` 找现成 id（参考 `AppIcons.cpp` 的 `iconNameFor` 映射表），加进 `icons.ts` 的 `icons` 和需要额外引入的 `iconIds` 集合，`npm test` 里 `icons.test.mjs` 会自动验证能否提取、CSP 是否安全。
+
+### 4.5.1 Chromium 78 兼容门禁
+
+- Vite 保持 `build.target/cssTarget = 'chrome78'`、单份原生 ESM 和零内联资源。生产入口先执行固定 `core-js@3.52.0` 的按需补丁，再载入业务模块；target 只负责语法，不等于运行时 API 验证。
+- `npm run build` 串行执行 `check:css`、vue-tsc、Vite 和 `check:dist`。CSS 扫描阻断 flex `gap`、裸 `inset`、`aspect-ratio`、`:is()/:has()/:focus-visible`、`overflow-wrap:anywhere` 等旧引擎缺口；dist 检查唯一外部 module script、无内联脚本/事件/legacy loader，以及资源路径与 `LocalWebServer` 白名单一致。
+- `npm run test:chrome78` 使用真实 `C:\Chrome78\chrome.exe`（或 `CHROME78` 绝对路径）、全新临时 profile、原生 CDP 和回环内存合成 JSON/二进制 API，CSP 与 Qt 服务端完全一致。缺浏览器、版本不符、脚本异常、CSP 违规、资源失败或关键链路失败都必须非零退出；不能用现代 Playwright 可执行文件替换来冒充 Chrome 78。
+- Linux/Windows CI 每次运行静态检查和生产构建；真实 Chrome 78 步骤只在 runner 明确配置 `vars.CHROME78` 时执行。默认 GitHub runner 没有该浏览器，因此静态 CI 通过不能写成“远端真实 Chrome 78 已通过”。
 
 ### 4.6 安装身份、自启与用户级离线安装器
 
@@ -257,7 +275,7 @@ Qt 常驻进程 kylinlist (C++14 / Qt 5.12.8)
 - Ubuntu 20.04 / Ubuntu 16.04 容器内的 CMake 编译、CTest、deb 打包、`user-installer/build.sh` 生成真实 tar.gz。
 - `test.sh <真实tar.gz>`（真实 Linux GUI 安装器 Xvfb 启动、真实应用 X11 安装启动、覆盖升级、卸载）和 `test_autostart` 的 Linux 用例。
 - GitHub Actions CI 全流程（未 push，未触发过 CI）。
-- Chromium 78 或 Chromium 86 真实浏览器加载本应用（本机测的是新版 Chrome；代码按 `chrome78` target 构建，未做旧浏览器实跑）。本机 `.tools/chrome78-final/` 是之前遗留的 Windows Chrome profile 目录，不是 Chrome 78 可执行文件。
+- **完整应用的 Chromium 78 / 86 实跑仍未做**。本轮仅 `ColorField` 的独立生产包 harness 在真实 `C:\Chrome78\chrome.exe`（78.0.3904.108）完成 65 项检查；这不能外推为完整应用、Chromium 86 或麒麟系统浏览器已验收。完整应用的综合验收仍使用本机新版 Chrome，代码继续按 `chrome78` target 构建。
 - 旧麒麟真机的安装器双击、浏览器兼容性、中文输入法（fcitx/ibus 与网页 input）、托盘、X11 窗口层级、飞腾 ARM64 表现。
 
 ### 6.5 本次接续新增结果（当前工作区）
@@ -267,6 +285,77 @@ Qt 常驻进程 kylinlist (C++14 / Qt 5.12.8)
 - 隔离 Chrome + 真实 Qt 后端已验收设置隔离状态、文件夹和清单外观、分区、撤销、HTML5 拖放及刷新后的持久顺序；无页面脚本/控制台错误或空图标。此结果仍是本机新版 Chrome，不是 Chromium 78/86 或麒麟真机。
 - 安装器跨版本运行进程检测已改为检查 `versions/` 下全部受管程序（含 ` (deleted)` 后缀），新增旧版本运行时拒绝升级的合成回归；WSL Ubuntu-24.04 合成测试再次通过。Windows 部署和安装测试脚本新增 Web 首页与 JS/CSS 存在性断言，本地全新目录部署冒烟通过。
 - Ubuntu 16.04/20.04 真实构建、Linux Autostart、真实 user-bundle 的 X11 安装/升级/卸载及 CI 仍未运行；本机没有可复用构建镜像，未获授权前没有拉取镜像或安装 apt 包。
+
+### 6.6 `39f7312` 之后的当前工作区（尚未提交或推送）
+
+- **浏览器可达性与 Linux 构建修正**：`LocalWebServer` 会避开 Chromium 受限端口并重新监听，而不是要求用户关闭浏览器安全限制；Web 资源清理改用 CMake 3.16 已支持的 `cmake -E remove_directory`。`test_localweb` 覆盖端口白名单，Linux 双架构远端结果仍待下一次 push 后确认。
+- **日程与设置闭环**：快添可在一次 POST 中保存起止时间、提醒和重复；清除日期只删除最早主提醒；逾期任务可确认顺延。`showCompleted`、`showDetails`、`sidebarHidden` 通过 QSettings 跨重启恢复，不再依赖随动态端口失效的 localStorage。
+- **详情与键盘细节**：优先级移到详情顶栏；日期月历随已有任务换月，时间/重复子页支持定位、Enter 和非法规则留页；检查项支持双击/F2 改名、Delete 删除；搜索覆盖检查项；Space 完成、Enter 打开、方向键跨行内按钮导航；Esc 先关闭弹层或取消当前输入，不误关详情。未提交的检查项、子任务和标签弹窗输入均纳入刷新恢复；标签弹窗恢复时会重新展开。信息弹层与旧 Qt 共享 `TextStatistics` 核心，实时统计标题、Markdown 正文纯文本和检查项，字数使用 Qt 单词边界、字符数使用 Unicode 码点，支持未保存草稿且不保存任务。
+- **移动、删除和右键**：详情可按清单名或文件夹名搜索移动目标，同名清单显示所属文件夹，移动清空旧分区；回收站支持永久删除确认及子任务级联；清单删除把任务/笔记送入回收站。任务行和侧栏清单/文件夹右键支持对应命令，包含视口边界、方向键/Home/End、Esc、外部点击和焦点恢复。首次打开时等待 Vue 更新命令列表，已修复空菜单时序问题。
+- **已通过的自动化**：`npm --prefix web run build`（含 vue-tsc）与 Chrome 78 目标产物构建通过；Node 测试 **24/24**；Windows offscreen 全量 CTest **10/10**，其中 `webtaskapi` 覆盖移动清分区、永久删除、清单删除、完整日程和共享统计；旧 Qt 信息弹层原有用例继续通过；原生 `QT_QPA_PLATFORM=windows` 下 `test_webdesktop` 与独立提醒窗口用例通过。
+- **已通过的真实浏览器综合验收**：使用本机新版 Chrome、真实 Qt 后端、临时数据库和隔离 QSettings，覆盖上述组织/设置/弹层/检查项/日程/快捷键，以及首次右键、移动清单刷新持久化、清单/文件夹右键编辑删除、永久删除与子任务级联；另实测信息弹层样例字数 7/字符数 35，修改草稿后为 5/26，标签弹窗刷新后保留文字并重新展开。页面无脚本或控制台错误、无空图标。脚本只保存在忽略的 `.tools/`，启动 token 不写终端或异常。
+- **仍未验证/未交付**：Ubuntu 16.04/20.04 容器和新一轮 GitHub CI、真实 user-bundle/X11、Chromium 78/86、旧麒麟与飞腾 ARM64 真机。标签视图、Markdown 正文渲染、附件、活动日志等旧功能缺口不因本轮核心交互完成而消失。本轮改动未提交、未推送，不能描述为已发布或已远端验收。
+
+### 6.7 搜索、日历、混合清单与颜色对齐（当前工作区）
+
+- **排版按角色调整而非全局加粗**：正文保持 14px/400、主标题 20px/400，字体栈改为 system-ui 优先并保留离线中文回退；侧栏分区标题 12px/700。正文、辅助信息、计数、placeholder 和星期分别使用既有语义墨色，避免整页统一浅化。继续复用原始图标几何和 SVG sprite，没有新增手画替代图标。
+- **同一清单混合容纳任务和笔记**：`POST /tasks` 接受实体级 `kind: task|note`（缺省 task），日程/提醒校验按实体类型执行；新建清单不再接受或暴露容器类型。数据库 schema 和 `Entity.kind` 未改，移动清单只改变 `listId` 并清旧分区，不隐式转换实体。快速添加始终创建任务，不提供类型切换；笔记仍通过既有实体能力和搜索类型筛选保留，混合清单不回退。
+- **两种搜索入口已拆开**：rail“搜索”和 Ctrl/Cmd+K/F 先打开居中关键词浮层，支持即时结果、方向键/Home/End、Enter、Esc、外部点击和焦点恢复；“完整搜索”再携带关键词进入筛选页，支持清单、标签、日期、优先级、类型、状态组合并显示结果数与命中字段。空查询且没有筛选条件不会误列全部实体。
+- **两套日历联动**：侧栏小日历收起为一周 78px，展开为六周 238px，支持任务点、今天/选中态和键盘导航。独立日历使用 rail 后的完整工作区宽度，月历打开时隐藏侧栏和详情列、退出后恢复；支持连续月份加载、上一月/今天/下一月、当天查看/添加、打开详情、拖改日期，以及关闭重开保留月份。全天拖改只改 `allDayDate`，定时任务按日期差平移 UTC 毫秒并保留上海时区时刻。截图复核曾发现空详情列仍占约 35vw，已修复并增加左右边缘断言。
+- **颜色选择不再是 HEX 下拉框**：清单表单直接提供无颜色、7 个快捷色和彩虹自定义入口，18px 色块与双环选中态。二级弹层移植旧 Qt 的 5 组 40 色、HSV 饱和度/明度平面、色相条和高级 HEX 输入；支持键盘、焦点恢复、小视口重定位。非快捷色回填自定义入口；选色只改清单草稿，取消/Esc 不提交，父表单的“新建/保存”才写后端。动态色值通过 Vue CSSOM 绑定，未放宽严格 CSP。
+- **当前自动化结果**：`npm --prefix web run build`（含 vue-tsc，chrome78 target）通过；Node 测试 **32/32**，其中 5 项颜色测试覆盖 HEX/HSV、7 色/40 色快照及与旧 Qt 源码交叉比对。Windows `build-webui-deploy-check` 编译通过，按 §8.2 补齐 Qt DLL/插件环境后 offscreen CTest **10/10**；原生 `QT_QPA_PLATFORM=windows` 下 `test_webdesktop` **3/3**、`test_webtaskapi` **22/22**。裸跑 CTest 曾因缺 Qt DLL 返回 `0xc0000135`，不是业务断言失败。
+- **真实联动结果**：本机新版 Chrome + 真实 Qt + 临时数据库/隔离 QSettings 综合脚本通过，覆盖上述搜索、混合清单、日历、颜色及 §6.6 的既有组织/日程/弹层回归；验证快捷色 POST、自定义色 PATCH、父表单取消恢复、刷新后的非快捷色回填、日历拖改和全宽几何，无页面脚本/控制台错误或空图标。真实 **Chrome 78.0.3904.108** 的独立 `ColorField` 生产包 harness **65/65** 通过，无控制台/CSP 错误；真实应用截图确认返回箭头图标正常，但完整应用仍未在 Chrome 78 跑过。
+- **证据与边界**：集成截图和综合脚本只在忽略的 `.tools/`；Chrome 78 独立 harness 与截图在仓库外系统临时目录。没有使用真实用户数据、真实自启或打印启动 token。Linux 双容器、完整应用 Chromium 78/86、真实 user-bundle/X11、旧麒麟和飞腾 ARM64 仍未验证；本轮未提交、未推送、未触发新 CI。
+
+### 6.8 Chrome 78 门禁、彩色 Emoji、Tooltip 与完整月历（上一阶段）
+
+- **导航与组件对齐**：主导航图标使用完整正文墨色和 6px 图标文字间距；rail 只保留任务、搜索、日历，搜索先开浮层；快添始终创建任务；任务行左侧增加所属清单的 3px 全高色条。全局 Tooltip 替代原生 `title`，清单/文件夹换成 306 项离线 Twemoji 彩色 SVG 选择器。
+- **月历与日期修正**：接入 ISO 周序号、离线农历/固定节日、4/5/6 周 QSettings 偏好、跨日任务展开和按抓取日整体拖动。真实联动额外发现并修复了原生日期 dialog 被上下定位拉满、sticky 星期表头遮挡周数菜单、连续月历标题提前切到下个月三个实际绘制/交互问题。
+- **静态与单元验证**：`npm --prefix web test` 最终 **89/89**；其中 12 项日历测试另在 `America/New_York` 和 `Pacific/Kiritimati` 时区分别通过。`npm --prefix web run build` 通过 CSS 兼容检查、vue-tsc、Vite 和 dist 合约检查。Windows `build-webui-deploy-check` 重新编译后，原生 `QT_QPA_PLATFORM=windows` 全量 CTest **10/10**。
+- **真实 Chrome 78 生产包门禁**：在最新 dist 上执行 `node web/scripts/test-chrome78.mjs`，真实 `C:\Chrome78\chrome.exe`（78.0.3904.108）**112/112** 通过。覆盖 306 个 Emoji 非空彩色渲染、原生 CDP 指针/500ms Tooltip、清单与文件夹保存、3px 色条、快添默认任务、搜索浮层到完整筛选、月标题/周序号/农历/周数菜单，以及跨日源段拖动后的字段保持；严格 CSP、页面异常、Promise rejection、console error/warn、HTTP ≥400 和请求失败均为 0。此门禁使用回环内存合成 API，不冒充真实 Qt 联动；后者由下一条单独验证。
+- **真实 Qt + 本机新版 Chrome**：临时数据库/隔离 QSettings 综合脚本通过，覆盖彩色 Emoji 持久化及非空渲染、500ms Tooltip 与 dialog top-layer、日期弹层自然高度、任务色条、搜索/组织/详情既有链路，以及周序号、农历、4/5 周设置、月标题归属和跨日中间段真实拖放；拖后上海时刻、时长、正文、提醒、重复规则保持。脚本和截图留在忽略的 `.tools/`，没有真实用户数据或 token 外泄。
+- **第三方与安装暂存**：`THIRD_PARTY.md` 记录 Twemoji 版本、commit、归档 SHA-256 和 CC-BY-4.0；CMake 将 `LICENSE-GRAPHICS` 与 `NOTICE.txt` 装入 Windows/Linux 文档目录。Windows 临时前缀 `cmake --install` 已验证 `web/index.html`、第三方说明、署名和许可证均存在。
+- **体积提示**：当前单份 JS 约 702KB，Vite 保留 >500KB 警告；没有通过提高阈值隐藏。后续可评估彩色 sprite 的加载拆分，但不能为拆包引入旧浏览器不兼容的双产物或运行时 CDN。
+- **仍不由此覆盖**：Chromium 86、Linux 双容器与新一轮 CI、真实 user-bundle/X11、旧麒麟和飞腾 ARM64 仍需各自实测；其他旧功能缺口见 §7。本轮未提交、未推送、未触发 CI。
+
+### 6.9 时间段、完整右键菜单与共享迷你日历（当前工作区）
+
+- **创建与编辑共用完整日期工作流**：快添和已有任务均有“日期 / 时间段”，支持开始、结束、具体时刻和全天范围。快添确定只形成草稿，标题 Enter 才创建；已有任务按 revision 做最小 PATCH，反向区间在提交前拒绝。摘要、清除、重复、提醒及重开读取使用同一模型。
+- **schema v8**：`entities` 新增可空 `all_day_end_date`，v7→v8 单事务迁移，v5/v6 逐级升级；实体 JSON/备份使用可选 `allDayEndDate`，缺键即单日全天。重复实例、顺延、拖放和原生旧单日入口都保持范围天数，切到具体时刻或清除时同步清空结束日。
+- **右键命令全部接通**：日期与优先级快捷区、添加子任务、关联主任务、置顶、放弃、移动到、标签、副本、`kl:<UUID>` 链接、任务/笔记转换和删除均有真实实现及键盘路径。`POST /tasks/{id}/duplicate` 沿用核心副本语义：保留正文、标签、优先级、范围和检查项（新 ID），不复制提醒/重复、父级或子任务；`convert` 只在 Web 隐藏笔记的日程/提醒/重复，SQLite 原样保留，转回恢复。关联主任务复用 `/drop`，提交含父任务和源子树的完整目标顺序，不重置父任务既有排序。
+- **共享月份与迷你日历**：`MonthNavigator` 同时服务日期弹层和迷你日历，内嵌 12 月面板支持翻年、方向键/Home/End/Esc 与焦点恢复。迷你日历保持收起 7 格 78px、展开 42 格 238px，跨日任务在开始/中间/结束日记点，选中点保持对比；2026/2027 法定节假日与调休来自离线表，越界不伪造。
+- **真实联动修正**：本轮实测而非仅靠类型检查发现并修复了详情添加子任务后误报冲突、共享标签对话框刷新后不重开、设父请求缺父任务导致 409、父任务排序被重置，以及 Chrome 78 十二小时制原生控件裁切日期/小时的问题。时间段模式最终为 300px，普通日期弹层仍为 260px；时间段、右键菜单、月份面板和跨日任务点均有局部截图。
+- **真实 Chrome 78 生产包门禁**：真实 `C:\Chrome78\chrome.exe`（78.0.3904.108）最终 **321/321** 通过。新增快添/已有任务时间段与全天范围、创建前零 POST、最小编辑和反向区间拒绝；逐项执行右键日期/优先级、子任务、设父、置顶、放弃、移动、标签、副本、链接、转换和删除，覆盖 Shift+F10、子菜单左右键、Esc 分层关闭、视口夹取与焦点恢复；迷你日历检查 7/42 格、12 月面板、翻月/翻年、跨日/选中点和法定节假日。CSP、异常、Promise rejection、console error/warn、HTTP ≥400、网络失败均为 0。截图在忽略的 `.tools/chrome78-evidence/`，日期与时间的完整文本已分别按 Chrome 78 和本机新版 Chrome 目检。
+- **已通过的自动化与联动**：Web Node **110/110**；13 项日历测试另在 `America/New_York` 与 `Pacific/Kiritimati` 各 **13/13**。CSS 兼容、vue-tsc、生产构建与 dist 合约通过。Windows 标准 CTest **10/10**。真实 Qt + 本机新版 Chrome 的既有综合脚本和新增范围/命令脚本均通过，后者覆盖时间段与全天范围落库、最小编辑、月份面板、任务点、副本、设父、转换恢复与剪贴板。
+- **原生 Windows UI 边界**：新增两个范围用例在 `QT_QPA_PLATFORM=windows` 单独通过；全量原生 UI 跑仍出现 Emoji 字体注册、日期区手型两项失败，随后在 `sectionHeaderToggleCollapsesRows` 崩溃。手型与崩溃在旧 `build-webui` 二进制上同样复现，字体用例单独通过；因此不将原生全量结果写成全绿，也不归因于本轮范围改动。标准 CTest 结果单列如上。
+- **仍未覆盖**：Chromium 86、Linux 双基线、真实安装包/X11、旧麒麟与飞腾 ARM64 未因上述 Windows 结果而视为验收。所有应用联动只用临时数据库、隔离 QSettings 和合成内容；未提交、未推送、未触发 CI。
+
+### 6.10 文件夹聚合、搜索详情、日期子页与月历配色（上一阶段）
+
+- **导航与文件夹**：月历保留可开合的侧栏，侧栏内有共享小日历和清单选择；文件夹名称打开 `folder:<id>` 聚合，独立箭头只折叠成员。聚合计数、任务/笔记混合、归档排除、删除回退和快添目标共用 `matches()`/`taskGroups()`，空文件夹不快添。所有月份导航在前后箭头间提供蓝点回今天，完整月历另有可见“今天”文字。
+- **搜索与命令分离**：功能栏搜索是“任务 / 标签 / 清单 / 过滤器”页签浮层，含空状态、真实计数、命中字段、日期和结果详情；详情复用 `DetailPane` 的同一草稿与编辑命令，可返回结果。Ctrl+K 是独立可执行命令面板，Ctrl+F 打开搜索浮层，不再把指令和关键词混在一个输入框。
+- **日期子页**：时间使用受控 `HH:mm` 文本和 48 个半小时选项，时间段/自定义提醒使用明确日期时间格式，不依赖 Chrome 78 地区格式；子页固定卡片并内部滚动。提醒支持多选、取消、自定义和去重，已有任务仍按 UUID 逐条立即增删，快添在标题提交前只保留草稿。重复编辑只接受 `DAILY|WEEKLY|MONTHLY` 与 `INTERVAL=1..999`，不再展示后端会拒绝的“每年/工作日”。
+- **快添多提醒原子创建**：`POST /tasks` 新增 `reminders: number[]`，与 `reminderAtUtcMs` 互斥；后端先校验全部毫秒整数，再在 `TaskStore::createTask` 的同一次 `prepareSave()+commit()` 中写入，非法数组零写入。没有新增数据库字段，也没有创建后连续补提醒的部分成功路径。
+- **清单与月历细节**：清单右键接通归档/取消归档，编辑弹窗有实时图标+标题预览；自定义彩虹圈保留 1px 表面色间隔并验证圆心。快添日期入口使用语义蓝色并修正垂直居中。月历任务段按所属清单颜色生成背景和悬停对比色，无颜色清单保留默认蓝色；右上角为“新建 + 多周/4/5/6周选择 + 翻月/今天 + 更多”，只展示真实实现的多周能力，不放假视图类型。
+- **验证结果**：Web Node **114/114**；真实 `C:\Chrome78\chrome.exe`（78.0.3904.108）生产包门禁 **366/366**，覆盖文件夹/归档、搜索页签与嵌入详情、双提醒创建、重复规则、月历侧栏/清单配色/顶部控件，CSP、异常、Promise rejection、console error/warn、HTTP ≥400 和网络失败均为 0。CSS 检查、vue-tsc、生产构建和 dist 合约通过。Windows 标准 CTest **10/10**；真实 Qt + 本机新版 Chrome 综合脚本通过，包含真实 Qt 一次创建两条提醒、日期清除、搜索详情、月历侧栏与拖改。局部证据留在忽略的 `.tools/`。
+- **边界**：上述结果不代替 Linux 双基线、真实安装包、Chromium 86、银河麒麟 V10 SP1 或飞腾 ARM64 验收；未读取真实用户数据库或真实自启，未打印 token，未提交、未推送、未触发 CI。
+
+### 6.11 完整提醒、清单复制、过滤器与附件（当前工作区）
+
+- **数据与重复**：当前主线为 schema v9、备份 v5，提供 V7→V8→V9 逐级事务迁移和代表性旧库保留测试；旧 build/1.0.x 的 schema 10 不是当前主线祖先，未宣称支持。重复扩展至年、按星期、每 N 天/周/月/年、法定节假日/调休与艾宾浩斯，持续提醒沿用原生调度并在处理后确认停止。已有任务的日期、完整提醒数组、重复和持续开关共用一次 revision CAS 与事务，不再逐条立即写提醒。
+- **清单与过滤器**：清单可在容器内置顶/取消置顶；整清单复制提供只复制未完成、全部保留完成、全部重置完成三种模式，一次事务重建分区、父子、检查项、标签、重复和独立附件副本，失败零部分写入。日历侧栏有清单/标签多选、内置与自定义过滤器及真实数量；普通/高级 AND/OR 条件树复用 `ViewDef/view_defs` 持久化，并可在搜索中继续应用和编辑。
+- **附件与空白快添**：Web 详情和主工作区支持当前任务的文件拖放及多文件选择；精确上传路由接受 1 字节至 2 MiB 原始二进制，保留 Bearer/Origin/revision、严格文件名与 SHA-256/事务校验。OOXML 与 ZIP 的 MIME/受管后缀保持区分，真实图片仍按解码格式保存；附件点击由 Qt 按任务/附件 UUID 调系统默认打开器，不接收网页路径。全空且尚未创建的快添可直接离开，已有任务空标题仍阻止导航且不会发 PATCH/DELETE。
+- **Web 与真实 Chrome 78**：Web Node **141/141**；类型检查、Chrome 78 CSS、Vite 生产构建及单份 ESM/dist/LocalWebServer 合约通过。最新严格生产 dist 在真实 `C:\Chrome78\chrome.exe`（`HeadlessChrome/78.0.3904.108`）门禁 **544/544**，覆盖日期/提醒/高级重复、清单置顶/复制、普通过滤器/高级过滤器、附件拖放与空白快添；CSP 违规、页面异常、Promise rejection、HTTP ≥400、资源失败和浏览器警告均为 0。局部截图已复核日期卡片、时间段、复制弹窗、过滤器、日历侧栏和附件区。
+- **Qt/CTest 与真实联动**：最新 Windows 标准 `build-webui` CTest **11/11 suites**；定向结果为 TaskStore **83/83**、WebTaskApi **34/34**、LocalWeb **15/15**、FilterSpec **12/12**。原生 `QT_QPA_PLATFORM=windows` 的 WebDesktop **3/3** 与独立提醒窗口用例 **3/3** 通过。真实 Qt + 本机新版 Chrome 综合脚本最终通过，覆盖既有组织/日期/搜索/月历及本轮清单置顶/复制、过滤器重载、XLSX/ZIP 实际上传与受管文件 SHA-256、附件重载和空白快添/已有任务保护；全程临时数据库、隔离 QSettings 与合成内容。
+- **验证中曾修正**：真实 Chrome 78 暴露复制弹窗 radio 被通用输入规则撑宽，已修复并复跑；附件联动脚本初版把 Vue 下一拍渲染当成同步、沿用了创建子任务前的父 revision，并在宽屏尝试点击隐藏的关闭按钮，均只修正测试脚本后重跑。此前原生 UI 全量曾出现一次既有 QWidget 析构阶段崩溃，后续连续运行和本次最终 CTest 均通过且未复现，不能据此宣称该偶发问题已定位修复。
+- **仍未验证/未交付**：附件 opener 自动化使用注入函数捕获最终路径，没有实际启动 Excel；操作系统文件管理器到窗口的物理拖放、Windows/麒麟默认程序关联仍需手工 smoke。`build-webui/bin/kylinlist.exe` 因旧预览运行被 Windows 锁定，未结束进程或强行覆盖；最新应用已在 `build-s1-qt512/bin/kylinlist.exe` 成功链接。Linux 双基线、真实安装包/X11、银河麒麟 V10 SP1、飞腾 ARM64、Chromium 86 均未因上述 Windows/Chrome 78 结果视为验收。本轮未提交、未推送、未打 tag、未触发 CI。
+
+### 6.12 智能清单图标光学校正与子任务色条（1.3.0 发布前）
+
+- **“已贴桌面”图标**：`mobile-edit` 的实心图形几乎撑满 24×24 视框，和相邻智能清单图标相比视觉偏重偏大。`Icon.vue` 增加按名称的 `opticalScale`（`desktop: 0.9`），通过 `<use transform="translate(1 1) scale(0.9)">` 在固定 20px 布局盒内缩绘，不改变导航标签的 6px 间距和同轴位置；其他图标不变。
+- **子任务色条**：任务行缩进改由 `--row-indent` 控制，`.task-row.child` 只设置缩进变量，`::before` 的 `left: calc(-4px - var(--row-indent))` 反向抵消，3px 清单色条始终与同清单父任务同一条左边线；行背景、文字和勾选框仍按 24px 子任务缩进。窄屏同样保持抵消关系。
+- **验证结果**：Web 单元 **141/141**、CSS 兼容、类型检查、生产构建与 dist 合约通过；真实 Chrome 78 门禁 **546/546**（新增图标墨迹宽度/标签对齐与子任务色条位置断言，CSP/异常/失败请求均为 0）；真实 Qt + 本机 Chrome 综合联动通过。合成截图在忽略的 `.tools/evidence/final-two-fixes/`，确认了图标观感、标签对齐、父子同一条色条。
+- **发布**：本改动与当前工作区一并提交到 `main`，随后打 `v1.3.0` 标签推送以触发正式发版；未读取真实用户数据或真实自启，未打印 token。
 
 ---
 
@@ -297,20 +386,20 @@ Qt 常驻进程 kylinlist (C++14 / Qt 5.12.8)
 
 1. **撤销与反馈（基础闭环已完成）**：Web 已有全局短时 Toast，悬停暂停计时；完成、放弃和移入回收站后用返回的最新 `revision` 发独立反向命令，成功才关闭提示，失败保留提示并显示错误。重复任务撤销完成继续由 `TaskStore` 处理下一实例。旧 `ToastIsland` 的最终删除仍需等全部迁移完成。
 2. **数据层原子命令的 API 暴露**（`TaskStore` 大多已有现成方法，工作量主要在 HTTP 参数校验、revision/权限语义和前端拖拽交互）：
-   - **手动排序与拖放（同清单基础已完成）**：Web 默认排序可拖放并调用 `/tasks/{id}/drop`，后端复用 `TaskStore::moveEntityForDrop` 原子落库，刷新保持顺序，且有 `test_webtaskapi` 与 Web 测试。当前只开放同清单、默认排序，固定不改日期和置顶；时间分区、置顶区、设父/脱离父级以及更多旧拖放落点仍待迁移。
-   - **文件夹、分区与清单外观（基础闭环已完成）**：Web 已支持文件夹新建/改名/删除、清单归属、颜色与 emoji、分区新建/改名/删除及任务分区分配；删除只解除组织关系，不删除任务。`createFolderFromLists`、清单/文件夹拖放排序（`moveList`）及完整旧外观选择器仍待补齐。
+   - **手动排序与拖放（同清单基础已完成）**：Web 默认排序可拖放并调用 `/tasks/{id}/drop`，后端复用 `TaskStore::moveEntityForDrop` 原子落库，刷新保持顺序，且有 `test_webtaskapi` 与 Web 测试。关联主任务已复用 `targetParentId` 和完整目标顺序；时间分区、置顶区、脱离父级以及更多旧拖放落点仍待迁移。
+   - **文件夹、分区与清单外观（基础闭环已完成）**：Web 已支持文件夹新建/改名/删除、清单归属、直接色块/40 色/HSV 自定义颜色与图形化 Emoji 选择器、分区新建/改名/删除及任务分区分配；删除只解除组织关系，不删除任务。`createFolderFromLists` 与清单/文件夹拖放排序（`moveList`）仍待补齐。
    - **自定义智能清单与可见性**：`SmartListSettingsWidget.cpp`、`ViewSpec` 里的过滤/隐藏配置（旧测试 `smartListVisibilityModes`、`hiddenSmartListDoesNotBlockExplicitTaskNavigation`）。至少保证“隐藏某个智能清单入口不妨碍从托盘/提醒深链定位该任务”（`launch.ts` + `tasks.ts` 的 `launchId` 目前会切到 `list:<id>` 或特殊 scope，要测隐藏视图下的深链）。
    - **标签视图**：左导航按标签聚合（`IconData.gen.cpp` 有 `sidebar-tag` 图标）和标签筛选；目前只能在详情里编辑标签文本和全局搜索标签。
-   - **移动任务到其他清单 / 转换任务与笔记 / 改变父任务**：`EntityCommands.cpp` 里有任务↔笔记转换、移动清单等组合逻辑（`convertedNoteClosesAndRestoresDesktopProjection` 测试了转换后桌面投影的关闭/恢复），Web API 尚未暴露转换命令。
+   - **移动任务、任务/笔记转换与关联主任务（本轮已完成）**：右键移动清单与详情共用搜索和文件夹提示；新增原子 `duplicate` / `convert` API 与共享标签编辑器；`ParentPickerDialog` 复用完整 `/drop` 快照，排除自身、当前父级和后代。转笔记只暂停并隐藏日程、提醒和重复，底层字段保留，转回恢复；有父级或任意子实体（含回收站）时禁止转笔记。
    - **子任务树与折叠**：当前 `DetailPane` 只平铺直接子任务，`TaskPane` 只对 `task.parentId` 加 `.child` 左缩进，没有父子树折叠、拖拽改层级（`taskHierarchyGeometryAndCollapsing`）。
 3. **Markdown 渲染与图片附件（较大块）**：
    - 现状：Web 详情正文只是 `textarea` + 插入标记，网页上看到的是原始 `**粗体**` 文本，不渲染排版；旧 Qt 用 `Markdown.cpp`（MD4C 0.5.2）+ `MarkdownEditor.cpp` 实现 WYSIWYG/预览和内部链接（`internalLinkParsingAndRendering`、`markdownInlineExtensionsRender`）。
    - 路线建议：Web 端引入**固定版本、可离线打包、构建期打进 bundle** 的轻量 Markdown 渲染器（需先向用户申请 npm 安装授权，禁用脚本/audit/fund），服务端或前端白名单净化 HTML，CSP 不允许 inline script；若要支持 `#` 内部任务链接或 `[[任务]]` 引用，对应 `EntityPicker.cpp` / `EntityHoverPreview.cpp` 的逻辑做 Web 版弹层。同时**不要给正文存储格式动手术**，必须与原生便签 `MarkdownEditor` 共用同一套 Markdown 文本，否则原生便签会显示乱码标记——这是双端共存期间最容易踩的坑！改 Web 编辑器后必须测“Web 写正文 → 原生便签正常渲染/编辑 → 原生便签保存 → Web 正常显示”双向 round-trip。
-   - 附件：数据层有完整 `TaskStore` 附件接口和 `.klb` 附件帧备份（单文件 ≤2MB、SHA-256 校验、缩略图，`AttachmentWidget.cpp` 可参考）。Web API 目前没有附件上传/下载端点（`LocalWebServer` 当前要求写请求 body ≤1MiB 且 `Content-Type` 必须是 `application/json`，**不支持 multipart 上传**——要么新增 JSON base64 小包端点并调大对应限制到 ≥3MB，要么给特定附件路径放开受限二进制 body 并同样校验 Origin+Bearer+revision）。`img-src 'self'` CSP 已允许同源附件 URL，但仍需 Bearer 鉴权或一次性签名 URL（浏览器 `<img>` 标签不会带 `Authorization` 头！这是直接实现 `<img src="/api/...">` 会撞上的坑，建议用 `fetch` 带 Bearer 取 `blob:` 后转 `URL.createObjectURL`，并相应放行 CSP `img-src 'self' blob:`，注意先验证 Chrome 78）。
+   - 附件（上传/列表/系统打开已完成，预览与删除仍待补）：Web 详情支持操作系统文件拖放和多文件选择，特定路由接受 ≤2 MiB 原始二进制并复用 TaskStore 的 SHA-256、事务和失败清理；OOXML 与 ZIP 保持正确 MIME/受管后缀，点击附件由 Qt 调系统默认打开器。普通 API 仍保持 1 MiB JSON 限制。当前未提供 Web 端附件删除、下载或图片内嵌预览；后续预览若用带 Bearer 的 `fetch` 转 Blob，需要单独评估 `img-src blob:`、对象 URL 生命周期和真实 Chrome 78，不能直接 `<img src>` 假定会带 Authorization，也不要为预览放开任意路径读取。
 4. **活动日志（Activity Log）**：`TaskStore` 有 `m_journal` 活动事件（`exportBackup` 已导出 `m_repository.allEvents`），`ActivityLogDialog.cpp` 是旧展示窗口（在 fixtures 里）。Web API 没有暴露日志查询，需在 API 加分页/按任务过滤的只读接口 + Web 弹层。
 5. **设置、备份恢复、统计、更新入口（自启基础已完成，其余待做）**：
    - Web 功能栏已有“设置”对话框和登录自启开关，后端通过注入的平台处理器调用 `Autostart`；隔离运行不读取真实状态并拒绝修改。路由、前端和隔离保护已测，**未触碰真实 Windows Run 键，Linux Autostart 也尚未实跑**。
-   - 显示偏好、默认便签图层、智能清单可见性、Web 内备份/统计/更新入口仍未完成；统计、备份恢复和检查更新目前继续由托盘原生对话框承载。
+   - 显示已完成、显示说明和侧栏显隐已持久化到旧 QSettings 键；默认便签图层、智能清单可见性、Web 内备份/统计/更新入口仍未完成；统计、备份恢复和检查更新目前继续由托盘原生对话框承载。
 6. **快捷键与可访问性对齐**：对照 `TaskPanel.cpp` 和旧测试（`Space` 完成所选任务、`Enter` 打开详情、方向键导航、搜索框快捷键、`Esc` 层级返回——注意有对话框/菜单打开时 `Esc` 先关浮层不要直接关掉整个详情草稿）。避免拦截浏览器 `Ctrl+N`/`Ctrl+W` 等保留组合键。
 7. **原生便签与小组件 polish**：用户最初还提到便签 UI 需要打磨、桌面小组件要扩展。当前新增了 `TodayWidget`（今日任务小组件，含逾期/置顶/定时、快添、双击打开 Web 详情、跨天刷新，5 项测试通过），便签仍是原有 `NoteWidget`（符合“原生便签保留”的方向）。这部分可在 Web 主面板对齐后按 `AGENTS.md` 原生自绘规则单独迭代。
 

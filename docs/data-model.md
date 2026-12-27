@@ -2,14 +2,15 @@
 
 麒麟清单（KylinList）以**实体**为核心：任务与笔记共用同一张表，靠 `kind` 区分；桌面便签只是任务在某一台设备上的窗口投影。本文描述 `kylinlist.db` 的本地数据契约，以及仅为未来可选账号同步保留的边界。当前模型不设置工作区；文件夹与清单负责组织全部本地实体。
 
-最后核对：2026-11-15。当前实现使用 schema v7、备份 v4（兼容读入 v2/v3）；实施步骤见[数据模型重构实施指引](data-model-refactor.md)。
+最后核对：2026-12-27。当前实现使用 schema v9、备份 v5（兼容读入 v2/v3/v4）；实施步骤见[数据模型重构实施指引](data-model-refactor.md)。
 
 ## 当前范围：只有本地 SQLite
 
 - 默认数据库是 Linux 的 `~/.local/share/kylinlist/kylinlist.db`；Windows 使用 Qt `AppLocalDataLocation` 下的 `kylinlist.db`。`KYLINLIST_DATA_DIR` 或 `--data-dir` 可指定独立的开发、测试目录。
 - 使用 SQLite，启用 `foreign_keys=ON`、WAL、`busy_timeout` 和 `synchronous=NORMAL`。所有连接、仓储和调度器遵守其线程归属，写操作在事务中提交。
-- 数据库标识为 ASCII `KLST` 对应的 `application_id`（`0x4B4C5354`），当前 `user_version = 7`。接受完全为空的新库、标识正确的 v7 库，以及可事务升级到 v7 的 v5/v6 库；错误标识、未来版本和更早旧产品文件一律拒绝打开。
-- v5→v7 在单事务补清单外观/归档与文件夹图标；v6→v7 在单事务补 `folders.icon`。保留既有 UUID、实体、附件、提醒投递凭证及版本数据；任一步失败整体回滚。旧 `notes.db` 仍保留在原处，不读取、不转换、不删除。
+- 数据库标识为 ASCII `KLST` 对应的 `application_id`（`0x4B4C5354`），当前 `user_version = 9`。接受完全为空的新库、标识正确的 v9 库，以及可逐级事务升级到 v9 的 v5/v6/v7/v8 库；错误标识、未来版本和更早旧产品文件一律拒绝打开。
+- **当前主线从 V7 起必须保留真实用户迁移，不得删库重建或把重新导入当作升级路径。** 提交记录确认当前 `main` 的 `HEAD` 在本轮工作区改动前为 schema 7，最近已提交结构变更为 2026-11-15 的 `864b4bb`；schema 8 来自尚未提交的工作区。v5→v7 在各自单事务补清单外观/归档与文件夹图标；v7→v8 在单事务为 `entities` 补可空 `all_day_end_date`，旧行保持 NULL（单日全天）；v8→v9 补 `lists.pinned`、`entities.continuous_reminder/recurrence_cycle` 与本机持续提醒确认字段，旧行分别按未置顶、未开启、周期 0、未确认迁移。为允许艾宾浩斯 `ERULE` 而重建 `recurrence_series` 时，必须在同一事务逐列核对全部旧行与标识、检查外键并恢复原外键开关。保留既有 UUID、实体、清单、提醒及投递、附件、完成/放弃/回收状态、重复链接和版本数据；任一步失败整体回滚。旧 `notes.db` 仍保留在原处，不读取、不转换、不删除。
+- 旧 `build/1.0.x` 分支及 v1.0.1/v1.0.3 标签曾使用 **schema 10**，且不是当前 `main` 的祖先。该旧线与主线 V7 不是同一模型；若遇到这种数据库，必须单独核查映射，不能套用 V7→V9 或当作可安全删除的“未来版本”。
 - 当前没有登录、账号体系、服务器端点或同步服务。`local_meta.signed_in` 初始为 `0`；预留表和字段不代表功能已实现。
 
 `Database::openAt(path, error)` 供临时库与测试使用。打开、pragma、建库和检查全部成功后才算可用；失败必须关闭连接，不能留下半初始化的库供业务写入。
@@ -30,7 +31,7 @@
 | `status` | `active` / `completed` / `abandoned`；笔记保留原值但不参与行为 |
 | `deleted_at_utc_ms` | 回收站，非空即已软删除 |
 | `start_at_utc_ms` / `due_at_utc_ms` | 带时刻的计划，UTC 毫秒 |
-| `all_day_date` | 全天日期，ISO `YYYY-MM-DD` |
+| `all_day_date` / `all_day_end_date` | 全天开始/结束日期，ISO `YYYY-MM-DD`；结束可空且包含当天，空结束表示单日 |
 | `timezone` | IANA 时区，默认 `Asia/Shanghai` |
 | `recurrence_series_id` / `occurrence_key` | 重复实例身份，成对出现且唯一 |
 | `priority` | 0 无 / 1 低 / 2 中 / 3 高 |
@@ -42,8 +43,8 @@
 ### 笔记的规则
 
 - **没有父子概念**：`CHECK(kind='task' OR parent_id IS NULL)`，数据库强制。
-- **任务专属字段原样保留，但不参与任何行为**：`status`、`completed_at`、`start/due/all_day`、`recurrence_*`、`priority` 在转为笔记后既不显示也不生效；转回任务时自动复原，不需要用户重填。
-- 因此**所有任务专属功能都必须显式过滤 `kind='task'`**，包括：今天/七天内/已逾期、时间视图、日历、提醒调度、便签物化、已完成/已放弃归档、进度统计。这条纪律收在单一入口，不允许各视图自行拼条件。
+- **任务专属状态与调度字段原样保留但不生效**：`status`、`completed_at`、`recurrence_*` 和提醒在转为笔记后暂停，转回任务时自动复原，不需要用户重填。保留的 `start/due/all_day/all_day_end/effectiveDate` 与 `priority` 可作为月历和自定义过滤器的元数据；无日期笔记只参与数量和预览，不伪造到某一天。
+- 因此**任务专属行为仍必须显式过滤 `kind='task'`**，包括内置今天/七天内/已逾期智能范围、提醒调度、便签物化、已完成/已放弃归档和进度统计。月历与保存过滤器可以展示有日期的笔记，但绝不会因此获得任务提醒、完成或重复资格；不允许各视图自行拼条件改变这条纪律。
 - 新建笔记的 `status` 为 `active`，仅用于满足非空约束。
 
 ### 字段级约定
@@ -92,7 +93,7 @@
 
 - **只有未删除、活动状态且所属清单未归档的任务参与调度**。笔记、归档清单保留提醒行；调度器、Store 投递入口、SQL 投递事务和展示前复查使用一致资格。归档时已显示的提醒弹窗会关闭，稍后提醒也不能绕过归档状态。
 - `reminders.entity_id` 是**普通单列外键**，不带 `kind` 复合约束。原因：复合外键会在任务转笔记的瞬间失败，与"字段保留"直接冲突。约束由查询层保证。
-- `reminder_deliveries` 以 `(reminder_id, installation_id)` 记录本机投递去重：先持久化凭证，再发通知；失败保留重试资格。修改触发时刻必须使旧凭证失效。
+- `reminder_deliveries` 以 `(reminder_id, installation_id)` 记录本机投递去重：先持久化凭证，再发通知；失败保留重试资格。修改触发时刻必须使旧凭证失效。任务级 `continuous_reminder` 开启后，桌面提醒在触发后 30 分钟内按本安装最近投递时间每 30 秒再次提醒，明确处理写入 `acknowledged_at_utc_ms` 后停止；完成、放弃、删除、归档或转笔记由资格闸门停止，稍后提醒重置触发与投递窗口。普通单次提醒不因为该扩展改变关闭语义。
 - 应用退出或关机期间不会提醒，恢复运行后补发；不承诺后台服务、邮件或手机推送。
 
 ## 引用：正文内链
@@ -175,7 +176,7 @@ ORDER BY (pinned_at_utc_ms IS NOT NULL) DESC, pinned_at_utc_ms DESC, <视图内�
 
 列表与时间两种呈现共用同一范围定义；最近7天没有日期下限，包含全部逾期，上限为今天+6。时间视图只在上述四个日期范围提供；普通清单、已完成、已放弃、回收站只用清单视图。
 
-真正跨时间分区时，`TaskDrop::dateForSection()` 选择最近合法日期：已过期=昨天、今天=今天、明天=明天、最近7天=后天。按 `effectiveDate` 的差值平移 `allDayDate/startAt/dueAt`，保留纯日期/明确时刻、起止跨度、提醒和重复规则。子任务脱离父级时比较它的真实日期分区，不能仅看父级所在显示分区；同段仅排序或真实日期已在“最近7天”时不改日期，尤其第 3–6 天不能归一为后天。缺失的空时间分区只在父子归组后的列表末尾临时追加，供空置顶/空时间区投放，不能插入原任务之前改变拖动坐标；拖动结束、取消或离开后移除，平时不显示空标题。
+真正跨时间分区时，`TaskDrop::dateForSection()` 选择最近合法日期：已过期=昨天、今天=今天、明天=明天、最近7天=后天。按 `effectiveDate` 的差值平移 `allDayDate/allDayEndDate/startAt/dueAt`，保留纯日期/明确时刻、起止跨度、提醒和重复规则。子任务脱离父级时比较它的真实日期分区，不能仅看父级所在显示分区；同段仅排序或真实日期已在“最近7天”时不改日期，尤其第 3–6 天不能归一为后天。缺失的空时间分区只在父子归组后的列表末尾临时追加，供空置顶/空时间区投放，不能插入原任务之前改变拖动坐标；拖动结束、取消或离开后移除，平时不显示空标题。
 
 ### 有效日期与过期判定
 
@@ -192,8 +193,8 @@ ORDER BY (pinned_at_utc_ms IS NOT NULL) DESC, pinned_at_utc_ms DESC, <视图内�
 
 - 默认时区为 IANA 名称 `Asia/Shanghai`，写入 `local_meta.default_timezone`；它不是硬编码的 `UTC+8`。
 - 带时刻的时间一律以 UTC 毫秒整数持久化，字段带 `_utc_ms` 后缀；只在显示和编辑时换算。
-- 全天使用 `all_day_date`，不把当地午夜伪装成 UTC 时刻。
-- 开始与截止同时存在时必须 `start <= due`。
+- 全天使用 `all_day_date`，可选 `all_day_end_date` 表示含当天的范围结束；不把当地午夜伪装成 UTC 时刻。
+- 开始与截止同时存在时必须 `start <= due`；全天范围必须有开始且 `all_day_date <= all_day_end_date`，范围与具体时刻互斥。
 - 审计时间一律 UTC；用户可见的日期以应用时区呈现。
 
 ### 日期编辑与展示语义
@@ -202,13 +203,16 @@ ORDER BY (pinned_at_utc_ms IS NOT NULL) DESC, pinned_at_utc_ms DESC, <视图内�
 - 四个快捷项以点击时的应用时区今天为基准：今天、明天、今天 +7 天、下个月同日；下个月使用 `QDate::addMonths(1)`，目标月没有同日时截断至月末。快捷项和日历选日都只修改草稿，点击“确定”才保存；取消不写入。
 - 打开日期选择器时依次读取 `due_at`、`all_day_date`、`start_at`。这个单日期表单提交时按草稿是否有明确时刻选择 `due_at` 或 `all_day_date`，清空另一字段和 `start_at`；提交前重读最新实体，保留正文等其他字段。原有“清除”继续清除计划日期、提醒与重复规则。
 - 列表日期、详情日期和计划文案按相同优先级展示：纯日期不显示时刻，也不拼接另一个 `start_at` 的时刻；明确的午夜显示 `00:00`。同时存在明确的开始与截止时，完整计划文案继续显示起止时间。
-- 此调整不改 schema v6 或备份 v3，不迁移、不清洗旧数据。已有午夜 `due_at` 仍表示明确时刻；旧数据中并存的日期字段在读取、备份和恢复时原样保留，只在用户明确提交日期表单时应用上述单日期语义。
+- schema v8 新增可选结束日期；旧备份缺少 `allDayEndDate` 键时按单日全天读取，不清洗旧数据。已有午夜 `due_at` 仍表示明确时刻；旧数据中并存的日期字段在读取、备份和恢复时原样保留，只在用户明确提交日期表单时应用上述单日期语义。
+- Web 快添与已有任务共用“日期 / 时间段”编辑器：定时范围写 `start_at_utc_ms/due_at_utc_ms`，全天范围写 `all_day_date/all_day_end_date`；单日结束规范化为 NULL，清除同时清空起止与结束日期。快添确认只形成创建草稿，标题提交时才创建；已有任务按 revision 做最小 PATCH。
+- 创建任务可一次提交 `reminders: number[]`（UTC 毫秒整数）与任务级 `continuousReminder`，单条 `reminderAtUtcMs` 与数组互斥；所有元素先校验，再与实体在同一次 `prepareSave()+commit()` 中写入，任一非法元素整单零写入。数组顺序保留，重复时刻按既有逐条提醒语义分别保存。已有任务的日期弹层也提交完整 `reminders: [{id?, triggerAtUtcMs}]` 草稿，并与日期、重复和持续开关共用一次 revision 校验与事务；未改时刻的提醒保留 UUID 和投递状态，取消弹层不发写请求。原生其他入口仍可沿用既有按 UUID 单条增删命令，不能用连续 DELETE+POST 冒充整体原子替换。
+- 旧原生单日弹层不另造时间段界面：编辑全天范围的开始日时按差值整体平移结束日，切换具体时刻或清除日期时清空结束日；快捷日期同样保持范围天数。
 
 ## 重复
 
 `recurrence_series` 保存 RFC 5545 风格的 `RRULE` 主体、时区、`dtstart` 与月锚点；实体通过 `(recurrence_series_id, occurrence_key)` 唯一标识一个周期。
 
-当前引擎支持 `FREQ=DAILY|WEEKLY|MONTHLY` 与 `INTERVAL=1..999`，月重复保留 `anchor_day`（1/31 → 2/28 → 3/31）。`BYDAY`、`COUNT`、`UNTIL` 等扩展必须明确拒绝，不能静默忽略。
+当前引擎支持 `FREQ=DAILY|WEEKLY|MONTHLY|YEARLY`、`INTERVAL=1..999`、规范化 `WEEKLY BYDAY` 与 `TT_SKIP`。月/年重复保留原始月日锚点（1/31 → 2/28 → 3/31；2024-02-29 → 2025-02-28 → 2028-02-29）；按星期与 INTERVAL 使用系列周锚点。法定节假日、法定工作日及“跳过法定节假日”复用同一份 2026/2027 国务院放假与调休离线表生成 Web/C++ 数据；未覆盖年份显式报数据不足且事务零写入，不伪造未来安排。艾宾浩斯 `ERULE` 按官方 1、2、4、7、15、30、45…天周期生成，每实例 `recurrence_cycle` 保存当前游标，不改写共享系列。未知扩展、非法组合和溢出仍明确拒绝，不能静默忽略。
 
 完成重复任务时保留本次记录，并在同一事务内生成下一次；生成基准是上次计划时间，不是实际完成时刻。生成凭证以 `source_id` 唯一，防止重启或重试产生重复实例；撤销完成时若下一实例已产生附件、子任务或其他修改，必须拒绝撤销并保留数据。
 
@@ -218,6 +222,9 @@ ORDER BY (pinned_at_utc_ms IS NOT NULL) DESC, pinned_at_utc_ms DESC, <视图内�
 
 - 文件内容放在数据目录 `attachments/` 下，命名 `<附件UUID>_<安全扩展名>`；不存 BLOB，不引用用户原始路径。
 - 单个 1 字节至 2 MiB；图片必须真实解码通过。
+- 非图片 Office 文档按原始安全扩展名显式识别，不能用 ZIP 内容头把 `.xlsx/.docx/.pptx` 改存为 `_zip`；受管扩展名与 MIME 分别保留。宏文档等 MIME 统一存全小写形式（如 `macroenabled.12`），普通 `.zip` 仍识别为 `application/zip`。
+- WebUI 上传复用同一导入链：`AttachmentStore::importContent()` 接收原始字节和安全原始文件名，`TaskStore` 负责推进任务 revision、提交附件元数据/事件及失败清理；数据库提交失败不得遗留本次新文件，原操作系统源文件保持不动。
+- Web 快照中的 `task.attachments` 只含 `id/originalName/mime/size/isImage/localState/createdAtUtcMs/sortOrder`，不向页面暴露受管相对路径、SHA-256 或真实文件路径。系统打开只按任务 UUID + 附件 UUID 从唯一数据层解析，校验归属后交给 `QDesktopServices`，网页不能指定本机路径或打开程序。
 - 同一附件 UUID 的内容不可变；替换内容应生成新 UUID。
 - 写入顺序：先原子写文件，再提交元数据；删除顺序：先提交元数据，再清理文件。清理失败只留孤儿文件，不允许元数据指向不存在的文件。
 
@@ -279,7 +286,7 @@ ORDER BY (pinned_at_utc_ms IS NOT NULL) DESC, pinned_at_utc_ms DESC, <视图内�
 
 ### 格式与上限
 
-- 容器魔数 `KLB1`，元数据标识 `KylinList.Entities`，当前导出版本 4（含文件夹 icon、清单 icon/color/archivedAtUtcMs）；读入兼容 v2/v3，旧备份的文件夹与清单补默认外观和未归档。旧程序因元数据版本不匹配而拒绝新备份，防止静默丢失外观与归档状态。
+- 容器魔数 `KLB1`，元数据标识 `KylinList.Entities`，当前导出版本 5（含清单 pinned、持续提醒、重复实例周期与保存过滤器）；读入兼容 v2/v3/v4，旧备份按字段语义补未置顶、未开启持续提醒、周期 0 等默认值。实体的可选 `allDayEndDate` 沿用 v4 起容器，缺键即单日全天。旧程序因元数据版本不匹配而拒绝新备份，防止静默丢失外观、归档与新状态。
 - 容器总大小 2 GiB；元数据块 256 MiB，超出时返回明确错误，不解析、不部分写入；单个附件仍为 2 MiB。
 - 附件内容按帧流式读写，不整体载入内存。
 
@@ -321,7 +328,7 @@ ORDER BY (pinned_at_utc_ms IS NOT NULL) DESC, pinned_at_utc_ms DESC, <视图内�
 
 ## 测试重点
 
-- schema：表、列、索引、外键、CHECK、唯一系统收集箱、`foreign_key_check`、`integrity_check`；v5/v6→v7 数据保留与失败回滚。
+- schema：表、列、索引、外键、CHECK、唯一系统收集箱、`foreign_key_check`、`integrity_check`；主线 v5/v6/v7/v8→v9 逐级数据保留与失败回滚，旧 build/1.0.x schema 10 单独拒绝并保留核查边界。
 - 实体：UUID 稳定性、`revision` 冲突拒绝、软删除与永久删除；删清单全量进入回收站、保留状态／提醒／原删除时间及恢复至收集箱。
 - 类型：笔记无父子；有子任务或自身为子任务的实体拒绝转换为笔记；转换后任务专属字段保留，转回后完全复原。
 - kind 过滤：带提醒、带截止、已完成的任务转为笔记后，不出现在今天/日历/已完成，提醒永不触发。
@@ -329,5 +336,6 @@ ORDER BY (pinned_at_utc_ms IS NOT NULL) DESC, pinned_at_utc_ms DESC, <视图内�
 - 内链：解析、渲染取目标当前标题、断链降级、回收站标记、反向引用查询。
 - 日志：标量逐次、文本按会话、只存新值可还原、关闭程序不丢最后一条、永久删除后仍可读。
 - 检查清单：正文 `- [ ]` 不计入进度、不可点。
-- 备份：v4 保存文件夹图标、清单外观与归档，v2/v3 补默认值；导出全部业务数据；导出→覆盖导入后逐表一致；UUID、内链、日志与重复链接不变；导入失败回滚且本机数据完好；超限在动库前拒绝；恶意容器拒绝。
+- 备份：v5 保存清单置顶、持续提醒、重复实例周期和过滤器，v2/v3/v4 补对应默认值；导出全部业务数据；导出→覆盖导入后逐表一致；UUID、内链、日志与重复链接不变；导入失败回滚且本机数据完好；超限在动库前拒绝；恶意容器拒绝。
 - 提醒与桌面便签：重启去重、`kind` 过滤、归档资格继承及取消归档、多提醒独立投递、导入后不补发过期提醒。
+- 附件：PK 头 XLSX/宏文档与普通 ZIP 的 MIME/受管后缀、Unicode 与危险文件名、1 字节/2 MiB 边界、原始二进制分片、严格 Base64/revision/归属校验、事务失败文件清理，以及注入 opener 捕获的最终系统打开路径；自动化不得真的启动 Excel。

@@ -233,10 +233,51 @@ QString priorityLabel(int priority)
 }
 QString recurrenceLabel(const QString &recurrence)
 {
-    if (recurrence == QLatin1String("daily")) return QStringLiteral("每天");
-    if (recurrence == QLatin1String("weekly")) return QStringLiteral("每周");
-    if (recurrence == QLatin1String("monthly")) return QStringLiteral("每月");
-    return QStringLiteral("不重复");
+    recurrence::Rule rule;
+    if (!recurrence::parse(recurrence, &rule) || rule.kind == recurrence::Kind::None)
+        return QStringLiteral("不重复");
+    if (rule.kind == recurrence::Kind::ForgettingCurve)
+        return QStringLiteral("记忆曲线");
+    QString base;
+    if (rule.frequency == QStringLiteral("DAILY")) {
+        base = rule.interval == 1 ? QStringLiteral("每天") : QStringLiteral("每 %1 天").arg(rule.interval);
+    } else if (rule.frequency == QStringLiteral("WEEKLY")) {
+        const QVector<int> weekdays{1, 2, 3, 4, 5};
+        const QVector<int> weekend{6, 7};
+        if (rule.byDay.isEmpty())
+            base = rule.interval == 1 ? QStringLiteral("每周") : QStringLiteral("每 %1 周").arg(rule.interval);
+        else if (rule.byDay == weekdays && rule.interval == 1)
+            base = QStringLiteral("工作日");
+        else if (rule.byDay == weekend && rule.interval == 1)
+            base = QStringLiteral("每周末");
+        else {
+            base = rule.interval == 1 ? QStringLiteral("每周") : QStringLiteral("每 %1 周").arg(rule.interval);
+            QStringList names;
+            for (const int weekday : rule.byDay) {
+                static const char *const shortNames[] = {"一", "二", "三", "四", "五", "六", "日"};
+                if (weekday >= 1 && weekday <= 7) names.append(QString::fromUtf8(shortNames[weekday - 1]));
+            }
+            if (!names.isEmpty()) base += names.join(QLatin1Char(','));
+        }
+    } else if (rule.frequency == QStringLiteral("MONTHLY")) {
+        base = rule.interval == 1 ? QStringLiteral("每月") : QStringLiteral("每 %1 月").arg(rule.interval);
+    } else if (rule.frequency == QStringLiteral("YEARLY")) {
+        base = rule.interval == 1 ? QStringLiteral("每年") : QStringLiteral("每 %1 年").arg(rule.interval);
+    } else {
+        base = QStringLiteral("自定义重复");
+    }
+    if (rule.skipOfficialWorkday) {
+        if (rule.frequency == QStringLiteral("DAILY") && rule.interval == 1)
+            return QStringLiteral("法定节假日");
+        base += QStringLiteral("（仅非法定工作日）");
+    } else if (rule.skipHoliday && rule.skipWeekend) {
+        if (rule.frequency == QStringLiteral("DAILY") && rule.interval == 1)
+            return QStringLiteral("法定工作日");
+        base += QStringLiteral("（跳过节假日和周末）");
+    } else if (rule.skipHoliday) {
+        base += QStringLiteral("（跳过法定节假日）");
+    }
+    return base;
 }
 
 } // namespace kl

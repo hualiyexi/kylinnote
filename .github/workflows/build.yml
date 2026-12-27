@@ -41,8 +41,23 @@ jobs:
         shell: bash
         run: |
           npm ci --ignore-scripts --no-audit --no-fund
+          npm run check:css
           npm test
           npm run build
+      - name: Run Chrome 78 runtime gate when CHROME78 is configured
+        working-directory: web
+        shell: bash
+        env:
+          CHROME78: ${{ vars.CHROME78 }}
+        run: |
+          if [ -z "$CHROME78" ]; then
+            echo "CHROME78 repo variable is not set; skipping browser launch on this runner."
+            echo "Static CSS gate, config contract tests and single-ESM dist checks already ran above."
+            echo "Run 'CHROME78=/path/to/chrome npm run test:chrome78' on a machine with Chrome 78 (missing binary there fails non-zero)."
+            exit 0
+          fi
+          # CHROME78 is explicitly configured: missing or non-78 binary must fail CI.
+          npm run test:chrome78
 
       - name: Parse release version from CMakeLists.txt
         id: release-version
@@ -162,8 +177,23 @@ jobs:
         shell: bash
         run: |
           npm ci --ignore-scripts --no-audit --no-fund
+          npm run check:css
           npm test
           npm run build
+      - name: Run Chrome 78 runtime gate when CHROME78 is configured
+        working-directory: web
+        shell: bash
+        env:
+          CHROME78: ${{ vars.CHROME78 }}
+        run: |
+          if [ -z "$CHROME78" ]; then
+            echo "CHROME78 repo variable is not set; skipping browser launch on this runner."
+            echo "Static CSS gate, config contract tests and single-ESM dist checks already ran above."
+            echo "Run 'CHROME78=/path/to/chrome npm run test:chrome78' on a machine with Chrome 78 (missing binary there fails non-zero)."
+            exit 0
+          fi
+          # CHROME78 is explicitly configured: missing or non-78 binary must fail CI.
+          npm run test:chrome78
 
       - name: Parse release version from CMakeLists.txt
         id: release-version

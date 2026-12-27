@@ -12,7 +12,7 @@ const label = computed(() => props.task.completed ? '标为未完成' : '标为�
 <template>
   <span v-if="task.kind === 'note'" class="check-button"><Icon name="note" :size="18" /></span>
   <button v-else class="check-button" role="checkbox" :aria-checked="task.completed" :aria-label="`${label}：${task.title}`"
-          :title="label" :class="`priority-${task.priority || 0}`"
+          v-tooltip="label" :class="`priority-${task.priority || 0}`"
           :disabled="!!store.writing || task.deleted || task.status === 'abandoned' || store.expired || store.conflict || store.lists.get(task.listId)?.archived"
           @click="store.change(task, { completed: !task.completed })">
     <Icon v-if="task.completed" name="completed" :size="17" />

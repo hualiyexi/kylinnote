@@ -1,4 +1,5 @@
 #include "MarkdownEditor.h"
+#include "../app/TextStatistics.h"
 #include <QAbstractTextDocumentLayout>
 #include <QDesktopServices>
 #include <QFrame>
@@ -495,11 +496,7 @@ void MarkdownEditor::setContent(const QString& content) {
     updateContentHeight();
 }
 QString MarkdownEditor::content() const { return m_sourceLines.join(QLatin1Char('\n')); }
-QString MarkdownEditor::plainTextContent() const {
-    QStringList lines;
-    for (int i = 0; i < m_sourceLines.size(); ++i) lines.append(plainLine(m_sourceLines.at(i), codeLine(m_sourceLines, i)));
-    return lines.join(QLatin1Char('\n'));
-}
+QString MarkdownEditor::plainTextContent() const { return statisticsPlainText(content()); }
 void MarkdownEditor::setFlowLayout(bool enabled) {
     if (m_flowLayout == enabled) return;
     if (enabled) {

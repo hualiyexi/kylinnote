@@ -1,0 +1,2169 @@
+{
+  "upstream": {
+    "project": "Twemoji",
+    "version": "14.0.2",
+    "repository": "https://github.com/twitter/twemoji",
+    "tag": "v14.0.2",
+    "commit": "7a3dad4a4da30497093dab22eafba135f02308e1",
+    "tagObject": "3842717316973e82d972597308acfd8b4ddd9a27",
+    "archiveUrl": "https://api.github.com/repos/twitter/twemoji/tarball/v14.0.2",
+    "archiveSha256": "70dd6eb73b11701992752bc73309dd9687d007b53a1ff8ff39735dbc8d151ad6",
+    "copyright": "Twitter, Inc and other contributors",
+    "license": "CC-BY-4.0",
+    "licenseFile": "LICENSE-GRAPHICS",
+    "licenseUrl": "https://creativecommons.org/licenses/by/4.0/",
+    "archive": "twemoji-v14.0.2.tar.gz"
+  },
+  "generator": "web/emoji-assets.mjs",
+  "modifications": "Each upstream <svg> root wrapper is replaced by a <symbol id=\"tw-<file name>\"> of the same viewBox; the inner markup is unchanged. The 306 symbols are concatenated into one sprite.",
+  "symbolPrefix": "tw-",
+  "count": 306,
+  "sprite": {
+    "file": "twemoji-sprite.svg",
+    "sha256": "bfb3476a350c9c1a4391a47577804ea8103561a8ba819d0d17b94b3cdb611cab"
+  },
+  "entries": [
+    {
+      "emoji": "📁",
+      "id": "1f4c1",
+      "file": "1f4c1.svg",
+      "sourceSha256": "4d977313207cee7e754588aed5aac8d718f6dcd85c749e9ba7ba833abe9efd2e",
+      "bodySha256": "a9008a12cbbfef2661663b16588d8aa970b44eb6681fecd3b7e645b96c057672"
+    },
+    {
+      "emoji": "📂",
+      "id": "1f4c2",
+      "file": "1f4c2.svg",
+      "sourceSha256": "e05395f7d944c904f7aca4c4d29156c880dbf275922692737d0bc72790ade1f4",
+      "bodySha256": "3a88dd32f186e7cc5a4522c50063d465de5b301317c1159e4d748813289d3f4d"
+    },
+    {
+      "emoji": "🗂",
+      "id": "1f5c2",
+      "file": "1f5c2.svg",
+      "sourceSha256": "b002abc9f8001d14c05c4ccaeb5eeef0e74bfbb78f3f33c2954e8f1af85ecec3",
+      "bodySha256": "f94f6402512926ac9a1ee5f2abf3ce98626d7b10b155f811416ddbd37f6a31f6"
+    },
+    {
+      "emoji": "🗄",
+      "id": "1f5c4",
+      "file": "1f5c4.svg",
+      "sourceSha256": "012f17e76471e1eefd8e72350d1ce40576e155f30c29db9dae4f357c46f708b3",
+      "bodySha256": "f130c15664472570f1d4e0be4206cf459559d5d5d1e30f69e8d228a71b920250"
+    },
+    {
+      "emoji": "😀",
+      "id": "1f600",
+      "file": "1f600.svg",
+      "sourceSha256": "41478e547c5b6ad66bfcf91ead5350fa0bc247956c3ff912020327e3e9ad0d2b",
+      "bodySha256": "c1c5e881073650d57dcdeb8f6acaa7e5f7d79de1b1be81528ad807dc017eff10"
+    },
+    {
+      "emoji": "😄",
+      "id": "1f604",
+      "file": "1f604.svg",
+      "sourceSha256": "aa02ba3edc78a206b1d9851b16f2d97eb5943c6405fbec0893d52f3d5144aa2b",
+      "bodySha256": "c870f54e7cefe60dd562a740c246eb345284bd51e88dd4d8deee791fa1dc594d"
+    },
+    {
+      "emoji": "😁",
+      "id": "1f601",
+      "file": "1f601.svg",
+      "sourceSha256": "590acfc514de2929a27b078ddb0fbd161f5a172c3d6bf0a9fb527c17de627ffc",
+      "bodySha256": "73b365eb435a7900f7a99fe08791bb30e0b29062333aef62493ed82b6b14c4d2"
+    },
+    {
+      "emoji": "😆",
+      "id": "1f606",
+      "file": "1f606.svg",
+      "sourceSha256": "03369a3f14fa25bdc157d4c47b61d644a38f0188dd11ca5aefdbebdcfbd8a0df",
+      "bodySha256": "fdfebe5bcc100632fabf2885103123cc0d100006c5e259ad1a62896b8806bcff"
+    },
+    {
+      "emoji": "😅",
+      "id": "1f605",
+      "file": "1f605.svg",
+      "sourceSha256": "40395bdb81af23f2e14100230843c31cd3169b24ed0ad1a7ee5b726bdb97f41a",
+      "bodySha256": "0067e10bb7ec2993b8e4be77a9439f1af6c01163e040c717e481886a462d2f6f"
+    },
+    {
+      "emoji": "🤣",
+      "id": "1f923",
+      "file": "1f923.svg",
+      "sourceSha256": "cbd192d59e571778d577df96be003f18e5520c355a0d8d48576aa83a040d3e10",
+      "bodySha256": "6eb2247c926009b22b544726b02fc20362bae3afd7a1970387ad07f31d5345f0"
+    },
+    {
+      "emoji": "😂",
+      "id": "1f602",
+      "file": "1f602.svg",
+      "sourceSha256": "1752c287f6fbbb65e1c982399584bbc9b1e0c46f0dc181cda9b8028dc60c4c01",
+      "bodySha256": "83c5c3b587fc7fae43e23eaa5d502d49b706caf1946725a1c78383e8670d981e"
+    },
+    {
+      "emoji": "🙂",
+      "id": "1f642",
+      "file": "1f642.svg",
+      "sourceSha256": "943c44a0f3dc1aba84f5fbe8465baadbb90af66cd7be9f37ca07a39260357ad2",
+      "bodySha256": "c5c4ca869d8b819815be4709725c38dd6c9a3cf90ec72fd9a1c975d79f2c1642"
+    },
+    {
+      "emoji": "😊",
+      "id": "1f60a",
+      "file": "1f60a.svg",
+      "sourceSha256": "bda4e6d76f6b82b87f43755d551b36dd7cfb0d0117fb798435270e7c1127a87e",
+      "bodySha256": "885a1be37bb40bd87cfc4496848d1772ede341dbcbebc9e60c8b4a0a144b427d"
+    },
+    {
+      "emoji": "😇",
+      "id": "1f607",
+      "file": "1f607.svg",
+      "sourceSha256": "25ddfbc097fee531aa50961ad8df7e9237b585a41ef158007fc338fdf775d563",
+      "bodySha256": "3731272f840d86673e7a6db020b9e8ccbab0582aad631b9aae5e4fde09b8d57a"
+    },
+    {
+      "emoji": "😉",
+      "id": "1f609",
+      "file": "1f609.svg",
+      "sourceSha256": "2468609517599c10415c9c9b65024cf697b747dbb837d07d0ea12130f224c65f",
+      "bodySha256": "8e65ab6a017a9e758031a22e149ccde641af177bbca07c8e70e1e253dd4c4ff9"
+    },
+    {
+      "emoji": "😍",
+      "id": "1f60d",
+      "file": "1f60d.svg",
+      "sourceSha256": "e17d4d0339ce34ba1ee3274fdc98a1bd5ca4a8f309861b63b746970a609d7d63",
+      "bodySha256": "4a10869dd186a8c78a6dc94ee02d36af9932aa817495112e4b8d35e0c785508c"
+    },
+    {
+      "emoji": "😘",
+      "id": "1f618",
+      "file": "1f618.svg",
+      "sourceSha256": "52741c0837915c2af0469345fda5a6e62b31f56c22efda6005cbcd52deb24285",
+      "bodySha256": "f79506b2498e1ffb32ffe9c4cee83c1eb0c72d6672fabb671d7e0a5e98ec51da"
+    },
+    {
+      "emoji": "😜",
+      "id": "1f61c",
+      "file": "1f61c.svg",
+      "sourceSha256": "8b1388387cb1fab940562e017f9281baf4d1cb59977fd6bef3d76d444f32e227",
+      "bodySha256": "354d056e94dcc866a2aab8c68c68918073f4b2feb440c3337e77080470ffa7c2"
+    },
+    {
+      "emoji": "🤔",
+      "id": "1f914",
+      "file": "1f914.svg",
+      "sourceSha256": "3a19c77ff33f8ea325055b8563e7415ffd2ae37f0bb50a12898801613037721e",
+      "bodySha256": "df63e4b0e03bb51189618c7f5650b1b673a8c62c27d06dbef3936fddd7beebe7"
+    },
+    {
+      "emoji": "🤨",
+      "id": "1f928",
+      "file": "1f928.svg",
+      "sourceSha256": "f1fedf26fb3889324e41f1b76ed68e1e15e29e5beadbe65f5d2b85a6520d214b",
+      "bodySha256": "317b9c98d7f77803b2ec5a32b7316fe5799642538ee445456b3e48899fa623d2"
+    },
+    {
+      "emoji": "😐",
+      "id": "1f610",
+      "file": "1f610.svg",
+      "sourceSha256": "0814064e227c96db27c5428d3a4922425b4ba68661d6a590c34fb0b79b8f59b3",
+      "bodySha256": "cf546050fe3334cb07abae85689bcbc99a0b7ffa0a5393593528871f731205c7"
+    },
+    {
+      "emoji": "🙄",
+      "id": "1f644",
+      "file": "1f644.svg",
+      "sourceSha256": "4b8b6a46e16fcee41fa308ae59d18df5c0d74ed7dcc65661fabe17770a743155",
+      "bodySha256": "bb739a93c340d654b19549670166fef60e36983670b5f57e8c7dce2b1b1f5df4"
+    },
+    {
+      "emoji": "😏",
+      "id": "1f60f",
+      "file": "1f60f.svg",
+      "sourceSha256": "9b365ccd80dfed36f75598c5c06251b56764fde6914bed50a8ec3b43285c35e0",
+      "bodySha256": "d518a102a7393e0ec46340ff7e019c9db0a25b2363d0ce8d12986d7b70e689e3"
+    },
+    {
+      "emoji": "😳",
+      "id": "1f633",
+      "file": "1f633.svg",
+      "sourceSha256": "0c5aae3ba86d0fb371d8017bb174b6359e6dfb55daf42b74f3ff5f80f34ac6fa",
+      "bodySha256": "10e5c9f64146c26534c5d4e6f9d12bcbd743f026d1ef1c6db741b5b7f8df8ed2"
+    },
+    {
+      "emoji": "😡",
+      "id": "1f621",
+      "file": "1f621.svg",
+      "sourceSha256": "26ff86c1655b7c86feda5a7ce77d55cbebfd346fcc341e8184f702e49eb36314",
+      "bodySha256": "2c47bebfc09e3fb288b564b99f1a0400b9b4156376da54cf61a170c4af6b7009"
+    },
+    {
+      "emoji": "😠",
+      "id": "1f620",
+      "file": "1f620.svg",
+      "sourceSha256": "ab384dce4b5cb724343b2f9dfdd1355fd15a4ace721e9c787812745980a7c9b7",
+      "bodySha256": "3d38291a7561560e68b3479397f52654b36212541544c87bc91fe98a6000d08e"
+    },
+    {
+      "emoji": "😭",
+      "id": "1f62d",
+      "file": "1f62d.svg",
+      "sourceSha256": "d0333b5cb416ad6545055766fc8128566874ab5ead272e5a691a24704048f077",
+      "bodySha256": "f861d563ac2c2ebf56b9bc02d83c5bf56fec65fa36ed4d897f650bc5f39b5e9a"
+    },
+    {
+      "emoji": "😢",
+      "id": "1f622",
+      "file": "1f622.svg",
+      "sourceSha256": "5527ea193cb91de1cea4f3e273eb53b029afc536f1bc79c7ce38e95e658e006e",
+      "bodySha256": "07318535666ff2bfed793dd304056a5936bca762cfebd06205f7463d05422bf6"
+    },
+    {
+      "emoji": "😱",
+      "id": "1f631",
+      "file": "1f631.svg",
+      "sourceSha256": "c050671286ff22d29215d2ecf081a85337b164bdc007e6d342b47f39ef11a339",
+      "bodySha256": "bf56e226ffff67fd9cabb7521159bbeaf3868bca88e5a2ec3060fcc46d5accf6"
+    },
+    {
+      "emoji": "😷",
+      "id": "1f637",
+      "file": "1f637.svg",
+      "sourceSha256": "b6b82ff7c5a0f36570f4da2b5fd36619d25b63a17652b8825ba2ed09fce480f4",
+      "bodySha256": "ab3b5f42bcf58ea9eefeb1d4b4e961765a36a290a2647d8c5abc08938b11c410"
+    },
+    {
+      "emoji": "🤒",
+      "id": "1f912",
+      "file": "1f912.svg",
+      "sourceSha256": "3e4dd97115116cf8dcf5f1b792d550d499e5879a7c902fd26106786d6bc17f10",
+      "bodySha256": "8ddd2b3ac7c2be19e9633f2742c893fd102fbf0f2f141ebce6491196a8be8ccf"
+    },
+    {
+      "emoji": "🤕",
+      "id": "1f915",
+      "file": "1f915.svg",
+      "sourceSha256": "a3fce3c870c7d045d145625760f200fb266331c89701a1302e58359fc7c9874f",
+      "bodySha256": "0384b8a1ec5f5f08e413dffd1b3ca5247f2c056d54fbd602ee1bcafd1da6907d"
+    },
+    {
+      "emoji": "😈",
+      "id": "1f608",
+      "file": "1f608.svg",
+      "sourceSha256": "47e8dcd1b8d55a6fb6a29061b4254030ebd346d76cc725aea29831b68c5d5f8e",
+      "bodySha256": "a4072a367734d9eb0dca26fc04fde0dd157af8d0dc680bfe2b8a34264a2d5ca2"
+    },
+    {
+      "emoji": "👻",
+      "id": "1f47b",
+      "file": "1f47b.svg",
+      "sourceSha256": "ee4d2dd709cbc10144ebc970d0d67f011b415cd9dee8ac8676625b1336ca10a9",
+      "bodySha256": "2f01ef516b51f0c8a0ef7f983d35bc484e21f0adc8c28c72f0ac4733abe182e2"
+    },
+    {
+      "emoji": "💀",
+      "id": "1f480",
+      "file": "1f480.svg",
+      "sourceSha256": "5b60b847389fd7e41afd366c679320a8eb234ea95333e2d803230d93205aee52",
+      "bodySha256": "f46e8a16061bce6ff008feb4b890d75ea016c237678e43bfa6832641bda8964f"
+    },
+    {
+      "emoji": "👽",
+      "id": "1f47d",
+      "file": "1f47d.svg",
+      "sourceSha256": "bbf1271e53bd11b2bd29b696e72d9b1bac3d8712a55eed300a510b05137e7b84",
+      "bodySha256": "952db6049b82be6c1883e3b88d64c8d02bfa8099c6f542e3c0f9fecfba8d554d"
+    },
+    {
+      "emoji": "🤖",
+      "id": "1f916",
+      "file": "1f916.svg",
+      "sourceSha256": "20e5f9466f9c909d9cdf67a83af252df198ba686c57cfc0271afab9d48cee699",
+      "bodySha256": "f28d357297442749d74337ed182a8f3bf832eb6cfa2c28e2194d09bb5e660926"
+    },
+    {
+      "emoji": "👍",
+      "id": "1f44d",
+      "file": "1f44d.svg",
+      "sourceSha256": "0f2b2ef249afadcfcd3cd9e1dcc7ba612f595135cd70c6663267380ea4d3331e",
+      "bodySha256": "7aee5efd727590f570e40bf0c0945f2e30f6d75c675513476e6750f6d4a473de"
+    },
+    {
+      "emoji": "👎",
+      "id": "1f44e",
+      "file": "1f44e.svg",
+      "sourceSha256": "8afcfeb5ae49b2f31c3cd56504e8bf56d13441c3fdb03667e149663882cbc307",
+      "bodySha256": "19b27f8384f9836e8d484ce3e6432c96710baa1e0b55466426fed257bed6b656"
+    },
+    {
+      "emoji": "👌",
+      "id": "1f44c",
+      "file": "1f44c.svg",
+      "sourceSha256": "7f3e89c0a159b68c9f83bbbee96909699bd6c38e19cd7c5196709de4b94f52b7",
+      "bodySha256": "c906e085fedbe03f8cac337a680e96190b062265880c415717100a835a0911d1"
+    },
+    {
+      "emoji": "✌️",
+      "id": "270c",
+      "file": "270c.svg",
+      "sourceSha256": "bf5cd27ad2de2853e5acd001e17f3f5d550061007c9ca0584b5a40d6b4072fb4",
+      "bodySha256": "dd4bd15062f782825718592f96a441c36c5a70f61dd670cf11c8454e028acc61"
+    },
+    {
+      "emoji": "🤞",
+      "id": "1f91e",
+      "file": "1f91e.svg",
+      "sourceSha256": "1850790e91b2d3a49f55d6a79940f3704e938b9714127bf9930c94cf9590dbeb",
+      "bodySha256": "facc72c35f12927caedd45111eb073948abc07bf957fd3b8ac54ceaab18b5d38"
+    },
+    {
+      "emoji": "🙏",
+      "id": "1f64f",
+      "file": "1f64f.svg",
+      "sourceSha256": "8507d163d2a5c3e4ae298f241d74883e6481b720e78543c08291102ec738b433",
+      "bodySha256": "672e9839ba8c52bd9b9d1b914b25f81b3490f6ba55f5a59350c8115f3fdd7217"
+    },
+    {
+      "emoji": "👏",
+      "id": "1f44f",
+      "file": "1f44f.svg",
+      "sourceSha256": "9c38198544d25668f7e68c0fbd77a35cb3dfa6ae38df6760ab7616c111a7e007",
+      "bodySha256": "2577db567f4aa3a93a866ce26cff0df422904ecc86b7e0593eb3fdcfd57537a6"
+    },
+    {
+      "emoji": "💪",
+      "id": "1f4aa",
+      "file": "1f4aa.svg",
+      "sourceSha256": "9abe6b1f8f8e8903d93e62630394568dbbd09e4fdad84026e2374f3935d5d25f",
+      "bodySha256": "5f0357f0e4055b5223f059fba90c097e1e5e1016be7abf75d922c2c7c4af316a"
+    },
+    {
+      "emoji": "🐶",
+      "id": "1f436",
+      "file": "1f436.svg",
+      "sourceSha256": "52acbb8b0f2d817937b6de1581e298217887e62fb1265055fdcbacae10c669c3",
+      "bodySha256": "940e6071323d46e2edbb7e651205b0a545c6ba6bd085303519a59a746a4e96d0"
+    },
+    {
+      "emoji": "🐱",
+      "id": "1f431",
+      "file": "1f431.svg",
+      "sourceSha256": "a7f61fb700b3a7d3cd6b6839e8574c330fe7baff59f0a964614a2cb324f95abf",
+      "bodySha256": "c660784416c6a42d252e0ad2a9824ce1bbbf67460f8336a46c41d2c9bdbf0699"
+    },
+    {
+      "emoji": "🐭",
+      "id": "1f42d",
+      "file": "1f42d.svg",
+      "sourceSha256": "e0cd07ccfa1798bc34bed1b77c0f8ef6492b9578c2805bac75d89b7a8a608c68",
+      "bodySha256": "e18a9221b507ed3605bcf6680f8fca4b5db3cb37a25ba6366ab760943cbfe467"
+    },
+    {
+      "emoji": "🐹",
+      "id": "1f439",
+      "file": "1f439.svg",
+      "sourceSha256": "de2c5a5ca1be8fa8f768efee6b1ced41e7c6152671a207d58f077a24ecfa0cb3",
+      "bodySha256": "1c4f0be4fb05deda19f145fe3282351de60100c6556fb24de25e3a1cbf977484"
+    },
+    {
+      "emoji": "🐰",
+      "id": "1f430",
+      "file": "1f430.svg",
+      "sourceSha256": "19f213da129217b424595228e6f25eadf8c737a6128827a1e36058fba237f1d2",
+      "bodySha256": "b1f9898320b72c06ebf525c2ebe73a5098310533704c75a5056cb52c2603b715"
+    },
+    {
+      "emoji": "🦊",
+      "id": "1f98a",
+      "file": "1f98a.svg",
+      "sourceSha256": "5b5b42dd21db3a10ad01b079ccd22da94aa5a00a216fcef3052020354f6a5580",
+      "bodySha256": "76a73b4daed310c572f83038641e4689bede46586d5281cf78e42fbc90fc21e5"
+    },
+    {
+      "emoji": "🐻",
+      "id": "1f43b",
+      "file": "1f43b.svg",
+      "sourceSha256": "01203c85604edcc900adab2c45324174e6771db767345d53aebd0469a4c21a5a",
+      "bodySha256": "4081c327146fc0f7ca93d068c08c8de372be8b37aee57a049ec4e7897333c50e"
+    },
+    {
+      "emoji": "🐼",
+      "id": "1f43c",
+      "file": "1f43c.svg",
+      "sourceSha256": "f62d0a2b082c192743e4ea6e3ec841c76efb17fe882c068e00d5264e9ad42128",
+      "bodySha256": "4a496b0b56d76ae85596a9f0c218874d347a2892aaa7415153f7b828964a7a1b"
+    },
+    {
+      "emoji": "🐨",
+      "id": "1f428",
+      "file": "1f428.svg",
+      "sourceSha256": "3248d764a53f410897bd0742e4e87603e122d9130b1d54a2fdba36f001970be5",
+      "bodySha256": "e75b45e28d8bbc9220242c125afe71173f24ebb21cc08653f7f470df67db2334"
+    },
+    {
+      "emoji": "🐯",
+      "id": "1f42f",
+      "file": "1f42f.svg",
+      "sourceSha256": "7a07089eeed2d819b151171845cb6f62f9e601b95c5e4793e7f08fb6a6d9b833",
+      "bodySha256": "d3bca5ee88fa43a45463f1c077169c5acb849cec0ebbb01ede061f6bf4ce2f01"
+    },
+    {
+      "emoji": "🦁",
+      "id": "1f981",
+      "file": "1f981.svg",
+      "sourceSha256": "bd269f15a1e303fda5c87a4ff92f3e981a4ed5c4eab175393a73897d714c5f84",
+      "bodySha256": "b7bbcb62c4479941b4f3785ae6aa3b442e319e8d2591feec76ec13f5cb2e07fc"
+    },
+    {
+      "emoji": "🐮",
+      "id": "1f42e",
+      "file": "1f42e.svg",
+      "sourceSha256": "44edfb30db3862e85ff4ae355a52706030b446b0fd75783e3e3882f00d696fb0",
+      "bodySha256": "7601123910e3ae0cbe958eb20bb61f1049510fe4e233d8d0d022876ed1962351"
+    },
+    {
+      "emoji": "🐷",
+      "id": "1f437",
+      "file": "1f437.svg",
+      "sourceSha256": "ea4dc77fdf5e91c1cac823dc7dc7108bf7cf08c4fa44ccf9492ebd332be0af01",
+      "bodySha256": "abeda152d6f4a7361d7883fb255ca132f9d44fbc9ab3cb0d4624b5a5d822646e"
+    },
+    {
+      "emoji": "🐸",
+      "id": "1f438",
+      "file": "1f438.svg",
+      "sourceSha256": "82f93e8eec264c4c0f1c932e61b80735904d8f853cbfabd80965576deb827d41",
+      "bodySha256": "d08d15127f64eec349088e4a32e3390b349d2e8cb037897622651f9b7c93fe79"
+    },
+    {
+      "emoji": "🐵",
+      "id": "1f435",
+      "file": "1f435.svg",
+      "sourceSha256": "55809bf65ad9a14eabacbe3a52952f2257c9e16ab81a7cd059996222e4fab7d3",
+      "bodySha256": "17d9aa4a561538df4c0467219d792bc85e5313ca86eff3594abc6dd665d1d8a9"
+    },
+    {
+      "emoji": "🐔",
+      "id": "1f414",
+      "file": "1f414.svg",
+      "sourceSha256": "38184b07b552b5f7bf76cad78bf4dab2a9fcc16800c51596a1a93f9b2abc03a3",
+      "bodySha256": "bd41b597ea318bc16746cb2f0e2efb3113d4339574e21216f2219590102331b3"
+    },
+    {
+      "emoji": "🐧",
+      "id": "1f427",
+      "file": "1f427.svg",
+      "sourceSha256": "68dc119e054a8660c1d0e7ee999b649be22309e050a7f68ba9458f36eb2db489",
+      "bodySha256": "8267617a44d5a93c79fd3ec91547eb060208b28c627e4e46a4bcdbf31803ac38"
+    },
+    {
+      "emoji": "🐦",
+      "id": "1f426",
+      "file": "1f426.svg",
+      "sourceSha256": "ea01099badc833d30fdf08ea3a117b2e5e3cc270a31c6be89abdce42c2a69322",
+      "bodySha256": "b4207a6ca82035e54672b87a88e1ec370be1ccfc4e2e9f438a6e393133365368"
+    },
+    {
+      "emoji": "🐤",
+      "id": "1f424",
+      "file": "1f424.svg",
+      "sourceSha256": "fe6ab1766371c0d585eb4c17e4638f3dcb69e761bfd91767ef31be9a60f36df0",
+      "bodySha256": "d6083f77f04cb6f79c7066b8c31c4c670a2be9337675a44005e9f1190dd3dab4"
+    },
+    {
+      "emoji": "🦆",
+      "id": "1f986",
+      "file": "1f986.svg",
+      "sourceSha256": "74114f0e02acbd2a91b55f72e597c27d5c8da1fe2d03910ccd17a5180102c89b",
+      "bodySha256": "8bec9909766a7f3567e94a1deddcb6b218249d2d5c7b84a4b7fdb0b25781b714"
+    },
+    {
+      "emoji": "🦉",
+      "id": "1f989",
+      "file": "1f989.svg",
+      "sourceSha256": "9305c70ce193140e274162fd3237143ffa5fcaeedf15ce573291f076ddecc508",
+      "bodySha256": "cecca9ae05bba26f90c93e5e2cdd70402b03bb35c676a5d08042c897cbc83a0b"
+    },
+    {
+      "emoji": "🐢",
+      "id": "1f422",
+      "file": "1f422.svg",
+      "sourceSha256": "c79bb7aa13c847aead252a730ab44f5e631d8409569717b963d1f0f476252342",
+      "bodySha256": "c8e7eb807cc60aa933aca853be4a8bdb10b3d56f73c4551a53cb994534c3fc0f"
+    },
+    {
+      "emoji": "🐍",
+      "id": "1f40d",
+      "file": "1f40d.svg",
+      "sourceSha256": "0b5464f87e1571fffee05d254c8fe1cf1f880c20d8a8c100b942537606dab54b",
+      "bodySha256": "f79785dfc3d45670e9bb8db45890be6f9ef8a99b2642f76c80ea45f57ebe63af"
+    },
+    {
+      "emoji": "🐙",
+      "id": "1f419",
+      "file": "1f419.svg",
+      "sourceSha256": "92d125d9c4c2d7e7d8ff450d0fb1cd80c089804fa06663cf1e12ac29ed173c54",
+      "bodySha256": "97a600842d5afa699873db1b8aa52e807f0b781955b4c743cddaef086e390da9"
+    },
+    {
+      "emoji": "🦀",
+      "id": "1f980",
+      "file": "1f980.svg",
+      "sourceSha256": "7c95cad49ca19cee604037d049a7f154fb02b785a95b9d32f99d7efe33cb2218",
+      "bodySha256": "0ab0b378e875fa493872865ea8db6af7e150dc1b79e6d9266c4a018270e7d44b"
+    },
+    {
+      "emoji": "🐬",
+      "id": "1f42c",
+      "file": "1f42c.svg",
+      "sourceSha256": "94eba04777cdb147a9359132effa6bf8b0ebccd8c08ba1a6eec4e17e5acd2ac6",
+      "bodySha256": "80a6c4401572e7084aea17f20b04a31c98f24d1b500a20fe49e2ad2b99c7b9bf"
+    },
+    {
+      "emoji": "🐳",
+      "id": "1f433",
+      "file": "1f433.svg",
+      "sourceSha256": "28d63fec48ab0c89355c23de6727b6fe04de522a4760f9cfa8361f7de40a745d",
+      "bodySha256": "1c27895d17c4141ca650d8f62e6084cc3fe8c2e77012c40d1903b05388ddb1bb"
+    },
+    {
+      "emoji": "🐝",
+      "id": "1f41d",
+      "file": "1f41d.svg",
+      "sourceSha256": "462a19f9db69d8938155c589be0aeed4ce3538ea734c2d3278b205c83932de3d",
+      "bodySha256": "b2733c27ee2d2b3f8514b4b9a420e575d6d45bff2c9996e95f60117f4304bdfd"
+    },
+    {
+      "emoji": "🐞",
+      "id": "1f41e",
+      "file": "1f41e.svg",
+      "sourceSha256": "e846ca01f190e98e1e3c57d8d24b984c64f5dbb0aabad93997f10b5dd8ef3587",
+      "bodySha256": "31c73953b244d3d31f7022f801bfb4922fbf4116cb87637d02d6cab26f0b5ba3"
+    },
+    {
+      "emoji": "🦋",
+      "id": "1f98b",
+      "file": "1f98b.svg",
+      "sourceSha256": "6ce1f664bbdfbcf69732b00f55cc257469a26c115b8891526193e0ea837f836a",
+      "bodySha256": "1eb1c44ac09b87328cb4c7538bea7299e78bfa668208be537729c52ad420ae9f"
+    },
+    {
+      "emoji": "🐌",
+      "id": "1f40c",
+      "file": "1f40c.svg",
+      "sourceSha256": "2ea85c06c823529e21d018820d1b1326eb7ae30d118a7f252fb35315e3e512a1",
+      "bodySha256": "7d8b079dd876e95b43378bab9e6cbc2df08aad1e2f8c0aae60ce18d3a89a74c8"
+    },
+    {
+      "emoji": "🐜",
+      "id": "1f41c",
+      "file": "1f41c.svg",
+      "sourceSha256": "b7cfb5d596c82ab8d4c8af0e0f7cf7715bb644f0692bded2ab6e9c181c16dd1f",
+      "bodySha256": "aeba81b8d1e99bbaf1029ab9c58c225eb13c0fe4f2e93de193f02ebf12e1479a"
+    },
+    {
+      "emoji": "🌸",
+      "id": "1f338",
+      "file": "1f338.svg",
+      "sourceSha256": "ff7f12f30aa1e6821bbbd96871fcda9b7f581bd30dad075171a82a328b111fe7",
+      "bodySha256": "ee371ac79e8185b94f133c46ea87ee01c7d4725b0083a0ec9b99604b4c8bfe2a"
+    },
+    {
+      "emoji": "🌹",
+      "id": "1f339",
+      "file": "1f339.svg",
+      "sourceSha256": "e4811c2a5e7af97359c718a20571660a462910f79d2da7e57cec571b24262048",
+      "bodySha256": "d1a852b6a07ef8aef55873d9d3f50fd9b1dcdc5159fdeef1da6ab4bd273f5bb9"
+    },
+    {
+      "emoji": "🌻",
+      "id": "1f33b",
+      "file": "1f33b.svg",
+      "sourceSha256": "a8fc55b2149272c096cde2ed6c1481e7a2b6c8d20ae7657bf39c6f4117dd2f2a",
+      "bodySha256": "c2dc82a1d333f30fee7cf2c35f6172cb06fc10ca617a17cf811bee4f54bc8c19"
+    },
+    {
+      "emoji": "🌷",
+      "id": "1f337",
+      "file": "1f337.svg",
+      "sourceSha256": "05254c2227ef2b6687508aa90bd06b4a789b771f3dad7ca702df5b9d9876fdae",
+      "bodySha256": "0cef2c40e370058095247b3c05c887ebd67887333d30332b59af757ded7c43cd"
+    },
+    {
+      "emoji": "🍀",
+      "id": "1f340",
+      "file": "1f340.svg",
+      "sourceSha256": "762a21a73ce5607534f037e439debaf601dc84f319a5c318d1a71c855c3bb0fc",
+      "bodySha256": "231933b8ae4ef5f4e06074ac61b7818edf02b77913a80ecd2eac38928a2d7181"
+    },
+    {
+      "emoji": "🍁",
+      "id": "1f341",
+      "file": "1f341.svg",
+      "sourceSha256": "511e2c451e8e463b177f49fa1dc4b06d42a823cdc43e291b4c13039b9f677f46",
+      "bodySha256": "722f73bbeac2cf845294d0dccf4a539d41f65bc3be58a87a050c2754104d296a"
+    },
+    {
+      "emoji": "🍂",
+      "id": "1f342",
+      "file": "1f342.svg",
+      "sourceSha256": "cb1560d62a4b39016ee7f3d0c61409db3a1a9f742bc436adca52843e26d90884",
+      "bodySha256": "9784e5bc517fb6254479fcbe54d094610c7c15c978669bd576927ff5c5781ed7"
+    },
+    {
+      "emoji": "🍃",
+      "id": "1f343",
+      "file": "1f343.svg",
+      "sourceSha256": "c050272691fb54b85e2ba0a3a2d2a60dfdd29cee0ed8b87a5b95638c8f8e6568",
+      "bodySha256": "3e58323f58f4363e3ea62840335a615026f7cd37c034f16576c6f304b7c31661"
+    },
+    {
+      "emoji": "🌵",
+      "id": "1f335",
+      "file": "1f335.svg",
+      "sourceSha256": "afd54f75d4bbb47593548f756b0ff8c4612fef66b7f8a6cfd6128b7fa28aa194",
+      "bodySha256": "443475811c4bf1b6c6697d6b06a8723dac6d2975e0d9180e23737cd7e40733b3"
+    },
+    {
+      "emoji": "🌏",
+      "id": "1f30f",
+      "file": "1f30f.svg",
+      "sourceSha256": "0d2d0108dccd06c7b3a250f32dc91986852cdf02eb9c5136db81d888091aa7aa",
+      "bodySha256": "c23fde17130532fc29fdea749e43d65fd0e7f934510403d0b70e36b529f51b40"
+    },
+    {
+      "emoji": "🌙",
+      "id": "1f319",
+      "file": "1f319.svg",
+      "sourceSha256": "aafb5b77ba9325aa6139eb5229ed862fd93b44bfc91e34801998c1dd9fde72d8",
+      "bodySha256": "9ca435fe80b00f16bbfdc11c7a5aa1bfca5909208b6795897da7a9c518eb6e42"
+    },
+    {
+      "emoji": "⭐",
+      "id": "2b50",
+      "file": "2b50.svg",
+      "sourceSha256": "2bf5907894a70b877089c24817fcc65db655cfed28840aa16c8f3810cd412620",
+      "bodySha256": "a361bcb40209f19a246ebf72913c18bcb65765158755811e04ac9f9547d58ec6"
+    },
+    {
+      "emoji": "✨",
+      "id": "2728",
+      "file": "2728.svg",
+      "sourceSha256": "9271962e9fc8257ce9e008bde83ac1408a2f196db6142548769f290873b70b93",
+      "bodySha256": "889769ad4c7fd4622e67548c27060ceb81d30796cfaec39ce61aa201c8696def"
+    },
+    {
+      "emoji": "☀️",
+      "id": "2600",
+      "file": "2600.svg",
+      "sourceSha256": "8f08ac47cae81db8f28d8845c09d0dade8c42d152449a0e11de302e6b2f17661",
+      "bodySha256": "4d9a87f2b35c46c466e8631d5009797b4b7002765647bfea073ba69f0e09d5e5"
+    },
+    {
+      "emoji": "🌈",
+      "id": "1f308",
+      "file": "1f308.svg",
+      "sourceSha256": "555858f907bda45e059201a8a3d8910876ef8d830b9b82cfc0ca9aa55c7b029a",
+      "bodySha256": "d4af399d44f64acb6ffeed2f0fd613797c376c58d26e1971a061a3e87a5ec393"
+    },
+    {
+      "emoji": "❄️",
+      "id": "2744",
+      "file": "2744.svg",
+      "sourceSha256": "9d51dd37d9ca180799c29c8a14e2079d01d2d3b576a096f3edcabe8bb8bcde0d",
+      "bodySha256": "07d4efca884bab5f4a1a1bc831ad97da96baeb95d1765466ca9737921f72e123"
+    },
+    {
+      "emoji": "☔",
+      "id": "2614",
+      "file": "2614.svg",
+      "sourceSha256": "185f6096e355e44a1f15ef0b075a27790849106f3dd4f4eac300cccf212b5ce7",
+      "bodySha256": "81a633858293fa54eff7d55aaad637e12455c409b28dffbde4e28a140cd70512"
+    },
+    {
+      "emoji": "🔥",
+      "id": "1f525",
+      "file": "1f525.svg",
+      "sourceSha256": "4fa646a4dbc10513ddeb70561789483638faf456e15186f4eb7291c5c455cbb6",
+      "bodySha256": "8b9ee89471dfc409892c2c079d4bad723abf9024b2e32bf4628e04ff67e7d3d0"
+    },
+    {
+      "emoji": "🍎",
+      "id": "1f34e",
+      "file": "1f34e.svg",
+      "sourceSha256": "b55a6ab3403f37e8404dab174ed26b5997f48a67df2ac317c442b86916343d3e",
+      "bodySha256": "c8061362da88f8100679ace198322a667c57eb028953363c1aaa418336d15deb"
+    },
+    {
+      "emoji": "🍊",
+      "id": "1f34a",
+      "file": "1f34a.svg",
+      "sourceSha256": "f9806aebac632973570632862ce5c2b8ecb588bed24a5c0ba1c5f3316c43c598",
+      "bodySha256": "6d7d757df7ef74774a5aa65a5dbb6f46dfd192c013ea5651231ea4bfefcd34af"
+    },
+    {
+      "emoji": "🍋",
+      "id": "1f34b",
+      "file": "1f34b.svg",
+      "sourceSha256": "d61acad4354635834f30e08921b03c2412f5bf0669846f8a93c7ac085b0315da",
+      "bodySha256": "2bddfad5a60e5a28c50d86fc661519db4bd5012517f8df580c4d8e7c1dd287c3"
+    },
+    {
+      "emoji": "🍌",
+      "id": "1f34c",
+      "file": "1f34c.svg",
+      "sourceSha256": "27f2f433eb1084f3728a430bd72c8891819a45396354d89ab496a5afce76e6e4",
+      "bodySha256": "5c77896a4aafd3791049cdc773096a3595d21f39aa7515cefa9043fa86fbd3df"
+    },
+    {
+      "emoji": "🍉",
+      "id": "1f349",
+      "file": "1f349.svg",
+      "sourceSha256": "ba4326afe4f23fbe9ab7bbee8dece542bb85cc92f697dbebbb1f3bc78fae1ef2",
+      "bodySha256": "ea9fcc2e8631113d6e37701a5c557b4618f0da558e3359b0e8a56611a6e87217"
+    },
+    {
+      "emoji": "🍇",
+      "id": "1f347",
+      "file": "1f347.svg",
+      "sourceSha256": "11609fd2874433e3bc5fac02b56cbb1f9bdab6f856aa108fd5deac601fb95a4d",
+      "bodySha256": "e8c6ffd49de41f7932d631c5701cd1f101e9fd5d145885275b229fed3fc91fdf"
+    },
+    {
+      "emoji": "🍓",
+      "id": "1f353",
+      "file": "1f353.svg",
+      "sourceSha256": "8fc89f2be1a50a72d5c44f28d2f84b642f7065bc4f97c6540ee3ae86d2eda2fc",
+      "bodySha256": "bd91f5b08e34c1d186028ca29fa2b21e365cb0b1ca48faa70cf4705997964e2a"
+    },
+    {
+      "emoji": "🍒",
+      "id": "1f352",
+      "file": "1f352.svg",
+      "sourceSha256": "55169c27fc03a0e20bec5144194584685bbc44f4bd92ce6be21e5aa429c7b137",
+      "bodySha256": "5feff8c30c4a41fa21ca8ea26f9c63075afe0d1311c12f7b9e349e32ebad825c"
+    },
+    {
+      "emoji": "🍑",
+      "id": "1f351",
+      "file": "1f351.svg",
+      "sourceSha256": "e61b5a90bacb2e21ac945fd311a1e54926745c60e5d1cc9993983a58d77d0fb5",
+      "bodySha256": "b9da41384d41783398ed4cca902610243f80affd8b6ee13f4e6af039154a6344"
+    },
+    {
+      "emoji": "🍍",
+      "id": "1f34d",
+      "file": "1f34d.svg",
+      "sourceSha256": "e27f52c7e0cbe83939a6a52e9eb9385f938c8ef8ab129d01ab7221cbd5537ed9",
+      "bodySha256": "e499f0a45eb0380561ffbe9a43de1801586f33df0d8b520775448a69adda762d"
+    },
+    {
+      "emoji": "🥝",
+      "id": "1f95d",
+      "file": "1f95d.svg",
+      "sourceSha256": "36c97cee9a3aa1bfca24600ddd5a93c2e3113f972fc0a33b018a12f3c3adfdd7",
+      "bodySha256": "a16c0f02de097d07f5b3358361625b1555cfded3fb4e541aba9177be56d079c7"
+    },
+    {
+      "emoji": "🍅",
+      "id": "1f345",
+      "file": "1f345.svg",
+      "sourceSha256": "4f88e52dc73fa86a88747dec7243d38e0bdd263400c29ac6bd0786cba71768f4",
+      "bodySha256": "e2d3ccb166382f337b8d7af7a4ea47278875a5bab35fbf508aaaee6f7d5be56d"
+    },
+    {
+      "emoji": "🥕",
+      "id": "1f955",
+      "file": "1f955.svg",
+      "sourceSha256": "095282c0ebfd6b8fd35cdad033cec807db20afa8a2558e3ebbc038670efd73c5",
+      "bodySha256": "7b867c628696c325f0f0f2438a8cdbbfcb2311f8ed5255eb7d6d366ffd756662"
+    },
+    {
+      "emoji": "🌽",
+      "id": "1f33d",
+      "file": "1f33d.svg",
+      "sourceSha256": "f9e206caef297d521a5b47c1bf560312ff66050eabec9502f07674b66da428e1",
+      "bodySha256": "8becbb4fbc27057f62ac4112d7ddc38846739ce4596e33a8450409fd65d86070"
+    },
+    {
+      "emoji": "🍞",
+      "id": "1f35e",
+      "file": "1f35e.svg",
+      "sourceSha256": "e4854fc34fa77c36e266eb9d7fe2b658d281d0adea7754a1994f238192a6269b",
+      "bodySha256": "bbe995658954ee27609d86cd29e2a240f20ab66be406e227f89286af95644ac5"
+    },
+    {
+      "emoji": "🥐",
+      "id": "1f950",
+      "file": "1f950.svg",
+      "sourceSha256": "eb3500e968fa39c7a79a2ebd5ecfb0289d874e01a75cbe1b3c843d746598e33c",
+      "bodySha256": "101a5ce635d9fdc5bcea69d237a3e8cd52cc8c114ac33bb3d75ad741b95553cc"
+    },
+    {
+      "emoji": "🧀",
+      "id": "1f9c0",
+      "file": "1f9c0.svg",
+      "sourceSha256": "12d7cc96a5ea9d9156111287ad37fe7f6307e22c9edcf142d749cbecee3d1371",
+      "bodySha256": "c26c446b04a39baf4694877d5aead845399fd77c0592cc1706e97ced7cd5395d"
+    },
+    {
+      "emoji": "🍳",
+      "id": "1f373",
+      "file": "1f373.svg",
+      "sourceSha256": "8d3dd27175f5f175708c2447491bfb7594a3c86ba4382969d207b7c9173c442c",
+      "bodySha256": "a780983563d6d5d45ffb21295aae1169e57bec82e1020eb35047a6fc54c97a8f"
+    },
+    {
+      "emoji": "🍔",
+      "id": "1f354",
+      "file": "1f354.svg",
+      "sourceSha256": "1b4dd5c3ef3320cfe96b6040a7ccff367f4e7dd19d2236e3360bc5aaa6d04816",
+      "bodySha256": "1b842e95f0e783b1e805e08bbe09c19de8494f700f95fdbed8ca38b237441686"
+    },
+    {
+      "emoji": "🍟",
+      "id": "1f35f",
+      "file": "1f35f.svg",
+      "sourceSha256": "668e2da996600cbe8fdd691f02b8efb397cbe14d36b7a61c22eb7aff29aafe10",
+      "bodySha256": "fd81915dd9fa22771607f2d3f6477b0d03e0c96b61eda642c7e7777a9ddd3873"
+    },
+    {
+      "emoji": "🍕",
+      "id": "1f355",
+      "file": "1f355.svg",
+      "sourceSha256": "38fedd10ba8a4fb9f35fc2d5b82d3af638c35f7f846ca904f06d0969815e6103",
+      "bodySha256": "29d2247fc238818bc1a904dc572749790614948b51d22ea109f1289410dd383b"
+    },
+    {
+      "emoji": "🌭",
+      "id": "1f32d",
+      "file": "1f32d.svg",
+      "sourceSha256": "470f3434143e11712ff1f57a122c195a7f587b69b3923f28bf60f1d7b76bcdcb",
+      "bodySha256": "5c61f542cc4aeca6931e609571d1645bf9c7b72ad2578a925ef0aac28394fda4"
+    },
+    {
+      "emoji": "🌮",
+      "id": "1f32e",
+      "file": "1f32e.svg",
+      "sourceSha256": "ae04ce8e3774d9bd22cff144df60ae9a1e91aee60cdda002410c4d62d2763d2a",
+      "bodySha256": "674de3dd87c87dff109edaa910b20c12335635f3573075d4382bd90e983faa80"
+    },
+    {
+      "emoji": "🍜",
+      "id": "1f35c",
+      "file": "1f35c.svg",
+      "sourceSha256": "ca3c9d33c09d268774a9f1aae62f7b8bdf5dc0c2c71634bca20931e413c4b073",
+      "bodySha256": "d24b4b7ebbb74d8fdc317792ea2e7736f37f8d6f70fff499d7287b15f958c38d"
+    },
+    {
+      "emoji": "🍲",
+      "id": "1f372",
+      "file": "1f372.svg",
+      "sourceSha256": "afbca0c44ada5336913c7be1899b3e40ee74ee19eb8bb603d3d898d14fdb30ff",
+      "bodySha256": "b3586507970759bc33daec52e8e3d3c09da82bb458055ee4be79ca882476dc7d"
+    },
+    {
+      "emoji": "🍣",
+      "id": "1f363",
+      "file": "1f363.svg",
+      "sourceSha256": "6f8dc879ec056e39b57abdbbf32ca455dd9f1f0b47778d9194ea1983e4c37e3e",
+      "bodySha256": "654d38487ece086445450dfbd4b3d43db6dbaad95147071ce4588ec955119991"
+    },
+    {
+      "emoji": "🍱",
+      "id": "1f371",
+      "file": "1f371.svg",
+      "sourceSha256": "a166a228471f7a9c397395b8f96f5e27a777731f13de2ffd1ffae41b777df68a",
+      "bodySha256": "17ca9dd217649f706dc170b5c21046b07946952f8b9f817398ab970938e2dda3"
+    },
+    {
+      "emoji": "🍤",
+      "id": "1f364",
+      "file": "1f364.svg",
+      "sourceSha256": "7a6092eaf7ae200af332a7cf9298609870a406ccc25be3d9f3bf1360881d1d23",
+      "bodySha256": "d77edeb002453eab9651b0efbdf1bdcc6d85d3a692dfecf6b4d88068cdb2cfa4"
+    },
+    {
+      "emoji": "🍚",
+      "id": "1f35a",
+      "file": "1f35a.svg",
+      "sourceSha256": "4cdea01f8b856397d0769c98e98ff91b21c941da5557ea6e02851f4f8ecead0a",
+      "bodySha256": "5b68d82585dc964e2f587b49a61df24f6e48d787265cd3b83983cae15450bf84"
+    },
+    {
+      "emoji": "🍥",
+      "id": "1f365",
+      "file": "1f365.svg",
+      "sourceSha256": "9b91a0f778c4072c4446599a6e62e42d5c107bd735db8783eaf5377ad666ba28",
+      "bodySha256": "202e5837e671b11278bef3d3ff230f9c63d574aa76941270ad1064806d1bde37"
+    },
+    {
+      "emoji": "🍦",
+      "id": "1f366",
+      "file": "1f366.svg",
+      "sourceSha256": "d7ac9b50cc187c218801caddbc1a9b728022c5c00f44a3bd2cd0920af808bc5f",
+      "bodySha256": "9bf395e7f34459a8c2345aa0b05efe3c3d5860eed75c7558667b50135ae09101"
+    },
+    {
+      "emoji": "🍰",
+      "id": "1f370",
+      "file": "1f370.svg",
+      "sourceSha256": "ab54ce36cb1dc1395ca8aeacff356a78e8dc82f854fa0275fb4f963b434f5b12",
+      "bodySha256": "d1f2e67f1f3fb5ab4da5c416d205b85ebaeeee9f7fe086738736540348f6c85b"
+    },
+    {
+      "emoji": "🎂",
+      "id": "1f382",
+      "file": "1f382.svg",
+      "sourceSha256": "ad38cf5ad3543ba3fe2e12df581ca0362ff9ba7c588eed5f8dda9d4999da7bd6",
+      "bodySha256": "03f2e9e4ed1dc8a6a34e24559b2675052386a2f5f934c801615d552dc0176fcc"
+    },
+    {
+      "emoji": "🍮",
+      "id": "1f36e",
+      "file": "1f36e.svg",
+      "sourceSha256": "195cc4dfc34003278790d6c64b0fa30fa627ddaef73828e57b0150f583567db0",
+      "bodySha256": "6e9b0f1df1f7d52d5b3a8a0a01fdbf43e14fe34d77e9f7cc0dc825a0bc2d1e53"
+    },
+    {
+      "emoji": "🍬",
+      "id": "1f36c",
+      "file": "1f36c.svg",
+      "sourceSha256": "f63e8881aa5a91bcbb208d40f8236dff8ed953f4a5254ac435fd61369b4be573",
+      "bodySha256": "78c37fc068df195f4d6b9b23ffe8cf216030f35fa17eee48c82ddcc762044269"
+    },
+    {
+      "emoji": "🍭",
+      "id": "1f36d",
+      "file": "1f36d.svg",
+      "sourceSha256": "9be678c7cf45d3ab138ed64c0ffa3dff1ccc4ddb55a11152c2de23e7d7dbf597",
+      "bodySha256": "4fb76e650cd5e4ad2a475b4b77283196aca7a338623479ea41c6f0b4a2aa6453"
+    },
+    {
+      "emoji": "🍫",
+      "id": "1f36b",
+      "file": "1f36b.svg",
+      "sourceSha256": "722690e067662a1d548507f54afcbb9e05b1bd85e7a8a8215d38398e5c2e1e27",
+      "bodySha256": "cc1d3cb58311d3794f1ca49e7e76cc42a4f8b828f6bfbbfa9d038fff6537a4c5"
+    },
+    {
+      "emoji": "🍿",
+      "id": "1f37f",
+      "file": "1f37f.svg",
+      "sourceSha256": "98d91b4a1d0d2d429ad8723cac4f9dfffea426e1dd694513f1f6fe942c991b05",
+      "bodySha256": "b17321ead97d9d5903d24923faceaea5945a6736e4a8c136ba8045fcdd05cf8a"
+    },
+    {
+      "emoji": "🍩",
+      "id": "1f369",
+      "file": "1f369.svg",
+      "sourceSha256": "396a0bcd67359b5b022a36879f3e04ca070ec267beedcc72474739de7b53fd2a",
+      "bodySha256": "2d9899e80c077ffe14b61bd992aa830a9cca2ff1f34ef7aef980eae3accbce11"
+    },
+    {
+      "emoji": "🍪",
+      "id": "1f36a",
+      "file": "1f36a.svg",
+      "sourceSha256": "88724da3173eaf855fc8b8094480d1d923f69c420107501da8d40b503163bcf2",
+      "bodySha256": "b14471e5b0cf143d787a5b5ddba38a896a2cfbd07aceb65beabfa3c0f388416f"
+    },
+    {
+      "emoji": "☕",
+      "id": "2615",
+      "file": "2615.svg",
+      "sourceSha256": "8b8afd8f60833ca51907899d4a3279cdfd355282858ba8a73cd1034d2a1e31ff",
+      "bodySha256": "55d48f572963cd5331d90ad6242bb452893a3f0e6c4253e0c2ac25482b96b7ef"
+    },
+    {
+      "emoji": "🍵",
+      "id": "1f375",
+      "file": "1f375.svg",
+      "sourceSha256": "37d814314fd2c40ea44b63849a4551473f501ebc7623caa47ce5e76a8af30b7f",
+      "bodySha256": "cd75faa406377b3b012ebd069d5fe58f5acf5b3fe4233cbc677b9ba85f63188b"
+    },
+    {
+      "emoji": "🍺",
+      "id": "1f37a",
+      "file": "1f37a.svg",
+      "sourceSha256": "932fecac8ca9b6aedf87e7afa950a73319a23d0f11f6293b114b16b7fc016387",
+      "bodySha256": "60dc64e568222addd87cdb89ea34fc976df57bf3c3b0320f74674297f7865cb5"
+    },
+    {
+      "emoji": "🍷",
+      "id": "1f377",
+      "file": "1f377.svg",
+      "sourceSha256": "b6a44f6e3cf30bf738f5e0b5f99051296d18f458d9539ae21fca76334db3642c",
+      "bodySha256": "b9f307a1feced7d00582e05bc5e39600236915edd4c25516f64c2cd26094f570"
+    },
+    {
+      "emoji": "🥂",
+      "id": "1f942",
+      "file": "1f942.svg",
+      "sourceSha256": "7b4eac0591ab31e4231a9783803f7800870ed2f46acd9f0cbdef9ec36568f542",
+      "bodySha256": "83202d57df435e01896eb7b4ac0b65946f4c136b73510a01e574fa255f1eebda"
+    },
+    {
+      "emoji": "🍹",
+      "id": "1f379",
+      "file": "1f379.svg",
+      "sourceSha256": "25c38834b7c4a99254f8825ece4e0f92472f332c0f80fbb443fb3bdce9550755",
+      "bodySha256": "388068ac0ce8a495f4f65f4b881f5ebf8df8911f3dd281203e22e7e6614c599f"
+    },
+    {
+      "emoji": "⚽",
+      "id": "26bd",
+      "file": "26bd.svg",
+      "sourceSha256": "52471c703b0e0c88c386be97d17eac544c0a98fe40e2c84ba4086a3343c7cd39",
+      "bodySha256": "03b2d7ab6b6a6b1a3e3afd4606cc6487205735450c1e87691006f076e98a8609"
+    },
+    {
+      "emoji": "🏀",
+      "id": "1f3c0",
+      "file": "1f3c0.svg",
+      "sourceSha256": "956533d7bc8de6d0203726dce0bacf79ab40d1818f36fa82b2e3068dfeb48897",
+      "bodySha256": "8eeec6115455ef93e9461193408c8a118d450092806985de14f77c6cd2d7168c"
+    },
+    {
+      "emoji": "🏈",
+      "id": "1f3c8",
+      "file": "1f3c8.svg",
+      "sourceSha256": "f2eeff5ba8557c8518d9d3325c941fe5339e2f2228a13e64600cad42bb795170",
+      "bodySha256": "fb0ce3c02a937b2d77210b8318b8741ea926d2786a39aab4507ddeb1ac78007d"
+    },
+    {
+      "emoji": "⚾",
+      "id": "26be",
+      "file": "26be.svg",
+      "sourceSha256": "3fce17e6b142b7196a6797dcb8462a99a51a00e354cc47a59c738afc722df220",
+      "bodySha256": "4b4a8b10bb9e0f60d1a6d9a250de7fa8eb0c27e73ab16eea995b0187ed539b41"
+    },
+    {
+      "emoji": "🎾",
+      "id": "1f3be",
+      "file": "1f3be.svg",
+      "sourceSha256": "efacee7759e431f77426efc9ff019bca09c1dd1e6af5d30643ac766874f85571",
+      "bodySha256": "c31de15c516ec853eaa37566680c0bde5f703bfb0f3890f78a28bd883eb7b5c7"
+    },
+    {
+      "emoji": "🏐",
+      "id": "1f3d0",
+      "file": "1f3d0.svg",
+      "sourceSha256": "8a586f8a706c8437efa1f3e10c013ec2d743868ea232300a78319020fc15b13a",
+      "bodySha256": "5389e80d20484ed18d5ba46ea37b3d4f117e05f0b91613eab8394abd7d03321a"
+    },
+    {
+      "emoji": "🎱",
+      "id": "1f3b1",
+      "file": "1f3b1.svg",
+      "sourceSha256": "c3aae7ae92321dbc558cfaed4d92c37a73a350a588a88549e0fb92f4b9b74a04",
+      "bodySha256": "4a876486ede0904c54c623e153c9fd1a0725cd76bb80f686dd4d7d1ea3c20ec7"
+    },
+    {
+      "emoji": "🏓",
+      "id": "1f3d3",
+      "file": "1f3d3.svg",
+      "sourceSha256": "71b26af69385c39392d7ce41866a2daa6757ff485878b3dffffb71c3d6559357",
+      "bodySha256": "76ef447ed8706daa98c7d0e8298ace204a4e80a351661dd2b0513ea98f1019d5"
+    },
+    {
+      "emoji": "🏸",
+      "id": "1f3f8",
+      "file": "1f3f8.svg",
+      "sourceSha256": "9fcd0c75af10f243c9bf985e873702ccb5208864867ee8cd1d908e9d88002fec",
+      "bodySha256": "e603792c7fb032e9764df25d3fc3ad064f0895ae2add5251d7cec5c10bdcdca6"
+    },
+    {
+      "emoji": "🎯",
+      "id": "1f3af",
+      "file": "1f3af.svg",
+      "sourceSha256": "e6c11ef16f86c3c06a36ce4e3af7bd3ec27b7a8f1791f510b0e7a1638edbfca2",
+      "bodySha256": "d817beae39098d4285ae8b17c0ffb179e41f78d7633277830aa394286d542787"
+    },
+    {
+      "emoji": "🎮",
+      "id": "1f3ae",
+      "file": "1f3ae.svg",
+      "sourceSha256": "eb9b8da31ca230a280bcb5f66143b1580ad722527cd9d9820e523cc33bb88b3c",
+      "bodySha256": "0544c3efa4ada7db2e1140eea3c26eb3506a3d3cf9ba38a7c95fa2cfcefe6278"
+    },
+    {
+      "emoji": "🎲",
+      "id": "1f3b2",
+      "file": "1f3b2.svg",
+      "sourceSha256": "ee7c99b0f55d18bd845daa7335f47634fbb4fcb065014089ef9386a3c06c6396",
+      "bodySha256": "efde94ba7383cbf9f38d1e3194c047f9b19b1651149135f488e608c95369690e"
+    },
+    {
+      "emoji": "🎨",
+      "id": "1f3a8",
+      "file": "1f3a8.svg",
+      "sourceSha256": "236f87cf38405432478a58b369400f8d7ce55ffd2c248a4721d1fccb53f8b347",
+      "bodySha256": "934937ce1da0a47e8de0152b051c6da1755af6f264131ef3ec8b3d122053beb4"
+    },
+    {
+      "emoji": "🎬",
+      "id": "1f3ac",
+      "file": "1f3ac.svg",
+      "sourceSha256": "a63d5d97190e1857f79c79076b09cd670c2a3974a4c9032a02c7e13255bd9242",
+      "bodySha256": "41a92ef9158a783106aafd3d6b37f55a67da2694b330e71e18844d99cc102968"
+    },
+    {
+      "emoji": "🎤",
+      "id": "1f3a4",
+      "file": "1f3a4.svg",
+      "sourceSha256": "8435a7c9462d723e4a7ee598bf0525393b078204da122ee8631524f70b3e47dd",
+      "bodySha256": "83501e93c7d77bea53597dd6ecc6b0967f5c5cf527094ad1725ff6a7e33eb6a1"
+    },
+    {
+      "emoji": "🎧",
+      "id": "1f3a7",
+      "file": "1f3a7.svg",
+      "sourceSha256": "c42f819447dd37c4e596f14d0090e3479e7dfd28f78c510c887baa1ae779b00c",
+      "bodySha256": "21a8da0f6413de40749010480f8067ec31e5637b09e9623f96c9c029aafbcaf2"
+    },
+    {
+      "emoji": "🎹",
+      "id": "1f3b9",
+      "file": "1f3b9.svg",
+      "sourceSha256": "8e5ff375a877d01b706e24100114fb184b2d3aed95e076c63adf586489c0162f",
+      "bodySha256": "8d6c8260c9d3aa1cfe0111db3a604a6150281539c514a3f61d3fe269f62055a0"
+    },
+    {
+      "emoji": "🎸",
+      "id": "1f3b8",
+      "file": "1f3b8.svg",
+      "sourceSha256": "36e9714514fd8865b90db1c186d0070571682a7a6f3be7a530b52757aba19d4c",
+      "bodySha256": "f8547dd521330ef18f12fd9d4e1e7f142e24ff0f7539f2291f7586cab665b0d2"
+    },
+    {
+      "emoji": "🎺",
+      "id": "1f3ba",
+      "file": "1f3ba.svg",
+      "sourceSha256": "90caa377f79d3d310dd2cc3ac5eb77f3bed1282bd494ff83dccf254539a05438",
+      "bodySha256": "b5937950a77cea27708f53a7786bb0948af60833b8547c6c24c2eb741d05c88c"
+    },
+    {
+      "emoji": "🎻",
+      "id": "1f3bb",
+      "file": "1f3bb.svg",
+      "sourceSha256": "bc6126c4138044a553b1706f341dfaf6c6ab52a21bb9393b48b7e532d8e05ebb",
+      "bodySha256": "13085ae9b0ff01bec5ca082427c719b48ca657799b0b8dc9ba2b3e96805e0ec9"
+    },
+    {
+      "emoji": "🎫",
+      "id": "1f3ab",
+      "file": "1f3ab.svg",
+      "sourceSha256": "29117260542b676beb371b5630bb9a88ba685019885df1ff54dd774b086db9a8",
+      "bodySha256": "e6bb8d8f258b3b97134184312ee99605f85ed17a8d9d0b868f4a622061dd3828"
+    },
+    {
+      "emoji": "🏆",
+      "id": "1f3c6",
+      "file": "1f3c6.svg",
+      "sourceSha256": "7510cc92013c2cd6c8271e3435539d9870044945e4a50151a50b18e61ee4ba83",
+      "bodySha256": "bd1ffec5120ccc6d50a771e0d5a11be214904473db480ad10d1a4a9679771d41"
+    },
+    {
+      "emoji": "🎉",
+      "id": "1f389",
+      "file": "1f389.svg",
+      "sourceSha256": "194de9942601b9a42cc9ea79663aaca170816cfc07cbe8b2a568852427fa7088",
+      "bodySha256": "47a7b5ca0023dac7f4f87cb5eef06dbe7be63eb524a6d2f162dce1d806531a6b"
+    },
+    {
+      "emoji": "🎊",
+      "id": "1f38a",
+      "file": "1f38a.svg",
+      "sourceSha256": "dfb19110b437ed30143169445062a18fb6e0973dd800f2f7416a494125213f69",
+      "bodySha256": "140675fb24a8733925fc8008bb52322f2363f293b75b3ddd216c844f0b615ac8"
+    },
+    {
+      "emoji": "🎈",
+      "id": "1f388",
+      "file": "1f388.svg",
+      "sourceSha256": "57ccb51903834dfeedd2809b2ae4775eb0751945d3f75ab2e5942b5c25b2aa27",
+      "bodySha256": "b26c81c2f70bc913778724e8c064ad8d06913a44d33bf46040deb19c47bde182"
+    },
+    {
+      "emoji": "🎁",
+      "id": "1f381",
+      "file": "1f381.svg",
+      "sourceSha256": "05a6562177e8e5f89852e08f7bbd6b62597b35d70c92238fcab4d6674ec76048",
+      "bodySha256": "abe4661c508ddc410ae1bc336d513785a23fcad9c392d1093b22518b5bbe389d"
+    },
+    {
+      "emoji": "🚩",
+      "id": "1f6a9",
+      "file": "1f6a9.svg",
+      "sourceSha256": "567538da8bf3dc5808b82098de8c325527074b36a579ba03549537fd627f3d65",
+      "bodySha256": "d50f073040b4c9d9a51fa1c4d5dec9c3f3a8363e8d3317011489d8286319bf09"
+    },
+    {
+      "emoji": "🏁",
+      "id": "1f3c1",
+      "file": "1f3c1.svg",
+      "sourceSha256": "25751634856c617e94f8148ddde6f03a361547ca74b806b03b87ad6cab3ad7fc",
+      "bodySha256": "251a26e4b0f15aaa4cc7ca86c187b56dd4942144e56078bab975ca91bb5d6179"
+    },
+    {
+      "emoji": "🥇",
+      "id": "1f947",
+      "file": "1f947.svg",
+      "sourceSha256": "b7c6c3f1a8ec2cc0fa7f9f5ac785bb8b7d4cb30d7b76d5aab1fffcbfdb0c77ff",
+      "bodySha256": "f3c8cc47ef0125fb714cd04ef16638eebf9b5f8d3051ccad05a7eeb1b46e587f"
+    },
+    {
+      "emoji": "🥊",
+      "id": "1f94a",
+      "file": "1f94a.svg",
+      "sourceSha256": "26741fb631c36748670bc307594c3fcfcad743c914834217b200e3955828b57d",
+      "bodySha256": "da843ba3dfdd88d7ff4029c0a7f0f61d6b488b36a7cdffa82a644624ce4db101"
+    },
+    {
+      "emoji": "🥋",
+      "id": "1f94b",
+      "file": "1f94b.svg",
+      "sourceSha256": "d521293524e67e472e646c33bfb4977587d9da97555465f2d056be85e257b061",
+      "bodySha256": "4a73a4ab17381a1620a9ba2217e29c317c5a69a0745ca75a320dd8a0134c7d52"
+    },
+    {
+      "emoji": "🏂",
+      "id": "1f3c2",
+      "file": "1f3c2.svg",
+      "sourceSha256": "083777ca11f9fc6b92af329fe94309f4ca6e83815df9c2d6392fbc8d4f85793c",
+      "bodySha256": "55a97f13e1acd02a527858564d7efd8b7cd2b63673643b0348f817ca06029044"
+    },
+    {
+      "emoji": "🏊",
+      "id": "1f3ca",
+      "file": "1f3ca.svg",
+      "sourceSha256": "11c86bb3685011670961a5c800b2834741f4c9afd783d30597128de845907e6c",
+      "bodySha256": "39f6eeea9c74eca69b15c55f6890ae62516a429f2d96ecb63b37a2a8a7f95940"
+    },
+    {
+      "emoji": "🚴",
+      "id": "1f6b4",
+      "file": "1f6b4.svg",
+      "sourceSha256": "c388dbbeab9d3f8fdac962fb71ddec57616a8001f70b9bb788e657b4b9a657fb",
+      "bodySha256": "557eb7d0bd92aced9d646e0c91345dcf79af9e2f947a8371d60eb7e507089e49"
+    },
+    {
+      "emoji": "🚗",
+      "id": "1f697",
+      "file": "1f697.svg",
+      "sourceSha256": "f17319080b26c48c6aa2c89a42455035b58ed99a412ca18dbb25b559258a5bb7",
+      "bodySha256": "13d38205834553f39800b106c6274b9df9bf4fb70f457cb1f0112bb3fc10b269"
+    },
+    {
+      "emoji": "🚕",
+      "id": "1f695",
+      "file": "1f695.svg",
+      "sourceSha256": "6ed3a1558c46998b51299fc1cee010f5a1bb52904f6e824cdc51f923abf1a797",
+      "bodySha256": "5551d276b5eea2768306074299acde1a80d5da232c58623f57b43e08a43ce6b9"
+    },
+    {
+      "emoji": "🚙",
+      "id": "1f699",
+      "file": "1f699.svg",
+      "sourceSha256": "516fac03ec6c62e32af5166dfaa4e0816c0c9689849adeed7dc78c31eb3bf898",
+      "bodySha256": "1a3653896389100717cac03d0c5f65c4676bd6dbce0135e7efde42756443fc59"
+    },
+    {
+      "emoji": "🚌",
+      "id": "1f68c",
+      "file": "1f68c.svg",
+      "sourceSha256": "7fce1e44dba22837c7c5a0f4c62ed4c01b79def2d3b962f6361c4169358c21cc",
+      "bodySha256": "dd133769378962d27d137109646ee4fc040ed9af3605d58df85d76a9f546eb38"
+    },
+    {
+      "emoji": "🚎",
+      "id": "1f68e",
+      "file": "1f68e.svg",
+      "sourceSha256": "4e0de30989b78ad1deb540342fd15fae3921a80df289fcca2a3dfa16c87970d1",
+      "bodySha256": "633da27bddf45ce61e40154b20b96912692de4c7e5d0f0465ef4f071e6baf67a"
+    },
+    {
+      "emoji": "🏎",
+      "id": "1f3ce",
+      "file": "1f3ce.svg",
+      "sourceSha256": "aad5a8afb358e595359ba32a92008d125bafd445ba86528c7f8741e40d56d8c7",
+      "bodySha256": "01889caf4e5f3d2a7eb182fc31be22a97d5812eafba0f2920ba6f3248d19af5d"
+    },
+    {
+      "emoji": "🚓",
+      "id": "1f693",
+      "file": "1f693.svg",
+      "sourceSha256": "47f3a37e17f4ffae8ec137b34da2f4783186602c9aa0de5d8bd28480a9c1ed15",
+      "bodySha256": "22dbf1ebf3e317a334bf28c56223a38fceec3b0e731adbfdc9bc60e8bf61b617"
+    },
+    {
+      "emoji": "🚑",
+      "id": "1f691",
+      "file": "1f691.svg",
+      "sourceSha256": "6926aa8fc9c2ccb8e1422f51833cca10b8da3de2051ef7a52b6dd4a2e3011ded",
+      "bodySha256": "e9cb1d5ea996f9e5924781a8a9da555cb4d707b1323921b8603a095b4c4a7644"
+    },
+    {
+      "emoji": "🚒",
+      "id": "1f692",
+      "file": "1f692.svg",
+      "sourceSha256": "e34e24ec840909e51d56fa3c001789548666fab23b15913cdc5ab1d9c97fa442",
+      "bodySha256": "d20d7f05458e1a9a17e9105c8fd357b52d3b5d1d854c84e3cea5208d7177e9e9"
+    },
+    {
+      "emoji": "🚐",
+      "id": "1f690",
+      "file": "1f690.svg",
+      "sourceSha256": "931ea6976ab081151956cb6dd54d2016be1aa47d039edc878b31b593b18a7d0d",
+      "bodySha256": "bab10f62b3c596575596fa90b5f488de36f6841b1997f921ed8027f49a09d7fb"
+    },
+    {
+      "emoji": "🚚",
+      "id": "1f69a",
+      "file": "1f69a.svg",
+      "sourceSha256": "e4eaaf15ff7fbb18cbb400ffe812c80e22d9818971c3e0f6d54e3da9c8e79e66",
+      "bodySha256": "cec80149280b40673fb90264032454f80077d476b4ff4ab262f38d6df4320144"
+    },
+    {
+      "emoji": "🚛",
+      "id": "1f69b",
+      "file": "1f69b.svg",
+      "sourceSha256": "5023945ed84c491b8c10539e5a55953874347f226f5281edd76ccd904bae13fa",
+      "bodySha256": "10094e71b358a5170224444a022c61c1496a5f69d96e2cee594482f55b3360d4"
+    },
+    {
+      "emoji": "🚜",
+      "id": "1f69c",
+      "file": "1f69c.svg",
+      "sourceSha256": "e0f1e824433e8f3ee1c932910a18b55b2a8c451bb1f656c1a4d74aecc03618e6",
+      "bodySha256": "a52d8e2514aae5c4f8f92b210473f6127ea9f97dd7b0d16574ca01655eff816d"
+    },
+    {
+      "emoji": "🚲",
+      "id": "1f6b2",
+      "file": "1f6b2.svg",
+      "sourceSha256": "3b32b3db910d34dd8bcd6422f1f6720222db46cdce566858c23e29f27632aa02",
+      "bodySha256": "b10db41e4ca84e3c06955a498aa8a76eeec55a117b48c9247da78c3776c2b5ec"
+    },
+    {
+      "emoji": "🛴",
+      "id": "1f6f4",
+      "file": "1f6f4.svg",
+      "sourceSha256": "f118a50979209d1a4abad3b564b983fd4eb0c99797cad02b0076d1f19fb7e82a",
+      "bodySha256": "e6769e80a01847136a0486912163ac69cbce565dd32d2efe631dd02a80825fa1"
+    },
+    {
+      "emoji": "🚂",
+      "id": "1f682",
+      "file": "1f682.svg",
+      "sourceSha256": "996a4d8d7f90b6de57374194b2dea500b91acb6fec78bd6e1f647351e32d9c9a",
+      "bodySha256": "1616cddb4a44df3447af5b18055d639ff0f63e92826c7af20c56dba786004b8c"
+    },
+    {
+      "emoji": "✈️",
+      "id": "2708",
+      "file": "2708.svg",
+      "sourceSha256": "7bd37697525860cea3841d9a6e52bb978539c927d9bace4cbfce5639d923ae78",
+      "bodySha256": "adfe084e268c0dfa61088a3c1b218f1f1abf72e373d4a5aabb6b84e6c8ed0f11"
+    },
+    {
+      "emoji": "🚀",
+      "id": "1f680",
+      "file": "1f680.svg",
+      "sourceSha256": "3892ef66f49ce43d49c8719e9277da0e0e821059f0cc239a549f6629cc12b3cf",
+      "bodySha256": "17f22be3507490dd89d643a2cf186cceb165fb2db96c26853a8b868289842d22"
+    },
+    {
+      "emoji": "🛸",
+      "id": "1f6f8",
+      "file": "1f6f8.svg",
+      "sourceSha256": "9ecd3b9c6c0ce082029ba459329191773fe89cb779e5d16357f562b07d12e70a",
+      "bodySha256": "df5b3a66b2cc4ba0f55c65dc2d5be1c5f29b4b7116d14db6cc7511aab7c69ffc"
+    },
+    {
+      "emoji": "⛵",
+      "id": "26f5",
+      "file": "26f5.svg",
+      "sourceSha256": "69ea0ae8ef02b8dc3e7b1704032d6a49c3168f836ad1b7bc859ca46bb637c6ae",
+      "bodySha256": "9b1d51cbfb5ed42c5926db5bb0e316e714a8f78117554c4b20e9849adae1d1fa"
+    },
+    {
+      "emoji": "🚤",
+      "id": "1f6a4",
+      "file": "1f6a4.svg",
+      "sourceSha256": "ba4422ac865463607af055f98546140d7cae3ac054bd8c1c915dbef514c1bba8",
+      "bodySha256": "a91eedfafb527b2e0f0b19e6571cc4e3c4c610c24c2ef5edac9c9671b4054618"
+    },
+    {
+      "emoji": "🛳",
+      "id": "1f6f3",
+      "file": "1f6f3.svg",
+      "sourceSha256": "734af7a74bba071f4767a44b74e4c691316cda73518c21920fcd589950d7ad85",
+      "bodySha256": "13d729bc2da71f59e438198dc8cd6ea9c6fa28cd96ffb4c7587a9a3dbe0d18fb"
+    },
+    {
+      "emoji": "🗺",
+      "id": "1f5fa",
+      "file": "1f5fa.svg",
+      "sourceSha256": "b77fd1cd1c0e226cc02a9e52157529eb38267cc6a9a5b544e10488c606741eb5",
+      "bodySha256": "6c8ed790df84f4871562022d80e8ccfe77f58606fa078bd580d7142b82e395f3"
+    },
+    {
+      "emoji": "🗽",
+      "id": "1f5fd",
+      "file": "1f5fd.svg",
+      "sourceSha256": "18db57f9d725819411dfadf6ec785811a4204deac1670d5e267eefddff771c08",
+      "bodySha256": "c50d1847b249644645d1ca46791fe9bb10def1fd5bf4aa3e06826a476ec59553"
+    },
+    {
+      "emoji": "🗼",
+      "id": "1f5fc",
+      "file": "1f5fc.svg",
+      "sourceSha256": "47429235d63354e1e123e7d97b83ccd6d553ce68e505defa7fd415c8467eb7cf",
+      "bodySha256": "aabac8c32da6efa446433808af4b3a5f053736f5d04bcc47ca3a34ecdda80e7d"
+    },
+    {
+      "emoji": "🏰",
+      "id": "1f3f0",
+      "file": "1f3f0.svg",
+      "sourceSha256": "aa33d2ebf419ec83d3f913be6de908bed392aa7849962aa66d9f5e37781c7483",
+      "bodySha256": "fc5729596911581da5498e572c09353257dd2a1c09cf1b623404b2f83eeb3239"
+    },
+    {
+      "emoji": "🏯",
+      "id": "1f3ef",
+      "file": "1f3ef.svg",
+      "sourceSha256": "9045cad497cff5e3a11f50b4ff5e4008cf7cd84c5305ba59d27762dba48b9c25",
+      "bodySha256": "d12a4be2b7333f0fc843face49c44660ce7415a1fca245800e97d61f1297e391"
+    },
+    {
+      "emoji": "🏟",
+      "id": "1f3df",
+      "file": "1f3df.svg",
+      "sourceSha256": "9ef12f7d613f6b1204eeb302971b63f7608e1122057573d246e6a3b2a4b9bfdf",
+      "bodySha256": "5190a7bf4511a627f14a34ad6b8dd4da3deaa4d2003d2aea08dba21663ff2093"
+    },
+    {
+      "emoji": "⛺",
+      "id": "26fa",
+      "file": "26fa.svg",
+      "sourceSha256": "ca1fcf547910fff111a67699bdf9952360e27b3e22f463381ca22e439e7d6a1c",
+      "bodySha256": "9440cfbdb17995fcf9c6abfaf40af130f98a75cd658c5a3ff45bd6c42050d085"
+    },
+    {
+      "emoji": "🏕",
+      "id": "1f3d5",
+      "file": "1f3d5.svg",
+      "sourceSha256": "e4cceeed891fc08a88c2b380e26f8ef870a3e9d1e40d3e1a3a6cbc365803483b",
+      "bodySha256": "e6fdbe49bb85345d45d23cd985b920ec912e7cd965c4c0564b63c88f9e0202fb"
+    },
+    {
+      "emoji": "🏖",
+      "id": "1f3d6",
+      "file": "1f3d6.svg",
+      "sourceSha256": "16518b68baaa632b447d0a87bd89c90112d38a4742b51a4457d983ee43cfac91",
+      "bodySha256": "279a104bb13998431665a9d77c90885e052e3a6182ea2a5a827b33c11dff1d23"
+    },
+    {
+      "emoji": "🏔",
+      "id": "1f3d4",
+      "file": "1f3d4.svg",
+      "sourceSha256": "49f1b62b13dc4833d0666d643b99a231c049382477eefcf5fb10510b8b244658",
+      "bodySha256": "e80d6bf7cf496768d461ac83aedbb33148da4d5b96289c157027ce583d25563f"
+    },
+    {
+      "emoji": "🌋",
+      "id": "1f30b",
+      "file": "1f30b.svg",
+      "sourceSha256": "a795414f1507cc8e938c21e8b6041e72387b2f19d599f8c1bacf57e696bb7f10",
+      "bodySha256": "82b004333329d0b17f6a886af419a366ce6dbca2ddca6ccda108f0bc49f92aee"
+    },
+    {
+      "emoji": "🗻",
+      "id": "1f5fb",
+      "file": "1f5fb.svg",
+      "sourceSha256": "a14d6d90051968a90261c2b59f2a10c6da4ab96c5cbf0ae2748790f74d81c183",
+      "bodySha256": "d6d806f9318a538686b7877cb1203d38b9308ef3e49c7752c50d875a6c672da5"
+    },
+    {
+      "emoji": "🏠",
+      "id": "1f3e0",
+      "file": "1f3e0.svg",
+      "sourceSha256": "914fdd0d0eecc2c3c9a1c960a44201845256498e236e1dfadb109b14e6cf0097",
+      "bodySha256": "a62bdc64492cf0633e05967e98e0e8aef6dd25e1ad9f0609eea253c0b26039dd"
+    },
+    {
+      "emoji": "🏡",
+      "id": "1f3e1",
+      "file": "1f3e1.svg",
+      "sourceSha256": "e771c6ad1df366c193248236b3a31355cafacc641dfc9021cf2a8205392858a0",
+      "bodySha256": "1bbdda2935221826c64e22a8b228426ff1746484268e62c87481a498d9060235"
+    },
+    {
+      "emoji": "🏢",
+      "id": "1f3e2",
+      "file": "1f3e2.svg",
+      "sourceSha256": "189e22c01b5f49def1ca7b3ab9b4f9fc6f27155ed89f979dc952dccec6705184",
+      "bodySha256": "134b6774e0f5dde77d601780b27b71089a11d08067e3e60d92abf139c907b2a0"
+    },
+    {
+      "emoji": "🏥",
+      "id": "1f3e5",
+      "file": "1f3e5.svg",
+      "sourceSha256": "6be9579aa42ae08122386f8ae88f1924781e134a48c9ee305a59c6c9dfede197",
+      "bodySha256": "05b0794b4f6b693e4c8c30cfa4626766721a7f30854f7242b857561efcdc88f9"
+    },
+    {
+      "emoji": "🏦",
+      "id": "1f3e6",
+      "file": "1f3e6.svg",
+      "sourceSha256": "9ec90d90c8875865ec465bea304f4c5caed1b1eac2d4ba1b3f1b710288738935",
+      "bodySha256": "82e23579de55abd1b3b9f895913144f593a31b7905153946bff0a39734d47a53"
+    },
+    {
+      "emoji": "🏨",
+      "id": "1f3e8",
+      "file": "1f3e8.svg",
+      "sourceSha256": "e624c0b3721510a05310dc5380fba1a31fb2bded47b43a214da7deaf2eb58e17",
+      "bodySha256": "e6d0a693a0396939f0f261a6d1c96c4cfa93a6966d128c13d2f969d037a6cc56"
+    },
+    {
+      "emoji": "🏪",
+      "id": "1f3ea",
+      "file": "1f3ea.svg",
+      "sourceSha256": "e486205e020ae8fb57a49668b6b0cc97584d17e1d2d235165dee4ea4e4b5a0ba",
+      "bodySha256": "0f13f1f7dd1733ac67cb40339a2b8d12ea089f42ee60779be9c56d340c40499f"
+    },
+    {
+      "emoji": "🏫",
+      "id": "1f3eb",
+      "file": "1f3eb.svg",
+      "sourceSha256": "301e89109c866e3d4d8f8f015d78efe7acc6b48ab16c6216c98554bc5c620335",
+      "bodySha256": "ce3db156bfc6cb9d4f6279b5488dd12e28828ec2f31abddee26bf52cbbe877c2"
+    },
+    {
+      "emoji": "🏭",
+      "id": "1f3ed",
+      "file": "1f3ed.svg",
+      "sourceSha256": "b126d5e9f43ddcdecaf821aa1dc4905c78e0df4e5bcbf7ce08a2dfaf1a1fb6e3",
+      "bodySha256": "10b5fd9ac162d256c12070ed541d2e64a7cc2215fd91f1c7f3d623b15ca6ec1f"
+    },
+    {
+      "emoji": "🌉",
+      "id": "1f309",
+      "file": "1f309.svg",
+      "sourceSha256": "7f1b02557c28fba94b0f3ce12d82d546d1852c5d80bacd4d8424c0e378b1053c",
+      "bodySha256": "403bccdc01bc7faad9558e5f32751dfcf1a1f4aa687a2ca335ebffb259511bce"
+    },
+    {
+      "emoji": "🌃",
+      "id": "1f303",
+      "file": "1f303.svg",
+      "sourceSha256": "7e6b8be1ecbaac03e828f2696172bd9c2a4689a5a5d1cf6a2236c8c271a16f13",
+      "bodySha256": "5d3cd3c160135e258c630ab4c8642369f7953188eac0726f7092925fab90801f"
+    },
+    {
+      "emoji": "🌇",
+      "id": "1f307",
+      "file": "1f307.svg",
+      "sourceSha256": "eb80ce366ce6bba1527fef8a6566391808e56686588b896cf51da83b0e92bd03",
+      "bodySha256": "0dbed08fd94c59c8b3e501455d18e3ce6c403eaf3a83e5787a70230717d91625"
+    },
+    {
+      "emoji": "🌆",
+      "id": "1f306",
+      "file": "1f306.svg",
+      "sourceSha256": "16fe38d79db66e96ba3f4d5b1c6e7d0a8bf95a92264d0528c6d42b7e99a8014d",
+      "bodySha256": "8fe334cf38bc9bdf236c50677b38fda390a6f21e3c30c5813194fcf97e91c428"
+    },
+    {
+      "emoji": "⌚",
+      "id": "231a",
+      "file": "231a.svg",
+      "sourceSha256": "c2b076d999cd9d47a2edb9ff088f2be41ae6d49c27da6d1d632efd1945868819",
+      "bodySha256": "d8003ae91cdabf96aef51546d57e316fb5f479758111ec3fb7f172c8e6b00968"
+    },
+    {
+      "emoji": "📱",
+      "id": "1f4f1",
+      "file": "1f4f1.svg",
+      "sourceSha256": "331d62f00a03f10e07dc3a7660891469b6b76e57d78b57a865645a5ae5378486",
+      "bodySha256": "3c69ee1882abe0f7a8209cf94391557afd6f6554cf482069dc93e431c0143241"
+    },
+    {
+      "emoji": "💻",
+      "id": "1f4bb",
+      "file": "1f4bb.svg",
+      "sourceSha256": "d79848b4a09f0c1ea74b7cef8c3296593d60788a32d0edde3177a492c39b61b3",
+      "bodySha256": "109df9ee9a18a91b2104d82d0af7910260bee80b9cbc82cc875684a5a20743ef"
+    },
+    {
+      "emoji": "⌨️",
+      "id": "2328",
+      "file": "2328.svg",
+      "sourceSha256": "d2c48c3461e07e8bbb1fab6221725af82f2eec0a7a87e8f655b90dd876ec160c",
+      "bodySha256": "740854f975f5d4255b75e386bbe55f5975178b59b4e3d757f1559fa9be1120e3"
+    },
+    {
+      "emoji": "🖥",
+      "id": "1f5a5",
+      "file": "1f5a5.svg",
+      "sourceSha256": "ce7e8d2565b18e0fddd4e770bc3dc20d18adf75fb140409ca6e1ac1a296f397c",
+      "bodySha256": "0d869dcf06cc434148ab84a5e3ff7a641bcb5594b797ff712b353b456019fd22"
+    },
+    {
+      "emoji": "🖨",
+      "id": "1f5a8",
+      "file": "1f5a8.svg",
+      "sourceSha256": "af2ba5bdf08ed4eefc3ed72f987241491fe38fc81ab39f15ac22d771db7b1394",
+      "bodySha256": "56545876d9c9798f3484182d3d6c9ff53509bf1197933a64fb64d2b053c00933"
+    },
+    {
+      "emoji": "🖱",
+      "id": "1f5b1",
+      "file": "1f5b1.svg",
+      "sourceSha256": "c9d14438ee99985ad35a3313a8f7cd7082b6d221435f2fd3edcce7afe99f0dda",
+      "bodySha256": "894d6aa52078577c9200c14faa2b40bb883a5596383c02e3c1a1d111e97f9d89"
+    },
+    {
+      "emoji": "💾",
+      "id": "1f4be",
+      "file": "1f4be.svg",
+      "sourceSha256": "7a3a98d89e9998390f1192625541d6528ed7119b96fc14ceb4db88f942f45ead",
+      "bodySha256": "cf2f3dcebd35ff54357333d33f696f2bd2d5f2aac3425c8b644f18ced99eae8f"
+    },
+    {
+      "emoji": "💿",
+      "id": "1f4bf",
+      "file": "1f4bf.svg",
+      "sourceSha256": "7baae9da0e837633d7d36f6cea708cf7e715255af761875343b5397d54f94f39",
+      "bodySha256": "129eef7d90da2f910fef34bbdf8747f4fc333567e28fe3fe4eebf0080ad77bec"
+    },
+    {
+      "emoji": "📀",
+      "id": "1f4c0",
+      "file": "1f4c0.svg",
+      "sourceSha256": "9bdbb0189214f16e781fd7c6ba0ca7e9bbcdba645ecd6b0e1b9b1ace9004f0d9",
+      "bodySha256": "445ec000b02581f3b3d8f0e9d0cd77a858deceac7e9aa53e723c0cc553d14aba"
+    },
+    {
+      "emoji": "📷",
+      "id": "1f4f7",
+      "file": "1f4f7.svg",
+      "sourceSha256": "d53afdbf8189af1d63c0b666b339e3d1116503eef12f9319278f7243c38bcb1d",
+      "bodySha256": "e55e7050be0ac446e1f6a3883734b22852f15281589336dd6ac475ce72e24442"
+    },
+    {
+      "emoji": "📹",
+      "id": "1f4f9",
+      "file": "1f4f9.svg",
+      "sourceSha256": "531f396ad28e6a62575ce3aa1fecde163e8ba7612a00abcf6fb5065614114510",
+      "bodySha256": "825ef22a98de55c11b3bff7a29aa8f00a6724f317dee69642ba07bb236214b33"
+    },
+    {
+      "emoji": "🎥",
+      "id": "1f3a5",
+      "file": "1f3a5.svg",
+      "sourceSha256": "a6841d2c4a12ed948dd6c51720e62a032135ccd7f50cc17b7d8d37b20f43c2cb",
+      "bodySha256": "8434e87395ad873f2cbf3599dfed20b74cbbc632fe53f034d2ab3d16fdcee61c"
+    },
+    {
+      "emoji": "📞",
+      "id": "1f4de",
+      "file": "1f4de.svg",
+      "sourceSha256": "75c52e1c16937c12b0237d384089300a6d05d8e12d390995674abe2e56886445",
+      "bodySha256": "a9227710f19fbddb043720653b996de9228b968246515c474c7ae66ae132b417"
+    },
+    {
+      "emoji": "☎️",
+      "id": "260e",
+      "file": "260e.svg",
+      "sourceSha256": "c63cb7c1d50d26f952c92776aa366684242aeb63e9951675ce0a6a331c89c6aa",
+      "bodySha256": "a5d3eee8236518446478b72104df343d4231ff5db2b4bd80956e69d6a913336a"
+    },
+    {
+      "emoji": "📺",
+      "id": "1f4fa",
+      "file": "1f4fa.svg",
+      "sourceSha256": "7f8739611bef5e30d579db0b3783d260cc84bb38e9b3b0f51b566c04d1303564",
+      "bodySha256": "2f4ffb2f33029af20da20eb5e60c2b1cfe154fab6f576409df5e4183d9ca4098"
+    },
+    {
+      "emoji": "📻",
+      "id": "1f4fb",
+      "file": "1f4fb.svg",
+      "sourceSha256": "7526920aa0ca7877d4d674ac9c6b9fb72e24a9b6f722d87d0249e5ad3dd2b02d",
+      "bodySha256": "82c4fdad2e1d9c70f054d3c573319e7df8fa813bef53686ad2abaca2b5957357"
+    },
+    {
+      "emoji": "🎙",
+      "id": "1f399",
+      "file": "1f399.svg",
+      "sourceSha256": "3574a06ae60932dac0cc49d0fe5ce4b3b16aa8482154aaf8cabf4701a1c5ad5e",
+      "bodySha256": "0cecec08b10fef3cfc837e2812def5d3a62a3896fe5dee398dab89019b4ac066"
+    },
+    {
+      "emoji": "⏰",
+      "id": "23f0",
+      "file": "23f0.svg",
+      "sourceSha256": "9261f80678e69407d7626915cbff3020581891e16c039fc7aa207228a21b2832",
+      "bodySha256": "d8e04d618ad3e55c4c4f65f966010991ce5010994d1dba5c85865a75f9b1c66a"
+    },
+    {
+      "emoji": "⏳",
+      "id": "23f3",
+      "file": "23f3.svg",
+      "sourceSha256": "2a7a5ec4c9338fb81c3ea9026463b56c4efda965b915d30341944691f0023370",
+      "bodySha256": "6790b135b833bcf6d4f88e164b943abf8c86fc2791a164cda8deaccd65a924a0"
+    },
+    {
+      "emoji": "📡",
+      "id": "1f4e1",
+      "file": "1f4e1.svg",
+      "sourceSha256": "dbb2d06496cd64583728a0f74621720ecdc680412c6fee2a383cc9edea7c0af5",
+      "bodySha256": "fd414d757072678b2a0184caaa0a47660137b8defdcec4e00bf2b551ce04ff17"
+    },
+    {
+      "emoji": "🔋",
+      "id": "1f50b",
+      "file": "1f50b.svg",
+      "sourceSha256": "243852e3538dad5c36762fc1adf1f678ea056fd092f082fcc3380c3186153ad5",
+      "bodySha256": "517185a26a82bb9adece66cfd85153e2989e5963741e9c0317e7fc699660d044"
+    },
+    {
+      "emoji": "🔌",
+      "id": "1f50c",
+      "file": "1f50c.svg",
+      "sourceSha256": "34ac734f0fcaa275fc8293536414c658ab0e6ec74da2a2092f82794179f2fe18",
+      "bodySha256": "e5b23ecde02659846216ca30b2385af3287748893a98890e8af64d87cd09c00f"
+    },
+    {
+      "emoji": "💡",
+      "id": "1f4a1",
+      "file": "1f4a1.svg",
+      "sourceSha256": "2cd037cce2c3c16c3d33b1fbe4d9d46206633af2f8b4e082cea209c56a3e8b56",
+      "bodySha256": "ecfba1a19cc70393584964c5ebbe4097361dff6a7d62f9309a67bb640c4a2b15"
+    },
+    {
+      "emoji": "🔦",
+      "id": "1f526",
+      "file": "1f526.svg",
+      "sourceSha256": "bfecadeefa09182b8842f3ba39c2301a0b82e0357602ec5f98e7b75bbaa70501",
+      "bodySha256": "93a7d835157fb7187ee979f0c7c1217de617bbb9bb5bd34a76b033ae5fe042e3"
+    },
+    {
+      "emoji": "💎",
+      "id": "1f48e",
+      "file": "1f48e.svg",
+      "sourceSha256": "6e7a1458d222e42798409e0e827860aa1cdff49188b5fd8bb249eae14d38e532",
+      "bodySha256": "aba32cf39acd6fcbd7eef4e324157e4e20973ecd09c7cf226bff4faa3768fa6c"
+    },
+    {
+      "emoji": "🔧",
+      "id": "1f527",
+      "file": "1f527.svg",
+      "sourceSha256": "9d3b87b8bac215e98d1cb01aedff1a29801e2f174b8b9fc3ca08a455fa270986",
+      "bodySha256": "3574b9349deb3eb56aeef5730296354dfa87b0f8212fd29e6976aa2c44e2f303"
+    },
+    {
+      "emoji": "🔨",
+      "id": "1f528",
+      "file": "1f528.svg",
+      "sourceSha256": "1b8052e038108784e4ab7d367a41ac82ed7f73a345b79a318d8bf48c13384d42",
+      "bodySha256": "71bcbf4ca82d641ae0148a96c4a9ac3db193bceb2ded5ae1556f57654ae223e9"
+    },
+    {
+      "emoji": "🔒",
+      "id": "1f512",
+      "file": "1f512.svg",
+      "sourceSha256": "3d1bdc815dc84364a7b951c266d61a5a1b8d1bbb1af6834fc29188eb0f22ea4a",
+      "bodySha256": "98aa0c55fa151e4799d3be018de4bb3a1cc52f8cf8ae61c3c1f599f14b976c06"
+    },
+    {
+      "emoji": "🔓",
+      "id": "1f513",
+      "file": "1f513.svg",
+      "sourceSha256": "c3d9fb295806ef5e5a847f90715b5668b36e540096e1f09c4a0a0d6aa5fb216b",
+      "bodySha256": "6d38d96f3703b7b84f46c9268c7726bb5d36db84632090060ff18ce75dd2891e"
+    },
+    {
+      "emoji": "🔑",
+      "id": "1f511",
+      "file": "1f511.svg",
+      "sourceSha256": "8134ea8a0d84b021a3d597d6a697139a78dc31250de036432f23e2207a7fb3d2",
+      "bodySha256": "3313f24e5cd0c96dd0928fb288c33e2c925cf16faf409fec06cba0e49845cc02"
+    },
+    {
+      "emoji": "🚪",
+      "id": "1f6aa",
+      "file": "1f6aa.svg",
+      "sourceSha256": "19e3a07fb16d79e5ff225ce303bc5ac1343a2aa0188edc1795b1edbf9c566dfe",
+      "bodySha256": "52e6d049662f86add03281128a6f50a9f498ac589e0649f804bf65ddcf900fd4"
+    },
+    {
+      "emoji": "🛏",
+      "id": "1f6cf",
+      "file": "1f6cf.svg",
+      "sourceSha256": "dcc1fb41f2bf8d3a50e19e200cc288725d2b3f2190de8f3b50714e16ebb3b366",
+      "bodySha256": "38d43a17b5dd1ed21476dc617e6f06dff98d4485a4fd4335d659f13c6f0f48e0"
+    },
+    {
+      "emoji": "🛋",
+      "id": "1f6cb",
+      "file": "1f6cb.svg",
+      "sourceSha256": "7a4d0389d1f196ad9e3b979946b96c85a49bd6023d19706b202d360fabcd45df",
+      "bodySha256": "fc1309e08a246cc32303574d66f7a385033096e029064ca5564869ec9a230bf8"
+    },
+    {
+      "emoji": "🚿",
+      "id": "1f6bf",
+      "file": "1f6bf.svg",
+      "sourceSha256": "2ca196b36f900569f8ec1f95a798b7c2ccbb669a1e3ac518199691c158716755",
+      "bodySha256": "203455e0a2812c8d875fb966ec8f035ec86b00760f2ee737d39118b0980aafd3"
+    },
+    {
+      "emoji": "📦",
+      "id": "1f4e6",
+      "file": "1f4e6.svg",
+      "sourceSha256": "35a41947f54c96134d1c364c7eef3d692d3af0be37874a86a94c22bdc6d464bf",
+      "bodySha256": "886cfff1a12ecd412eb17dc848c563a09b14c185bb697e155882790ee27e4fee"
+    },
+    {
+      "emoji": "✉️",
+      "id": "2709",
+      "file": "2709.svg",
+      "sourceSha256": "a0131284c8eb7d0f8c051da1c379a618d297da2a730b4a85296b666b96c011a9",
+      "bodySha256": "d7c1afdeb491cf56d91fb9690a1131aab34d005c61129a3248bc45f6fe31af96"
+    },
+    {
+      "emoji": "📮",
+      "id": "1f4ee",
+      "file": "1f4ee.svg",
+      "sourceSha256": "da7dd040cdeca0fff89d9e71a9bde01400ac82f38580764fa5a5f1da7ab9f07b",
+      "bodySha256": "70e55d10878561b64f75306c849a4078223e52a3c12f67f65419ad96b0064607"
+    },
+    {
+      "emoji": "📌",
+      "id": "1f4cc",
+      "file": "1f4cc.svg",
+      "sourceSha256": "227d1b1d41bb4059230bd8400e89f73ce79d7cb3fc35dd471a40683ba3a1d6fc",
+      "bodySha256": "4b1ebaa4052cddc90b9fe0e76501cac2dc7f1c0d3a3b90596cfd24e435663eb2"
+    },
+    {
+      "emoji": "📎",
+      "id": "1f4ce",
+      "file": "1f4ce.svg",
+      "sourceSha256": "9f2588001d33bbd832b3ceeb48dbe2ae15101d47a433bd40fbebaa7e8eac3a62",
+      "bodySha256": "9310ff0b76a21dc7eec4997f4a12c08b2159e18edaba887c76ad94217d541e24"
+    },
+    {
+      "emoji": "✂️",
+      "id": "2702",
+      "file": "2702.svg",
+      "sourceSha256": "e73badc50626dc25aa1aaf83d602eb41b098ecce417cc59ef4e55936bda792d3",
+      "bodySha256": "2a755fa976a0f6ef46ec9ee98688bc50a86f559168b4244dae9c5114f5b230da"
+    },
+    {
+      "emoji": "📚",
+      "id": "1f4da",
+      "file": "1f4da.svg",
+      "sourceSha256": "64e045f1b9b28e511d03495cf793fcdf2cf9290de5f7a1ea5080182f99e3b73f",
+      "bodySha256": "52ceb69785d978473314798e734a65b8f197705e8ab1da7151cc1f28d07746dc"
+    },
+    {
+      "emoji": "📖",
+      "id": "1f4d6",
+      "file": "1f4d6.svg",
+      "sourceSha256": "78f4d87e4e97c7ab24215a1a04cf9093a1a7556709e00c2e65543ad21e54413d",
+      "bodySha256": "eefddb0be68b54d70bf531bd746527cce58c160a3a6d86e327b282d00d3cbe3b"
+    },
+    {
+      "emoji": "❤️",
+      "id": "2764",
+      "file": "2764.svg",
+      "sourceSha256": "09a743ee0c32ca57c9be64b13b29c396310d1dd309cb4d7d3be722e47db95f27",
+      "bodySha256": "776eb2dfa3a504c60c5a5bae0d371b22a728c7c69307d0117ffcdbb8281fb06b"
+    },
+    {
+      "emoji": "💛",
+      "id": "1f49b",
+      "file": "1f49b.svg",
+      "sourceSha256": "e0ddd13f3b241f80fb2990df48d67d628de79514c712a48eaea8c77767196ad4",
+      "bodySha256": "23f28ed133ca21bf7effd2761d8da09e8415c9bbe40cbf5dca7644afa3ab53c6"
+    },
+    {
+      "emoji": "💚",
+      "id": "1f49a",
+      "file": "1f49a.svg",
+      "sourceSha256": "1aae46e2790e4c3d5eaf2d588b7d91f667d10e90e090f8d08867dafce808974e",
+      "bodySha256": "c14127b99c5a9b8ead28dc8dfb0710e7847a17a4b2fd6fb4f1a105a7c4d70b26"
+    },
+    {
+      "emoji": "💙",
+      "id": "1f499",
+      "file": "1f499.svg",
+      "sourceSha256": "44cb18486c627b7e38f3d6fd9bb5c3609ef8193d66046933230ec104420bf314",
+      "bodySha256": "ec2a4e2e37ddd60201076824715f2623b88c723e3cc380133213fd86e3b13e32"
+    },
+    {
+      "emoji": "💜",
+      "id": "1f49c",
+      "file": "1f49c.svg",
+      "sourceSha256": "8b9e2ea52d39785bade667af9bdb0363fb5f949a413805ccb297c7be44a9b9cd",
+      "bodySha256": "00268cde5ca79495c7e3454e569e86ff43f051360946003f686b8086539e8b90"
+    },
+    {
+      "emoji": "🖤",
+      "id": "1f5a4",
+      "file": "1f5a4.svg",
+      "sourceSha256": "b62f7722682ea02e27f0bea9890cac30581dbc00c265620c6930f04cd6b248cd",
+      "bodySha256": "10da1c5821bb030f7339d0d119df8ab5815228f74504197c6929b12b6e02d9bc"
+    },
+    {
+      "emoji": "💔",
+      "id": "1f494",
+      "file": "1f494.svg",
+      "sourceSha256": "67f6421806614da4a3eea025f84af6da69da2c43b640c89ae964a1940755e6c0",
+      "bodySha256": "0c9f7fe60cc46b27e703c5d4885d14a2aab08bc2f53e91ed7c2721ef518641a6"
+    },
+    {
+      "emoji": "❣️",
+      "id": "2763",
+      "file": "2763.svg",
+      "sourceSha256": "e9b43935ed448dca473a0f5614b01ef92bc2d3d2b938474dffc579f04e42bc26",
+      "bodySha256": "eaf2b13738160890ad919a95d460dc1a2820f3602e5478996428dd31205b098e"
+    },
+    {
+      "emoji": "💕",
+      "id": "1f495",
+      "file": "1f495.svg",
+      "sourceSha256": "3195319076d73360822f6a169fb1f5b88dc8d52b64e60471b804fa51079f252c",
+      "bodySha256": "9f9da712b754577ff46f55341f41f24d99748ec7d04604df20aae1fe9c5cb5ac"
+    },
+    {
+      "emoji": "💞",
+      "id": "1f49e",
+      "file": "1f49e.svg",
+      "sourceSha256": "b068bf206d3161460332327c615f491b6524bd91cb9fcc9d2832d9fa90e33828",
+      "bodySha256": "16d114f427497294ff7cf9a471e0d8eb2800c2ce93cfafecfacb3e1b527232d3"
+    },
+    {
+      "emoji": "💓",
+      "id": "1f493",
+      "file": "1f493.svg",
+      "sourceSha256": "7e61107adf2c38be158a785007c396dab9b2cf3661a2809f501f69fe37ad3ca9",
+      "bodySha256": "df25139b403471b3a9cbb260d501da57d08929ca467e4ead6e2bd4fd8cc77aa0"
+    },
+    {
+      "emoji": "💗",
+      "id": "1f497",
+      "file": "1f497.svg",
+      "sourceSha256": "f39702a0255aed4c54ae8a673e5bbc296018567a21a96b716ffcd6f0c1c9ac14",
+      "bodySha256": "36a80c055d51b43fa491ce659ed3bcdb93cddfd8431853bf2f8c9c951b532b03"
+    },
+    {
+      "emoji": "💖",
+      "id": "1f496",
+      "file": "1f496.svg",
+      "sourceSha256": "7c8e5bf3548debdb0c58e2ccf3be92fb508c8334620139f5635caac252aa05b1",
+      "bodySha256": "a454be08159af2df3c9444948200f720658b8bbf42a84eec1fb0aa893f5b40c3"
+    },
+    {
+      "emoji": "💘",
+      "id": "1f498",
+      "file": "1f498.svg",
+      "sourceSha256": "72de9ee8d35db48ba6e14d27a6adc17e55fc73dace5557e618505f5f6da2d960",
+      "bodySha256": "3547b69641367bea4042f4013955ffd724716c725a459376f20e346d16beaadf"
+    },
+    {
+      "emoji": "💝",
+      "id": "1f49d",
+      "file": "1f49d.svg",
+      "sourceSha256": "98a62dc9daea2e487587d31c4823262e716b225a1b8e21d707cb628a68d2a9b7",
+      "bodySha256": "6b836327d4d7863c2b495e95e452e8900fcd0c9f7c1a34356f1a529a419f0843"
+    },
+    {
+      "emoji": "💯",
+      "id": "1f4af",
+      "file": "1f4af.svg",
+      "sourceSha256": "a54c7a6df9d88bbd31edebbd5281e7152c6374fdabbf3f67185210cb3dd7eada",
+      "bodySha256": "665a09b7100fa8856942f0bdef16b8e08d2da043b90bb5ff12ed4fb5694e03fd"
+    },
+    {
+      "emoji": "💢",
+      "id": "1f4a2",
+      "file": "1f4a2.svg",
+      "sourceSha256": "f6e6b73d469392d97924fabac2778be128faafeb73a2caf9183d113b28d28a2f",
+      "bodySha256": "f3bde5e18aa156a18d816e8b7f3caf45d7f0d392bd8f1202a9b720d5e1fb1bf1"
+    },
+    {
+      "emoji": "💥",
+      "id": "1f4a5",
+      "file": "1f4a5.svg",
+      "sourceSha256": "d700b57f2d2a20509c05ba3130977df9b7ca52f89aa886a5d7e49c7a7a44b91a",
+      "bodySha256": "5cd3ac6512c66183c01ce8be5751b84ac1a4a5d41d78dba7e127086eb456e7b1"
+    },
+    {
+      "emoji": "💦",
+      "id": "1f4a6",
+      "file": "1f4a6.svg",
+      "sourceSha256": "17ab064814a33763fc58aca9e62a5d93078e45e0f4a10e6baf402d5396833397",
+      "bodySha256": "7d4cd24fb87b8d2530ecf43af8d85630964c1878baa5dcf654e4e735282b385c"
+    },
+    {
+      "emoji": "💨",
+      "id": "1f4a8",
+      "file": "1f4a8.svg",
+      "sourceSha256": "4dd300ab85fbd2862bf1de5566a344ad61076de4262c85d7bc497cbe3b1e3356",
+      "bodySha256": "69fc04a8b77c4b58c93e7e3348ef458922a13eebf6b5b13bcf44e94fdcefacc0"
+    },
+    {
+      "emoji": "💣",
+      "id": "1f4a3",
+      "file": "1f4a3.svg",
+      "sourceSha256": "735dff14dc53e13d9e177ba5277ccdc1c890d5411df7e7d1ef34bd07fea171d3",
+      "bodySha256": "55d98859b4bdf5615dd0660903761b96e915d5dfd290e5efb0f7bf17f4e4c8d2"
+    },
+    {
+      "emoji": "💬",
+      "id": "1f4ac",
+      "file": "1f4ac.svg",
+      "sourceSha256": "3cd2e0204c15fc63a774987307640088a7125ff99ac5748776ffabc0531ee466",
+      "bodySha256": "2e90b38ab77882a223119d63fbc001b128df2c5eeaa08487399084ddd7be9f4f"
+    },
+    {
+      "emoji": "💭",
+      "id": "1f4ad",
+      "file": "1f4ad.svg",
+      "sourceSha256": "50fab866e91a749c62d543d606b71564c47ea23cb971aa979a5b380ee77fd906",
+      "bodySha256": "8f4544566400ceb550871226dd7664adc59feed9bb75cb3be1acfa4a3fcbddea"
+    },
+    {
+      "emoji": "💤",
+      "id": "1f4a4",
+      "file": "1f4a4.svg",
+      "sourceSha256": "889a5e070b0d77fe812ab6daeb779c466d1e9e754e837c42c6fcd841c1bfa25f",
+      "bodySha256": "a7e6638b9378ecc903ae40f7a0f8ae6041bfb37cc8ab8d9125644aa58fec69a0"
+    },
+    {
+      "emoji": "♻️",
+      "id": "267b",
+      "file": "267b.svg",
+      "sourceSha256": "1648c12782b27dd0712bb3c77df0a3e830d60d287755a8b8ddc02f76fb2b6a3b",
+      "bodySha256": "08fff5c5940ab3614907a7ab727ec28afddbb310a36f29f872f3d3bc252c2300"
+    },
+    {
+      "emoji": "✅",
+      "id": "2705",
+      "file": "2705.svg",
+      "sourceSha256": "1f026beb67630abcdbc341651b1c17591aa76261296a9fb118793765964eb4e9",
+      "bodySha256": "01720a353281a204fdbc0968df3f93aabe79fe5e144c6dc376e4319b635e96ff"
+    },
+    {
+      "emoji": "❌",
+      "id": "274c",
+      "file": "274c.svg",
+      "sourceSha256": "27f8ab7873cee2b392d76fa453d5c3cc1c4166dbb8d7734ff491dced2f84c7f1",
+      "bodySha256": "0ad22c320a5c963920d46a20f09ae0d34e096fd4c3a0cbfeb15d2ea397dd7dc6"
+    },
+    {
+      "emoji": "❓",
+      "id": "2753",
+      "file": "2753.svg",
+      "sourceSha256": "c5dcee581f8c61de91f96e6260db49d3c4bc49522ff6f23bd1efaee225678cc8",
+      "bodySha256": "4259fde609a988a43f1b851e473b7b85e6f7c68a9c4a4a318ef8b553c1d4fff0"
+    },
+    {
+      "emoji": "❗",
+      "id": "2757",
+      "file": "2757.svg",
+      "sourceSha256": "e2e68e97593beb78225af7f9edc7624c19cd84ebfeb07dcbc4b06fb9f49d0526",
+      "bodySha256": "7ab9ebd518c9f7b525cec1231f1f5d269898855e0195c2de0f6bfca96ee920e7"
+    },
+    {
+      "emoji": "⭕",
+      "id": "2b55",
+      "file": "2b55.svg",
+      "sourceSha256": "5902ffd2b365f06db61fbebe2addae16082240141877fa5fbe2d6a7cd35ea5bb",
+      "bodySha256": "a69f33ded3a9307461bf92ffd0e0198e615258f4ca3619b48e4c8aca0d4a93d7"
+    },
+    {
+      "emoji": "🚫",
+      "id": "1f6ab",
+      "file": "1f6ab.svg",
+      "sourceSha256": "944021b82910d817ea42325845115eb9041a254936fa4374df83b12830f2e43c",
+      "bodySha256": "e59eeaac5529b8f70f716402139aeb116b130ab35838dadf78a58cb13beb0b09"
+    },
+    {
+      "emoji": "⚠️",
+      "id": "26a0",
+      "file": "26a0.svg",
+      "sourceSha256": "03382ac2fd7fe0d58ae2f81964b332bd34dfc9cc5145a10e61cb5e776aef5e2b",
+      "bodySha256": "403bc5bb04637c993484c2868a6de94d3afba45dc27601c82a2222737643aba0"
+    },
+    {
+      "emoji": "🔴",
+      "id": "1f534",
+      "file": "1f534.svg",
+      "sourceSha256": "93f28a18a1df638b539f6bde99c048a50ad7b8a5643c6966a0546a0c50f7cace",
+      "bodySha256": "711c6360873d2c432d7dbd1d49a6ba9bf5c45cd8f722e4040c6ffdc80ad85943"
+    },
+    {
+      "emoji": "🔵",
+      "id": "1f535",
+      "file": "1f535.svg",
+      "sourceSha256": "b44a2fe208e998b56df46211e07ab012140f047e0b0621ab6b4f17ba434bfca5",
+      "bodySha256": "f6dc6e643f28775348c447d5d82c3ff4481d0a8aafa3460d2efa47dfde090f0a"
+    },
+    {
+      "emoji": "⚫",
+      "id": "26ab",
+      "file": "26ab.svg",
+      "sourceSha256": "19db983a0eb045f757dc9593ac7a083c412eb682463f50d39c46358fdf17f5c6",
+      "bodySha256": "b63574805996ef801717ece3b1c0ef61ddec4456b8fcb6b90b2676f1b22063d9"
+    },
+    {
+      "emoji": "⚪",
+      "id": "26aa",
+      "file": "26aa.svg",
+      "sourceSha256": "2b3db84b20166284b6710898a39baecd15db929f5a42ff89603d9a4076638764",
+      "bodySha256": "8eb59c2683bc62286a2e39802009d1aaa70e45c01ec8e0bbd8601cb96e1d5d55"
+    },
+    {
+      "emoji": "🎵",
+      "id": "1f3b5",
+      "file": "1f3b5.svg",
+      "sourceSha256": "953dde59b0af98f950dd4a4afdb38b554fcb65fdf23448dd39e615663f5e16da",
+      "bodySha256": "da1af1edba685ad0fb4ce909c0828dcb83df31308fb04b57cbe802a996faf148"
+    },
+    {
+      "emoji": "🎶",
+      "id": "1f3b6",
+      "file": "1f3b6.svg",
+      "sourceSha256": "8a22d751082241aa367ecce906f579cb2e8e0c7f97d67c0ea702052209f34b90",
+      "bodySha256": "5dc1914beda55db1408797846ebdbfac7525668b7a810acf95ad63d8c446232e"
+    },
+    {
+      "emoji": "➕",
+      "id": "2795",
+      "file": "2795.svg",
+      "sourceSha256": "83c3338603f34bc26f4b9d59891792216c27e03a0407a77d34a32b85fd047f4d",
+      "bodySha256": "dd1f6a0bbd5f605884931b6e200c267d4841201b0e1968cb8469a211bc89b800"
+    },
+    {
+      "emoji": "➖",
+      "id": "2796",
+      "file": "2796.svg",
+      "sourceSha256": "dd68d7145ba790f834af760036ce7232f7da60e86ef5059b2182e9b91b373dfd",
+      "bodySha256": "96e4571aacd4c18db49d6f1d19d444716e0dffcec5960f2bc64cd422a3b36bea"
+    },
+    {
+      "emoji": "💲",
+      "id": "1f4b2",
+      "file": "1f4b2.svg",
+      "sourceSha256": "41925d37300aa2ba15521f882c7f01e10e41712166614a3b0f1629f9b855eb44",
+      "bodySha256": "587300c3c8395a8b2752a69d3227679c0f0926a76f02a89cbd9c9adecda452c1"
+    }
+  ]
+}

@@ -42,9 +42,9 @@ ARM64 和 x86_64 共用源码，分别编译。`--arch` 用于核对构建架构
 
 打包依赖不能照抄构建机包名或版本：`packaging/build-deb.sh` 的 glibc 下限从 ELF 实际引用的 `GLIBC_*` 符号计算，`libgcc` 使用 `libgcc-s1 | libgcc1` 兼容旧包名，`libstdc++6` 声明 `(>= 5.1)` 对应 GCC 5 的 `GLIBCXX_3.4.21`；bundle 只收集 ELF 直接需要的非基础库，不把系统库的传递依赖复制进来覆盖目标机版本。旧版 bundle 的 Qt 用 `-no-opengl` 构建并关闭 xcb-xinput，避免引入旧系统没有的 `libGL` / `libEGL` / `libxcb-xinput0`。新增系统依赖或修改打包脚本后，必须在最旧目标麒麟上验证安装与启动，不能只用 Ubuntu 20.04 容器或较新麒麟虚拟机的通过结果代替。
 
-## 本机网页主界面的验证边界（WebUI 分支实施中，尚未发布）
+## 本机网页主界面的验证边界（1.3.0）
 
-`refactor/webui-desktop` 分支已把主面板换为系统浏览器打开的本地 WebUI，Qt 常驻进程仍用 Qt Widgets 绘制便签、小组件和提醒弹窗；该分支尚未发布，功能补齐前不交付。交付时 WebUI 是唯一主界面，功能完整后删除原生任务主面板及其专用代码，不发布双主界面过渡版，不保留原生备用主面板。便签和桌面小组件使用真正的原生窗口；托盘、提醒和后台任务不依赖浏览器存活。当前进度与剩余工作见[交接文档](webui-desktop-handoff.md)。
+1.3.0 把主面板换为系统浏览器打开的本地 WebUI，Qt 常驻进程仍用 Qt Widgets 绘制便签、小组件和提醒弹窗。便签和桌面小组件使用真正的原生窗口；托盘、提醒和后台任务不依赖浏览器存活。旧原生主面板专用源码仍只留在测试 fixtures 静态库，尚未物理删除；当前进度、剩余工作与真机未验边界见[交接文档](webui-desktop-handoff.md)。
 
 - **离线图形安装**：新版本以[自有用户级安装器](webui-desktop-plan.md)为默认交付目标，旧麒麟上断网通过图形界面安装，不要求终端、系统 deb 图形安装器或在线补依赖。保留既有 deb 构建和测试。当前 Linux 更新仍交给默认 deb 图形安装器，用户级版本需单独处理更新；CI 的 `dpkg -i` 测试不能替代图形安装验证。
 - **离线运行**：前端及新增运行依赖随安装包携带，不依赖现场下载、CDN、开发工具或浏览器预缓存。现有 CI 在准备好基础系统库后断网安装，不证明裸系统自带浏览器。复用系统 Chromium 时须明确列为环境前提，缺失或不兼容时明确提示，不能要求现场联网补装。
@@ -54,7 +54,7 @@ ARM64 和 x86_64 共用源码，分别编译。`--arch` 用于核对构建架构
 
 1. 在 Windows 开发、预览，保持 C++14 / Qt 5.12.8 可用的 API。
 2. 推送到 `main`，由 CI 在固定环境构建并运行现有测试；系统 Qt 小包复用 Ubuntu 20.04，旧版兼容 bundle 复用 Ubuntu 16.04 并缓存源码构建的 Qt 5.12.8。命令见[构建文档](building.md)。
-3. 从对应运行的 Artifacts 下载 `kylinlist-linux-arm64`、`kylinlist-linux-amd64` 或 `kylinlist-windows-x64`。两个 Linux 架构各自包含普通 deb、bundle deb；WebUI 分支还包含用户级离线安装包 `*_user-bundle.tar.gz` 及 `.sha256`。普通推送、PR 和手动运行只生成构建产物；`v*` 标签在三个构建目标全部通过后自动创建 Release。`kylinlist-update-bundle` 是可直接交给内网发布服务的更新发布目录，部署与发布流程见[内网软件更新](updates.md)。
+3. 从对应运行的 Artifacts 下载 `kylinlist-linux-arm64`、`kylinlist-linux-amd64` 或 `kylinlist-windows-x64`。两个 Linux 架构各自包含普通 deb、bundle deb；WebUI 版本还包含用户级离线安装包 `*_user-bundle.tar.gz` 及 `.sha256`。普通推送、PR 和手动运行只生成构建产物；`v*` 标签在三个构建目标全部通过后自动创建 Release。`kylinlist-update-bundle` 是可直接交给内网发布服务的更新发布目录，部署与发布流程见[内网软件更新](updates.md)。
 4. 在麒麟上安装对应架构的 deb 并使用。首次真机试用时确认启动、任务与清单保存、中文输入、多提醒、托盘和便签表现；开发测试使用独立数据目录。新包不迁移旧数据，验收时不得把旧数据库是否存在当作新数据已导入。
 
 保留普通 CTest、包架构和依赖检查，以及打包后的安装启动测试。这些由脚本自动执行。Windows 的 Qt 插件路径、`qt.conf` 和 `windeployqt --release` 是已经定位并修复的问题，继续保留。

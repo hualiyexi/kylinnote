@@ -2,6 +2,7 @@
 #define KYLINLIST_ENTITY_H
 
 #include "../Common.h"
+#include "Recurrence.h"
 
 #include <QDate>
 #include <QDateTime>
@@ -96,6 +97,7 @@ struct TaskList {
     QString icon;
     QString color;
     qint64 archivedAtUtcMs = 0;
+    bool pinned = false;
     int sortOrder = 0;
     QDateTime createdAt;
     QDateTime updatedAt;
@@ -148,6 +150,7 @@ struct TaskReminder {
     QString entityId;
     QDateTime triggerAt;
     QDateTime deliveredAt;          // 当前 installation 的瞬态门面；真实值在 reminder_deliveries
+    QDateTime acknowledgedAt;       // 当前 installation 的持续提醒确认时刻（仅本地投递行保存）
     int sortOrder = 0;
     QDateTime createdAt;
     QDateTime updatedAt;
@@ -160,6 +163,7 @@ struct ReminderDelivery {
     QString installationId;
     QDateTime scheduledAt;
     QDateTime deliveredAt;
+    QDateTime acknowledgedAt;       // 空 = 未确认；持续提醒据此停止
 };
 
 struct RecurrenceSeries {
@@ -194,11 +198,14 @@ struct Entity {
     QDateTime startAt;               // 绝对时刻，数据库为 UTC ms
     QDateTime dueAt;
     QDate allDayDate;                // 全天仅保存日期，不把午夜伪造成截止时刻
+    QDate allDayEndDate;             // 可选的全天结束日期（含）；空 = 单日，必须与 allDayDate 一起出现
     QString timeZone = defaultTimeZone();
     QString recurrenceSeriesId;
     QString occurrenceKey;
-    QString rrule;                   // RFC 5545 风格 FREQ=DAILY/WEEKLY/MONTHLY
-    QString recurrence = QStringLiteral("none"); // UI 门面：none/daily/weekly/monthly 或 RRULE
+    QString rrule;                   // 规范存储（去前缀）：FREQ=... 或 NAME=FORGETTINGCURVE;CYCLE=n
+    QString recurrence = QStringLiteral("none"); // UI 门面：none/daily/weekly/monthly/yearly 或规范规则
+    int recurrenceCycle = 0;         // 记忆曲线实例周期（0 = 第1天）；不改共享 series
+    bool continuousReminder = false; // 任务级持续提醒开关；重复投递窗口为 triggerAt+30 分钟
     QDateTime createdAt;
     QDateTime updatedAt;
     QDateTime completedAt;
@@ -300,97 +307,57 @@ struct OutboxItem {
 
 inline bool parseRecurrence(const QString &rule, QString *frequency, int *interval)
 {
-    QString text = rule.trimmed();
-    if (text.startsWith(QStringLiteral("RRULE:"), Qt::CaseInsensitive)) text = text.mid(6);
-    if (text == QStringLiteral("daily") || text == QStringLiteral("weekly") || text == QStringLiteral("monthly")) {
-        if (frequency) *frequency = text.toUpper();
-        if (interval) *interval = 1;
-        return true;
+    recurrence::Rule parsed;
+    if (!recurrence::parse(rule, &parsed)) return false;
+    if (frequency) {
+        if (parsed.kind == recurrence::Kind::None) frequency->clear();
+        else if (parsed.kind == recurrence::Kind::ForgettingCurve) *frequency = QStringLiteral("ERULE");
+        else *frequency = parsed.frequency;
     }
-    if (text.isEmpty() || text == QStringLiteral("none")) {
-        if (frequency) frequency->clear();
-        if (interval) *interval = 1;
-        return true;
-    }
-    QString freq;
-    int step = 1;
-    const QStringList parts = text.split(QLatin1Char(';'), QString::SkipEmptyParts);
-    if (parts.isEmpty()) return false;
-    for (const QString &part : parts) {
-        const int equals = part.indexOf(QLatin1Char('='));
-        if (equals <= 0 || equals == part.size() - 1) return false;
-        const QString key = part.left(equals).toUpper();
-        const QString value = part.mid(equals + 1).toUpper();
-        if (key == QStringLiteral("FREQ")) {
-            if (!freq.isEmpty()) return false;
-            freq = value;
-        } else if (key == QStringLiteral("INTERVAL")) {
-            bool ok = false;
-            const int parsed = value.toInt(&ok);
-            if (!ok || parsed < 1 || parsed > 999 || QString::number(parsed) != value) return false;
-            step = parsed;
-        } else {
-            // 当前本地引擎明确拒绝未实现的 RRULE 扩展，避免静默错算。
-            return false;
-        }
-    }
-    if (freq != QStringLiteral("DAILY") && freq != QStringLiteral("WEEKLY")
-        && freq != QStringLiteral("MONTHLY")) return false;
-    if (frequency) *frequency = freq;
-    if (interval) *interval = step;
+    if (interval) *interval = parsed.interval;
     return true;
 }
 
 inline bool isValidRecurrence(const QString &rule)
 {
-    return parseRecurrence(rule, nullptr, nullptr);
+    recurrence::Rule parsed;
+    return recurrence::parse(rule, &parsed);
 }
 
 inline QString recurrenceRRule(const QString &rule)
 {
-    QString frequency;
-    int interval = 1;
-    if (!parseRecurrence(rule, &frequency, &interval) || frequency.isEmpty()) return QString();
-    return QStringLiteral("FREQ=%1;INTERVAL=%2").arg(frequency).arg(interval);
+    recurrence::Rule parsed;
+    if (!recurrence::parse(rule, &parsed)) return QString();
+    return recurrence::canonical(parsed);
 }
 inline QString recurrenceName(const QString &rrule)
 {
-    QString frequency;
-    int interval = 1;
-    if (!parseRecurrence(rrule, &frequency, &interval) || frequency.isEmpty()) return QStringLiteral("none");
-    if (interval == 1) return frequency.toLower();
-    return recurrenceRRule(rrule);
+    recurrence::Rule parsed;
+    if (!recurrence::parse(rrule, &parsed)) return QStringLiteral("none");
+    return recurrence::displayName(parsed);
 }
 
 inline QDateTime nextRecurrence(const QDateTime &current, const QString &rule, int anchorDay)
 {
     if (!current.isValid()) return QDateTime();
-    QString frequency;
-    int interval = 1;
-    if (!parseRecurrence(rule, &frequency, &interval) || frequency.isEmpty()) return QDateTime();
-    if (frequency == QStringLiteral("DAILY")) return current.addDays(interval);
-    if (frequency == QStringLiteral("WEEKLY")) return current.addDays(7 * interval);
-    QDateTime next = current.addMonths(interval);
-    const int anchor = anchorDay > 0 ? anchorDay : current.date().day();
-    QDate date = next.date();
-    const int targetDay = qMin(anchor, date.daysInMonth());
-    if (date.day() != targetDay) {
-        date.setDate(date.year(), date.month(), targetDay);
-        next.setDate(date);
-    }
+    recurrence::Rule parsed;
+    if (!recurrence::parse(rule, &parsed) || parsed.kind == recurrence::Kind::None) return QDateTime();
+    QDate nextDate;
+    if (!recurrence::nextDate(current.date(), parsed, anchorDay, current.date(), 0, &nextDate))
+        return QDateTime();
+    QDateTime next = current;
+    next.setDate(nextDate);
     return next;
 }
 
 inline QDate nextRecurrenceDate(const QDate &current, const QString &rule, int anchorDay)
 {
     if (!current.isValid()) return QDate();
-    QString frequency;
-    int interval = 1;
-    if (!parseRecurrence(rule, &frequency, &interval) || frequency.isEmpty()) return QDate();
-    if (frequency == QStringLiteral("DAILY")) return current.addDays(interval);
-    if (frequency == QStringLiteral("WEEKLY")) return current.addDays(7 * interval);
-    const QDate shifted = current.addMonths(interval);
-    return QDate(shifted.year(), shifted.month(), qMin(anchorDay > 0 ? anchorDay : current.day(), shifted.daysInMonth()));
+    recurrence::Rule parsed;
+    if (!recurrence::parse(rule, &parsed) || parsed.kind == recurrence::Kind::None) return QDate();
+    QDate next;
+    if (!recurrence::nextDate(current, parsed, anchorDay, current, 0, &next)) return QDate();
+    return next;
 }
 
 } // namespace kl

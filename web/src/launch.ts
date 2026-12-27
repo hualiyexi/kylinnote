@@ -1,9 +1,18 @@
 const key = 'kylinlist.session'
 
 const draftKey = 'kylinlist.pending'
+interface PendingEdit {
+  id: string
+  revision: string
+  title: string
+  body: string
+  check?: string
+  child?: string
+  tag?: string | null
+}
 interface Pending {
   quick: string
-  edit: { id: string; revision: string; title: string; body: string } | null
+  edit: PendingEdit | null
 }
 
 // Only unsubmitted edits, only on pagehide, only for the lifetime of this tab.
@@ -21,6 +30,8 @@ export function takeDraft(browser: Window): Pending | null {
     if (!pending || typeof pending.quick !== 'string') return null
     const edit = pending.edit
     if (edit && [edit.id, edit.revision, edit.title, edit.body].some(value => typeof value !== 'string')) return null
+    if (edit && [edit.check, edit.child].some(value => value !== undefined && typeof value !== 'string')) return null
+    if (edit && edit.tag !== undefined && edit.tag !== null && typeof edit.tag !== 'string') return null
     return pending
   } catch {
     return null

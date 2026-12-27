@@ -50,6 +50,32 @@ NoteLayer Settings::defaultLayer() const {
 void Settings::setDefaultLayer(NoteLayer layer) {
     m_store.setValue(QStringLiteral("ui/defaultLayer"), layerToInt(layer));
 }
+bool Settings::showCompleted() const {
+    return m_store.value(QStringLiteral("showCompleted"), false).toBool();
+}
+void Settings::setShowCompleted(bool show) {
+    m_store.setValue(QStringLiteral("showCompleted"), show);
+}
+bool Settings::showDetails() const {
+    return m_store.value(QStringLiteral("showDetails"), false).toBool();
+}
+void Settings::setShowDetails(bool show) {
+    m_store.setValue(QStringLiteral("showDetails"), show);
+}
+bool Settings::sidebarHidden() const {
+    return m_store.value(QStringLiteral("sidebarHidden"), false).toBool();
+}
+void Settings::setSidebarHidden(bool hidden) {
+    m_store.setValue(QStringLiteral("sidebarHidden"), hidden);
+}
+int Settings::calendarWeeks() const {
+    const int weeks = m_store.value(QStringLiteral("calendarWeeks"), 5).toInt();
+    return weeks >= 4 && weeks <= 6 ? weeks : 5;
+}
+void Settings::setCalendarWeeks(int weeks) {
+    if (weeks < 4 || weeks > 6) return;
+    m_store.setValue(QStringLiteral("calendarWeeks"), weeks);
+}
 QString Settings::defaultUpdateBaseUrl() {
     return QStringLiteral("http://143.147.10.31:11924");
 }

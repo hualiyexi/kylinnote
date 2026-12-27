@@ -21,6 +21,7 @@ const char *const kSchema[] = {
     "icon TEXT NOT NULL DEFAULT '' CHECK(length(icon)<=16),"
     "color TEXT NOT NULL DEFAULT '' CHECK(color='' OR color GLOB '#[0-9a-fA-F][0-9a-fA-F][0-9a-fA-F][0-9a-fA-F][0-9a-fA-F][0-9a-fA-F]'),"
     "archived_at_utc_ms INTEGER NOT NULL DEFAULT 0 CHECK(archived_at_utc_ms>=0),"
+    "pinned INTEGER NOT NULL DEFAULT 0 CHECK(pinned IN (0,1)),"
     "sort_order INTEGER NOT NULL DEFAULT 0 CHECK(sort_order>=0),created_at_utc_ms INTEGER NOT NULL,updated_at_utc_ms INTEGER NOT NULL,"
     "revision INTEGER NOT NULL DEFAULT 1 CHECK(revision>0),server_revision INTEGER NOT NULL DEFAULT 0 CHECK(server_revision>=0),"
     "FOREIGN KEY(folder_id) REFERENCES folders(id) ON DELETE RESTRICT)",
@@ -30,7 +31,7 @@ const char *const kSchema[] = {
     "revision INTEGER NOT NULL DEFAULT 1 CHECK(revision>0),server_revision INTEGER NOT NULL DEFAULT 0 CHECK(server_revision>=0),"
     "FOREIGN KEY(list_id) REFERENCES lists(id) ON DELETE CASCADE)",
     "CREATE TABLE recurrence_series("
-    "id TEXT PRIMARY KEY,rrule TEXT NOT NULL CHECK(rrule LIKE 'FREQ=%'),anchor_day INTEGER NOT NULL DEFAULT 0 CHECK(anchor_day BETWEEN 0 AND 31),"
+    "id TEXT PRIMARY KEY,rrule TEXT NOT NULL CHECK(rrule LIKE 'FREQ=%' OR rrule LIKE 'NAME=FORGETTINGCURVE;CYCLE=%'),anchor_day INTEGER NOT NULL DEFAULT 0 CHECK(anchor_day BETWEEN 0 AND 31),"
     "timezone TEXT NOT NULL DEFAULT 'Asia/Shanghai',dtstart_utc_ms INTEGER,dtstart_date TEXT,"
     "created_at_utc_ms INTEGER NOT NULL,updated_at_utc_ms INTEGER NOT NULL,revision INTEGER NOT NULL DEFAULT 1 CHECK(revision>0),"
     "server_revision INTEGER NOT NULL DEFAULT 0 CHECK(server_revision>=0))",
@@ -40,8 +41,9 @@ const char *const kSchema[] = {
     "folder_id TEXT,list_id TEXT NOT NULL,section_id TEXT,parent_id TEXT,"
     "sort_order INTEGER NOT NULL DEFAULT 0 CHECK(sort_order>=0),"
     "status TEXT NOT NULL DEFAULT 'active' CHECK(status IN ('active','completed','abandoned')),"
-    "deleted_at_utc_ms INTEGER,start_at_utc_ms INTEGER,due_at_utc_ms INTEGER,all_day_date TEXT,"
+    "deleted_at_utc_ms INTEGER,start_at_utc_ms INTEGER,due_at_utc_ms INTEGER,all_day_date TEXT,all_day_end_date TEXT,"
     "timezone TEXT NOT NULL DEFAULT 'Asia/Shanghai',recurrence_series_id TEXT,occurrence_key TEXT,"
+    "recurrence_cycle INTEGER NOT NULL DEFAULT 0 CHECK(recurrence_cycle>=0),continuous_reminder INTEGER NOT NULL DEFAULT 0 CHECK(continuous_reminder IN (0,1)),"
     "priority INTEGER NOT NULL DEFAULT 0 CHECK(priority BETWEEN 0 AND 3),pinned_at_utc_ms INTEGER,"
     "revision INTEGER NOT NULL DEFAULT 1 CHECK(revision>0),server_revision INTEGER NOT NULL DEFAULT 0 CHECK(server_revision>=0),"
     "created_at_utc_ms INTEGER NOT NULL,updated_at_utc_ms INTEGER NOT NULL,completed_at_utc_ms INTEGER,abandoned_at_utc_ms INTEGER,"
@@ -79,7 +81,7 @@ const char *const kSchema[] = {
     "FOREIGN KEY(entity_id) REFERENCES entities(id) ON DELETE CASCADE)",
     "CREATE TABLE reminder_deliveries("
     "reminder_id TEXT NOT NULL REFERENCES reminders(id) ON DELETE CASCADE,installation_id TEXT NOT NULL,"
-    "scheduled_at_utc_ms INTEGER NOT NULL,delivered_at_utc_ms INTEGER NOT NULL,PRIMARY KEY(reminder_id,installation_id))",
+    "scheduled_at_utc_ms INTEGER NOT NULL,delivered_at_utc_ms INTEGER NOT NULL,acknowledged_at_utc_ms INTEGER,PRIMARY KEY(reminder_id,installation_id))",
     "CREATE TABLE attachments("
     "id TEXT PRIMARY KEY,entity_id TEXT NOT NULL,original_name TEXT NOT NULL,relative_path TEXT NOT NULL UNIQUE,mime TEXT NOT NULL,"
     "size INTEGER NOT NULL CHECK(size>0 AND size<=2097152),sha256 TEXT NOT NULL CHECK(length(sha256)=64),"
@@ -169,16 +171,23 @@ bool Database::openAt(const QString &path, QString *error)
             } else {
                 const int version = versionQuery.value(0).toInt(), application = applicationQuery.value(0).toInt(), objects = objectsQuery.value(0).toInt();
                 versionQuery.finish(); applicationQuery.finish(); objectsQuery.finish();
+                // 逐级升级：每一级各自单事务；v5/v6 先到 v7，再由 v7→v8 补全天结束日期列。
                 if (version == 0 && application == 0 && objects == 0) {
                     if (!applyPragmas(&failure) || !initializeSchema(&failure)) {}
                 } else if (application != applicationId()) {
                     failure = QStringLiteral("不是受支持的 KylinList 数据库；application_id 不匹配，拒绝迁移或改写旧数据");
                 } else if (version == 5) {
-                    if (!applyPragmas(&failure) || !migrateFromV5(&failure)) {}
+                    if (!applyPragmas(&failure) || !migrateFromV5(&failure) || !migrateFromV7(&failure)
+                        || !migrateFromV8(&failure)) {}
                 } else if (version == 6) {
-                    if (!applyPragmas(&failure) || !migrateFromV6(&failure)) {}
+                    if (!applyPragmas(&failure) || !migrateFromV6(&failure) || !migrateFromV7(&failure)
+                        || !migrateFromV8(&failure)) {}
+                } else if (version == 7) {
+                    if (!applyPragmas(&failure) || !migrateFromV7(&failure) || !migrateFromV8(&failure)) {}
+                } else if (version == 8) {
+                    if (!applyPragmas(&failure) || !migrateFromV8(&failure)) {}
                 } else if (version != schemaVersion()) {
-                    failure = QStringLiteral("不是受支持的 KylinList 数据库；仅接受 v7（v5/v6 可自动升级），拒绝改写旧数据");
+                    failure = QStringLiteral("不是受支持的 KylinList 数据库；仅接受 v9（v5/v6/v7/v8 可自动升级），拒绝改写旧数据");
                 } else if (!applyPragmas(&failure)) {}
             }
         }
@@ -215,7 +224,7 @@ bool Database::initializeSchema(QString *error)
     if (!database.transaction()) return fail(QStringLiteral("开始初始化 schema 失败: ") + database.lastError().text(), error);
     QString failure;
     for (const char *sql : kSchema) {
-        QSqlQuery query(database); if (!query.exec(QLatin1String(sql))) { failure = QStringLiteral("创建 v7 schema 失败: ") + query.lastError().text(); break; }
+        QSqlQuery query(database); if (!query.exec(QLatin1String(sql))) { failure = QStringLiteral("创建 v9 schema 失败: ") + query.lastError().text(); break; }
     }
     const QString inboxId = newUuid(), now = QString::number(utcMs(utcNow()));
     if (failure.isEmpty()) {
@@ -236,7 +245,7 @@ bool Database::initializeSchema(QString *error)
         }
     }
     QSqlQuery versions(database);
-    if (failure.isEmpty() && (!versions.exec(QStringLiteral("PRAGMA user_version=7"))
+    if (failure.isEmpty() && (!versions.exec(QStringLiteral("PRAGMA user_version=9"))
                               || !versions.exec(QStringLiteral("PRAGMA application_id=%1").arg(applicationId()))))
         failure = QStringLiteral("写入数据库标识失败: ") + versions.lastError().text();
     QSqlQuery foreign(database);
@@ -304,6 +313,130 @@ bool Database::migrateFromV6(QString *error)
         database.rollback(); return fail(failure, error);
     }
     return true;
+}
+
+// v7 -> v8：单事务内给 entities 补可空的 all_day_end_date；旧行保持 NULL（单日全天），
+// 其余表、行与凭证原样保留，失败整体回滚并拒绝打开。
+bool Database::migrateFromV7(QString *error)
+{
+    QSqlDatabase database = connection();
+    if (!database.transaction()) return fail(QStringLiteral("开始 v7→v8 升级事务失败: ") + database.lastError().text(), error);
+    QString failure;
+    {
+        QSqlQuery query(database);
+        if (!query.exec(QStringLiteral("ALTER TABLE entities ADD COLUMN all_day_end_date TEXT")))
+            failure = QStringLiteral("v7→v8 升级失败: ") + query.lastError().text();
+    }
+    QSqlQuery foreign(database);
+    if (failure.isEmpty() && (!foreign.exec(QStringLiteral("PRAGMA foreign_key_check")) || foreign.next()))
+        failure = QStringLiteral("v7→v8 升级外键检查失败");
+    QSqlQuery versions(database);
+    if (failure.isEmpty() && !versions.exec(QStringLiteral("PRAGMA user_version=8")))
+        failure = QStringLiteral("v7→v8 升级写入版本失败");
+    if (!failure.isEmpty() || !database.commit()) {
+        if (failure.isEmpty()) failure = database.lastError().text();
+        database.rollback(); return fail(failure, error);
+    }
+    return true;
+}
+
+// v8 -> v9：单事务内补 lists.pinned、entities.continuous_reminder/recurrence_cycle、
+// reminder_deliveries.acknowledged_at_utc_ms；recurrence_series 的 CHECK 需要允许 ERULE，
+// SQLite 不能修改 CHECK，因此关闭外键后原子重建表、复制全部行与引用并保持名字不变。
+// 旧行默认 false/0/未确认，其余表、行与凭证原样保留；失败整体回滚并拒绝打开。
+bool Database::migrateFromV8(QString *error)
+{
+    QSqlDatabase database = connection();
+    {
+        QSqlQuery off(database);
+        if (!off.exec(QStringLiteral("PRAGMA foreign_keys=OFF")))
+            return fail(QStringLiteral("v8→v9 升级无法暂停外键检查: ") + off.lastError().text(), error);
+    }
+    const auto restoreForeignKeys = [&database, error, this]() {
+        QSqlQuery on(database);
+        if (!on.exec(QStringLiteral("PRAGMA foreign_keys=ON"))) {
+            return fail(QStringLiteral("v8→v9 升级无法恢复外键检查: ") + on.lastError().text(), error);
+        }
+        return true;
+    };
+    if (!database.transaction()) {
+        const QString failure = QStringLiteral("开始 v8→v9 升级事务失败: ") + database.lastError().text();
+        restoreForeignKeys();
+        return fail(failure, error);
+    }
+    QString failure;
+    const auto run = [&](const QString &sql) {
+        QSqlQuery query(database);
+        if (!query.exec(sql)) {
+            failure = QStringLiteral("v8→v9 升级失败: ") + query.lastError().text();
+            return false;
+        }
+        return true;
+    };
+    const char *const copySteps[] = {
+        "ALTER TABLE lists ADD COLUMN pinned INTEGER NOT NULL DEFAULT 0 CHECK(pinned IN (0,1))",
+        "ALTER TABLE entities ADD COLUMN continuous_reminder INTEGER NOT NULL DEFAULT 0 CHECK(continuous_reminder IN (0,1))",
+        "ALTER TABLE entities ADD COLUMN recurrence_cycle INTEGER NOT NULL DEFAULT 0 CHECK(recurrence_cycle>=0)",
+        "ALTER TABLE reminder_deliveries ADD COLUMN acknowledged_at_utc_ms INTEGER",
+        "CREATE TABLE recurrence_series_v9("
+            "id TEXT PRIMARY KEY,rrule TEXT NOT NULL CHECK(rrule LIKE 'FREQ=%' OR rrule LIKE 'NAME=FORGETTINGCURVE;CYCLE=%'),"
+            "anchor_day INTEGER NOT NULL DEFAULT 0 CHECK(anchor_day BETWEEN 0 AND 31),"
+            "timezone TEXT NOT NULL DEFAULT 'Asia/Shanghai',dtstart_utc_ms INTEGER,dtstart_date TEXT,"
+            "created_at_utc_ms INTEGER NOT NULL,updated_at_utc_ms INTEGER NOT NULL,"
+            "revision INTEGER NOT NULL DEFAULT 1 CHECK(revision>0),server_revision INTEGER NOT NULL DEFAULT 0 CHECK(server_revision>=0))",
+        "INSERT INTO recurrence_series_v9(id,rrule,anchor_day,timezone,dtstart_utc_ms,dtstart_date,"
+            "created_at_utc_ms,updated_at_utc_ms,revision,server_revision) "
+            "SELECT id,rrule,anchor_day,timezone,dtstart_utc_ms,dtstart_date,"
+            "created_at_utc_ms,updated_at_utc_ms,revision,server_revision FROM recurrence_series"
+    };
+    for (const char *sql : copySteps) {
+        if (!failure.isEmpty() || !run(QString::fromLatin1(sql))) break;
+    }
+    // 重建前逐列核对旧表与新表的行数、UUID/标识和全部内容；任何差异都整体回滚，
+    // 绝不在未核验的情况下丢弃旧 recurrence_series。
+    if (failure.isEmpty()) {
+        QSqlQuery verify(database);
+        const QString statement = QStringLiteral(
+            "SELECT (SELECT COUNT(*) FROM recurrence_series),"
+            "(SELECT COUNT(*) FROM recurrence_series_v9),"
+            "(SELECT COUNT(*) FROM recurrence_series s LEFT JOIN recurrence_series_v9 n ON n.id=s.id "
+            "AND n.rrule IS s.rrule AND n.anchor_day IS s.anchor_day AND n.timezone IS s.timezone "
+            "AND n.dtstart_utc_ms IS s.dtstart_utc_ms AND n.dtstart_date IS s.dtstart_date "
+            "AND n.created_at_utc_ms IS s.created_at_utc_ms AND n.updated_at_utc_ms IS s.updated_at_utc_ms "
+            "AND n.revision IS s.revision AND n.server_revision IS s.server_revision WHERE n.id IS NULL)");
+        if (!verify.exec(statement) || !verify.next()
+            || verify.value(0).toLongLong() != verify.value(1).toLongLong()
+            || verify.value(2).toLongLong() != 0)
+            failure = QStringLiteral("v8→v9 升级重复序列复制校验失败");
+    }
+    if (failure.isEmpty()) {
+        const char *const finishSteps[] = {
+            "DROP TABLE recurrence_series",
+            "ALTER TABLE recurrence_series_v9 RENAME TO recurrence_series"
+        };
+        for (const char *sql : finishSteps) {
+            if (!failure.isEmpty() || !run(QString::fromLatin1(sql))) break;
+        }
+    }
+    if (failure.isEmpty()) {
+        QSqlQuery foreign(database);
+        if (!foreign.exec(QStringLiteral("PRAGMA foreign_key_check")) || foreign.next())
+            failure = QStringLiteral("v8→v9 升级外键检查失败");
+    }
+    if (failure.isEmpty()) {
+        QSqlQuery versions(database);
+        if (!versions.exec(QStringLiteral("PRAGMA user_version=9")))
+            failure = QStringLiteral("v8→v9 升级写入版本失败");
+    }
+    if (failure.isEmpty() && !database.commit()) {
+        failure = database.lastError().text();
+        database.rollback();
+    } else if (!failure.isEmpty()) {
+        database.rollback();
+    }
+    const bool pragmaOk = restoreForeignKeys();
+    if (!failure.isEmpty()) return fail(failure, error);
+    return pragmaOk;
 }
 
 } // namespace kl

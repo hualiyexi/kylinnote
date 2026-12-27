@@ -13,6 +13,8 @@
 #include <QImageReader>
 #include <QSaveFile>
 #include <QUrl>
+#include <functional>
+#include <utility>
 
 namespace kl {
 
@@ -20,10 +22,16 @@ namespace kl {
 class AttachmentStore
 {
 public:
+    using Opener = std::function<bool(const QString &absolutePath)>;
+
     explicit AttachmentStore(const QString &dataDir);
     QString rootPath() const;
     QString filePath(const Attachment &attachment) const;
     Attachment importFile(const QString &entityId, const QString &sourcePath, int sortOrder, QString *error) const;
+    Attachment importContent(const QString &entityId, const QString &originalName,
+                             const QByteArray &content, int sortOrder, QString *error) const;
+    static bool isValidOriginalName(const QString &originalName);
+    void setOpener(Opener opener) { m_opener = std::move(opener); }
     bool writeFile(const QString &relativePath, const QByteArray &content, QString *error) const;
     bool readContent(const Attachment &attachment, QByteArray *out, QString *error) const;
     bool removeFile(const QString &relativePath, QString *error) const;
@@ -78,16 +86,36 @@ private:
             {"ini","text/plain"},{"csv","text/csv"},{"json","application/json"},{"xml","application/xml"},
             {"html","text/html"},{"htm","text/html"},{"pdf","application/pdf"},{"rtf","application/rtf"},
             {"zip","application/zip"},{"gz","application/gzip"},{"7z","application/x-7z-compressed"},
-            {"rar","application/vnd.rar"},{"mp3","audio/mpeg"},{"mp4","video/mp4"},{"doc","application/msword"},
-            {"xls","application/vnd.ms-excel"},{"ppt","application/vnd.ms-powerpoint"},
+            {"rar","application/vnd.rar"},{"mp3","audio/mpeg"},{"mp4","video/mp4"},
+            {"doc","application/msword"},{"xls","application/vnd.ms-excel"},{"ppt","application/vnd.ms-powerpoint"},
             {"docx","application/vnd.openxmlformats-officedocument.wordprocessingml.document"},
+            {"docm","application/vnd.ms-word.document.macroenabled.12"},
+            {"dotx","application/vnd.openxmlformats-officedocument.wordprocessingml.template"},
+            {"dotm","application/vnd.ms-word.template.macroenabled.12"},
             {"xlsx","application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"},
-            {"pptx","application/vnd.openxmlformats-officedocument.presentationml.presentation"}
+            {"xlsm","application/vnd.ms-excel.sheet.macroenabled.12"},
+            {"xlsb","application/vnd.ms-excel.sheet.binary.macroenabled.12"},
+            {"xltx","application/vnd.openxmlformats-officedocument.spreadsheetml.template"},
+            {"xltm","application/vnd.ms-excel.template.macroenabled.12"},
+            {"xlam","application/vnd.ms-excel.addin.macroenabled.12"},
+            {"pptx","application/vnd.openxmlformats-officedocument.presentationml.presentation"},
+            {"pptm","application/vnd.ms-powerpoint.presentation.macroenabled.12"},
+            {"potx","application/vnd.openxmlformats-officedocument.presentationml.template"},
+            {"potm","application/vnd.ms-powerpoint.template.macroenabled.12"},
+            {"ppsx","application/vnd.openxmlformats-officedocument.presentationml.slideshow"},
+            {"ppsm","application/vnd.ms-powerpoint.slideshow.macroenabled.12"},
+            {"ppam","application/vnd.ms-powerpoint.addin.macroenabled.12"},
+            {"odt","application/vnd.oasis.opendocument.text"},
+            {"ods","application/vnd.oasis.opendocument.spreadsheet"},
+            {"odp","application/vnd.oasis.opendocument.presentation"}
         };
         for (const auto &entry : known) if (extension == QLatin1String(entry.ext)) return QString::fromLatin1(entry.mime);
         return QStringLiteral("application/octet-stream");
     }
+    Attachment importShared(const QString &entityId, const QString &originalName,
+                           const QByteArray &content, int sortOrder, QString *error) const;
     QString m_root;
+    Opener m_opener;
 };
 
 } // namespace kl

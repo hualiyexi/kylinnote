@@ -20,6 +20,15 @@ public:
     NoteLayer defaultLayer() const;
     void setDefaultLayer(NoteLayer layer);
 
+    bool showCompleted() const;
+    void setShowCompleted(bool show);
+    bool showDetails() const;
+    void setShowDetails(bool show);
+    bool sidebarHidden() const;
+    void setSidebarHidden(bool hidden);
+    int calendarWeeks() const;
+    void setCalendarWeeks(int weeks);
+
     // 内网更新（纯 HTTP）：基础地址留空表示禁用检查。
     // 键不存在时（全新安装）返回 defaultUpdateBaseUrl()；
     // 用户显式保存过空串则仍表示禁用。

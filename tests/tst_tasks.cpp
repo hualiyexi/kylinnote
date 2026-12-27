@@ -4,6 +4,7 @@
 #include "db/TaskRepository.h"
 #include "domain/AttachmentCodec.h"
 #include "domain/BackupCodec.h"
+#include "domain/FilterSpec.h"
 #include "domain/TaskDrop.h"
 #include "domain/ViewSpec.h"
 
@@ -312,10 +313,40 @@ QStringList v5SchemaStatements(const QString &inboxId, const QString &now)
     statements.append(QStringLiteral("PRAGMA application_id=%1").arg(Database::applicationId()));
     return statements;
 }
+// 与 v7 发布版一致的 schema：v5 再加 v6 的 lists 外观与归档触发器、v7 的 folders.icon。
+QStringList v7SchemaStatements(const QString &inboxId, const QString &now)
+{
+    QStringList statements = v5SchemaStatements(inboxId, now);
+    statements.removeAll(QStringLiteral("PRAGMA user_version=5"));
+    statements.append(QStringLiteral("ALTER TABLE lists ADD COLUMN icon TEXT NOT NULL DEFAULT '' CHECK(length(icon)<=16)"));
+    statements.append(QStringLiteral("ALTER TABLE lists ADD COLUMN color TEXT NOT NULL DEFAULT ''"));
+    statements.append(QStringLiteral("ALTER TABLE lists ADD COLUMN archived_at_utc_ms INTEGER NOT NULL DEFAULT 0"));
+    statements.append(QStringLiteral("CREATE TRIGGER prevent_inbox_archive BEFORE UPDATE OF archived_at_utc_ms ON lists "
+                                     "WHEN OLD.is_inbox=1 AND NEW.archived_at_utc_ms<>0 BEGIN SELECT RAISE(ABORT,'inbox is permanent'); END"));
+    statements.append(QStringLiteral("ALTER TABLE folders ADD COLUMN icon TEXT NOT NULL DEFAULT '' CHECK(length(icon)<=16)"));
+    statements.append(QStringLiteral("PRAGMA user_version=7"));
+    return statements;
+}
 QString activeTask(const TaskStore &store, const QString &except = QString())
 {
     for (const Entity &task : store.entities()) if (task.id != except && task.status == TaskStatus::Active) return task.id;
     return QString();
+}
+QString nextOccurrence(const TaskStore &store, const QString &sourceId)
+{
+    const Entity source = store.entity(sourceId);
+    if (source.recurrenceSeriesId.isEmpty()) return QString();
+    for (const Entity &candidate : store.entities())
+        if (candidate.id != sourceId && candidate.recurrenceSeriesId == source.recurrenceSeriesId
+            && candidate.status == TaskStatus::Active && !candidate.deleted) return candidate.id;
+    return QString();
+}
+int reminderSignalCount(const QSignalSpy &spy, const QString &reminderId)
+{
+    int count = 0;
+    for (int i = 0; i < spy.size(); ++i)
+        if (spy.at(i).at(1).toString() == reminderId) ++count;
+    return count;
 }
 QJsonObject readMetadata(const QString &path, QVector<attachmentcodec::BackupFrame> *frames = nullptr)
 {
@@ -350,8 +381,11 @@ private slots:
     void cleanup();
     void freshSchemaNeverMigratesLegacy();
     void rejectsWrongIdentityAndFutureVersion();
-    void migratesV5ToV7Atomically();
-    void migratesV6ToV7Atomically();
+    void migratesV5ToV8Atomically();
+    void migratesV6ToV8Atomically();
+    void migratesV7ToV8Atomically();
+    void migratesV8ToV9AndRebuildsSeries();
+    void migratesV7AndV8PreserveVersionedData();
     void completeModelAndUuidCrud();
     void inboxAndOrganizationIntegrity();
     void entityKindAndParentConstraints();
@@ -367,6 +401,10 @@ private slots:
     void recurrenceMonthEndAndOccurrenceUnique();
     void recurrenceDailyWeeklyAndSafeUndo();
     void recurrenceUndoPreservesAssociatedData();
+    void recurrenceYearlyLeapDayAndMonthAnchor();
+    void recurrenceByDayIntervalHolidayAndUnknownYear();
+    void forgettingCurveCycleRestartAndBackup();
+    void continuousReminderDeliveryAckSnoozeAndCas();
     void staleStoreCannotUndoAssociatedOccurrence();
     void cloneCompletedRecurringTask();
     void multipleRemindersDeliveryRestartAndSnooze();
@@ -375,6 +413,8 @@ private slots:
     void allDayRecurrenceAndFlatBackup();
     void dateOnlyAndMidnightBackup_data();
     void dateOnlyAndMidnightBackup();
+    void allDayRangeValidationCodecAndBackup();
+    void allDayRangeShiftsAndRecurrence();
     void entityCodecAndBackupRoundTrip();
     void listAppearanceArchiveAndAtomicUpdate();
     void listUpdatesRejectStaleRevisions();
@@ -408,6 +448,14 @@ private slots:
     void backupRecurrenceUndoProtection();
     void outboxDoesNotAccumulateWhileLoggedOut();
     void appTimeZoneHelpers();
+    void listPinningOrderingAndCas();
+    void cloneListActiveTopologyAndData();
+    void cloneListPreserveResetAndRecurrence();
+    void cloneListAttachmentAtomicity();
+    void viewDefCrudCasTombstoneOutboxAndBackup();
+    void attachmentContentImportContracts();
+    void attachmentImportBytesTransactionsAndOpener();
+    void attachmentImageAndOfficeExtensionRegression();
 
 private:
     bool open();
@@ -448,8 +496,8 @@ void TaskTests::freshSchemaNeverMigratesLegacy()
     QString error;
     QVERIFY2(Database::instance().open(&error), qPrintable(error));
     QCOMPARE(Database::instance().path(), dbPath());
-    QCOMPARE(Database::schemaVersion(), 7);
-    QCOMPARE(scalar(QStringLiteral("PRAGMA user_version")).toInt(), 7);
+    QCOMPARE(Database::schemaVersion(), 9);
+    QCOMPARE(scalar(QStringLiteral("PRAGMA user_version")).toInt(), 9);
     QCOMPARE(scalar(QStringLiteral("PRAGMA application_id")).toInt(), Database::applicationId());
     QCOMPARE(scalar(QStringLiteral("SELECT COUNT(*) FROM entities")).toInt(), 0);
     QCOMPARE(inspect(legacy, QStringLiteral("SELECT title FROM notes")).toString(), QStringLiteral("旧数据"));
@@ -470,6 +518,9 @@ void TaskTests::freshSchemaNeverMigratesLegacy()
                                                           << QStringLiteral("description") << QStringLiteral("workspace_id")), 0);
     QCOMPARE(columnMatchCount(entityColumns, QStringList() << QStringLiteral("kind") << QStringLiteral("body_markdown")
                                                           << QStringLiteral("sort_order") << QStringLiteral("pinned_at_utc_ms")), 4);
+    // v8：全天结束日期是可空列，旧行为 NULL 即单日全天。
+    QCOMPARE(columnMatchCount(entityColumns, QStringList() << QStringLiteral("all_day_date") << QStringLiteral("all_day_end_date")), 2);
+    QCOMPARE(columnMatchCount(entityColumns, QStringList() << QStringLiteral("all_day_end_date"), true), 0);
     QCOMPARE(columnMatchCount(folderColumns, QStringList() << QStringLiteral("parent_id")), 0);
     QCOMPARE(columnMatchCount(listColumns, QStringList() << QStringLiteral("kind")), 1);
     const QStringList listAppearance = QStringList() << QStringLiteral("icon") << QStringLiteral("color")
@@ -574,17 +625,17 @@ void TaskTests::rejectsWrongIdentityAndFutureVersion()
     QCOMPARE(inspect(v4, QStringLiteral("PRAGMA user_version")).toInt(), 4);
     QCOMPARE(inspect(v4, QStringLiteral("SELECT id FROM tasks")).toString(), QStringLiteral("legacy"));
     const QString future = m_directory->filePath(QStringLiteral("future.db"));
-    QVERIFY(seed(future, {QStringLiteral("CREATE TABLE future_data(id TEXT)"), QStringLiteral("PRAGMA user_version=8"),
+    QVERIFY(seed(future, {QStringLiteral("CREATE TABLE future_data(id TEXT)"), QStringLiteral("PRAGMA user_version=10"),
                           QStringLiteral("PRAGMA application_id=%1").arg(Database::applicationId())}));
     QVERIFY(!Database::instance().openAt(future, &error));
-    QVERIFY(error.contains(QStringLiteral("v7")));
-    QCOMPARE(inspect(future, QStringLiteral("PRAGMA user_version")).toInt(), 8);
+    QVERIFY(error.contains(QStringLiteral("v9")));
+    QCOMPARE(inspect(future, QStringLiteral("PRAGMA user_version")).toInt(), 10);
     QVERIFY(!Database::instance().openAt(QString(), &error));
     QVERIFY(open());
 }
 
-// 真实 v5 库升级 v7：字段默认、其他数据保留、失败回滚。
-void TaskTests::migratesV5ToV7Atomically()
+// 真实 v5 库逐级升级 v8：字段默认、其他数据保留、失败回滚。
+void TaskTests::migratesV5ToV8Atomically()
 {
     const QString inboxId = newUuid();
     const QString folder = newUuid(), list = newUuid(), section = newUuid();
@@ -596,8 +647,8 @@ void TaskTests::migratesV5ToV7Atomically()
     statements.append(QStringLiteral("INSERT INTO lists(id,folder_id,kind,name,is_inbox,sort_order,created_at_utc_ms,updated_at_utc_ms) "
                                      "VALUES('%1','%2','task','v5 清单',0,0,%3,%3)").arg(list, folder).arg(now));
     statements.append(QStringLiteral("INSERT INTO sections(id,list_id,name,created_at_utc_ms,updated_at_utc_ms) VALUES('%1','%2','v5 分区',%3,%3)").arg(section, list).arg(now));
-    statements.append(QStringLiteral("INSERT INTO entities(id,kind,title,list_id,section_id,folder_id,status,due_at_utc_ms,created_at_utc_ms,updated_at_utc_ms) "
-                                     "VALUES('%1','task','v5 活动','%2','%3','%4','active',%5,%6,%6)").arg(active, list, section, folder).arg(now + 60000).arg(now));
+    statements.append(QStringLiteral("INSERT INTO entities(id,kind,title,list_id,section_id,folder_id,status,due_at_utc_ms,all_day_date,created_at_utc_ms,updated_at_utc_ms) "
+                                     "VALUES('%1','task','v5 活动','%2','%3','%4','active',%5,'2026-01-31',%6,%6)").arg(active, list, section, folder).arg(now + 60000).arg(now));
     statements.append(QStringLiteral("INSERT INTO entities(id,kind,title,list_id,status,completed_at_utc_ms,created_at_utc_ms,updated_at_utc_ms) "
                                      "VALUES('%1','task','v5 完成','%2','completed',%3,%4,%4)").arg(done, list).arg(completedAt).arg(now));
     statements.append(QStringLiteral("INSERT INTO entities(id,kind,title,list_id,status,deleted_at_utc_ms,created_at_utc_ms,updated_at_utc_ms) "
@@ -609,7 +660,8 @@ void TaskTests::migratesV5ToV7Atomically()
     QVERIFY(seed(v5, statements));
     QString error;
     QVERIFY2(Database::instance().openAt(v5, &error), qPrintable(error));   // 打开即迁移
-    QCOMPARE(inspect(v5, QStringLiteral("PRAGMA user_version")).toInt(), 7);
+    QCOMPARE(inspect(v5, QStringLiteral("PRAGMA user_version")).toInt(), 9);
+    QCOMPARE(columnMatchCount(tableInfoAt(v5, QStringLiteral("entities")), QStringList() << QStringLiteral("all_day_end_date")), 1);
     QCOMPARE(columnMatchCount(tableInfoAt(v5, QStringLiteral("lists")),
                               QStringList() << QStringLiteral("icon") << QStringLiteral("color")
                                             << QStringLiteral("archived_at_utc_ms")), 3);
@@ -619,9 +671,12 @@ void TaskTests::migratesV5ToV7Atomically()
     QCOMPARE(inspect(v5, QStringLiteral("SELECT color FROM lists")).toString(), QString());
     QCOMPARE(inspect(v5, QStringLiteral("SELECT archived_at_utc_ms FROM lists")).toLongLong(), qint64(0));
     QCOMPARE(inspect(v5, QStringLiteral("SELECT COUNT(*) FROM sqlite_master WHERE type='trigger' AND name='prevent_inbox_archive'")).toInt(), 1);
+    QCOMPARE(inspect(v5, QStringLiteral("SELECT COUNT(*) FROM entities WHERE all_day_end_date IS NULL")).toInt(), 4);   // 旧行自然 NULL
     TaskStore store(Database::instance().connection()); QVERIFY2(store.load(), qPrintable(store.lastError()));
     QCOMPARE(store.lists().size(), 2); QCOMPARE(store.entities().size(), 4);
     QCOMPARE(store.entity(active).title, QStringLiteral("v5 活动"));
+    QCOMPARE(store.entity(active).allDayDate, QDate(2026, 1, 31));
+    QVERIFY(!store.entity(active).allDayEndDate.isValid());                 // v5 的全天任务迁移后仍是单日
     QCOMPARE(store.entity(active).reminders.size(), 1);
     QCOMPARE(store.entity(done).status, TaskStatus::Completed);
     QVERIFY(store.entity(trashed).deleted);
@@ -657,8 +712,8 @@ void TaskTests::migratesV5ToV7Atomically()
     QVERIFY(!Database::instance().isOpen());
 }
 
-// 真实 v6 库升级 v7：folders 补 icon、lists 外观与既有数据保留、失败回滚。
-void TaskTests::migratesV6ToV7Atomically()
+// 真实 v6 库逐级升级 v8：folders 补 icon、lists 外观与既有数据保留、失败回滚。
+void TaskTests::migratesV6ToV8Atomically()
 {
     const QString inboxId = newUuid();
     const QString folder = newUuid(), list = newUuid();
@@ -678,7 +733,8 @@ void TaskTests::migratesV6ToV7Atomically()
     QVERIFY(seed(v6, statements));
     QString error;
     QVERIFY2(Database::instance().openAt(v6, &error), qPrintable(error));   // 打开即迁移
-    QCOMPARE(inspect(v6, QStringLiteral("PRAGMA user_version")).toInt(), 7);
+    QCOMPARE(inspect(v6, QStringLiteral("PRAGMA user_version")).toInt(), 9);
+    QCOMPARE(columnMatchCount(tableInfoAt(v6, QStringLiteral("entities")), QStringList() << QStringLiteral("all_day_end_date")), 1);
     QCOMPARE(columnMatchCount(tableInfoAt(v6, QStringLiteral("folders")), QStringList() << QStringLiteral("icon")), 1);
     QCOMPARE(inspect(v6, QStringLiteral("SELECT icon FROM folders WHERE id='%1'").arg(folder)).toString(), QString());
     QCOMPARE(inspect(v6, QStringLiteral("SELECT icon FROM lists WHERE id='%1'").arg(list)).toString(), QStringLiteral("🏠"));
@@ -702,6 +758,68 @@ void TaskTests::migratesV6ToV7Atomically()
     QVERIFY(!Database::instance().openAt(broken, &error));
     QVERIFY(!error.isEmpty());
     QCOMPARE(inspect(broken, QStringLiteral("PRAGMA user_version")).toInt(), 6);
+    QVERIFY(!Database::instance().isOpen());
+}
+
+// 真实 v7 库升级 v8：entities 补可空的 all_day_end_date，旧行 NULL、其余数据保留；升级后写入的
+// 全天范围在关闭重开、备份导出再导入后都还在；迁移失败整体回滚。
+void TaskTests::migratesV7ToV8Atomically()
+{
+    const QString inboxId = newUuid();
+    const QString allDay = newUuid(), note = newUuid();
+    const qint64 now = 1770000000000LL;
+    const QString v7 = m_directory->filePath(QStringLiteral("v7.db"));
+    QStringList statements = v7SchemaStatements(inboxId, QString::number(now));
+    statements.append(QStringLiteral("INSERT INTO entities(id,kind,title,list_id,all_day_date,created_at_utc_ms,updated_at_utc_ms) "
+                                     "VALUES('%1','task','v7 单日全天','%2','2026-01-31',%3,%3)").arg(allDay, inboxId).arg(now));
+    statements.append(QStringLiteral("INSERT INTO entities(id,kind,title,list_id,created_at_utc_ms,updated_at_utc_ms) "
+                                     "VALUES('%1','note','v7 笔记','%2',%3,%3)").arg(note, inboxId).arg(now));
+    QVERIFY(seed(v7, statements));
+    QString error;
+    QVERIFY2(Database::instance().openAt(v7, &error), qPrintable(error));   // 打开即迁移
+    QCOMPARE(inspect(v7, QStringLiteral("PRAGMA user_version")).toInt(), 9);
+    QCOMPARE(Database::schemaVersion(), 9);
+    const QList<QVariantMap> columns = tableInfo(QStringLiteral("entities"));
+    QCOMPARE(columnMatchCount(columns, QStringList() << QStringLiteral("all_day_date") << QStringLiteral("all_day_end_date")), 2);
+    QCOMPARE(columnMatchCount(columns, QStringList() << QStringLiteral("all_day_end_date"), true), 0);   // 可空
+    QCOMPARE(inspect(v7, QStringLiteral("SELECT COUNT(*) FROM entities WHERE all_day_end_date IS NULL")).toInt(), 2);
+    QCOMPARE(inspect(v7, QStringLiteral("SELECT all_day_date FROM entities WHERE id='%1'").arg(allDay)).toString(), QStringLiteral("2026-01-31"));
+    {
+        TaskStore store(Database::instance().connection()); QVERIFY2(store.load(), qPrintable(store.lastError()));
+        QCOMPARE(store.entities().size(), 2);
+        QCOMPARE(store.entity(allDay).allDayDate, QDate(2026, 1, 31));
+        QVERIFY(!store.entity(allDay).allDayEndDate.isValid());              // 旧行自然是单日全天
+        QCOMPARE(store.entity(note).kind, EntityKind::Note);
+        Entity value = store.entity(allDay); value.allDayEndDate = QDate(2026, 2, 3);
+        QVERIFY2(store.saveTask(value), qPrintable(store.lastError()));      // 升级后的库可以写入范围
+    }
+    Database::instance().close();
+    QVERIFY2(Database::instance().openAt(v7, &error), qPrintable(error));    // 已是 v9：直接打开，不再迁移
+    QCOMPARE(inspect(v7, QStringLiteral("PRAGMA user_version")).toInt(), 9);
+    {
+        TaskStore reloaded(Database::instance().connection()); QVERIFY2(reloaded.load(), qPrintable(reloaded.lastError()));
+        QCOMPARE(reloaded.entity(allDay).allDayDate, QDate(2026, 1, 31));
+        QCOMPARE(reloaded.entity(allDay).allDayEndDate, QDate(2026, 2, 3));  // 关闭重开后仍在
+        QVERIFY2(reloaded.exportBackup(backupPath()), qPrintable(reloaded.lastError()));
+        QVERIFY(reloaded.trashTask(allDay));
+        QVERIFY2(reloaded.importBackup(backupPath()), qPrintable(reloaded.lastError()));
+        QVERIFY(!reloaded.entity(allDay).deleted);
+        QCOMPARE(reloaded.entity(allDay).allDayEndDate, QDate(2026, 2, 3));  // 备份恢复后仍在
+    }
+    Database::instance().close();
+
+    // 迁移失败整体回滚：畸形 v7（entities 已带 all_day_end_date 列），ALTER 重复列失败。
+    const QString broken = m_directory->filePath(QStringLiteral("broken-v7.db"));
+    QStringList rebuilt;
+    rebuilt.append(QStringLiteral("CREATE TABLE entities(id TEXT PRIMARY KEY,all_day_end_date TEXT)"));
+    rebuilt.append(QStringLiteral("CREATE TABLE local_meta(key TEXT PRIMARY KEY,value TEXT NOT NULL)"));
+    rebuilt.append(QStringLiteral("INSERT INTO local_meta VALUES('inbox_list_id','%1')").arg(inboxId));
+    rebuilt.append(QStringLiteral("PRAGMA user_version=7"));
+    rebuilt.append(QStringLiteral("PRAGMA application_id=%1").arg(Database::applicationId()));
+    QVERIFY(seed(broken, rebuilt));
+    QVERIFY(!Database::instance().openAt(broken, &error));
+    QVERIFY(error.contains(QStringLiteral("v7→v8")));
+    QCOMPARE(inspect(broken, QStringLiteral("PRAGMA user_version")).toInt(), 7);
     QVERIFY(!Database::instance().isOpen());
 }
 
@@ -1644,6 +1762,224 @@ void TaskTests::attachmentsShaStateAndTransactions()
     QCOMPARE(scalar(QStringLiteral("SELECT COUNT(*) FROM attachments")).toInt(), 0);
 }
 
+void TaskTests::attachmentContentImportContracts()
+{
+    QVERIFY(open()); TaskStore store(Database::instance().connection()); QVERIFY(store.load());
+    const QString id = store.createTask(QStringLiteral("Web 附件导入")); QVERIFY(!id.isEmpty());
+    const qint64 initialRevision = scalar(QStringLiteral("SELECT revision FROM entities WHERE id='%1'").arg(id)).toLongLong();
+    const QByteArray pkBytes = QByteArray("PK\x03\x04", 4) + QByteArray("synthetic-office-payload", 24);
+    struct OfficeCase { const char *ext; const char *mime; };
+    const QList<OfficeCase> office = {
+        {"xlsx", "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"},
+        {"xlsm", "application/vnd.ms-excel.sheet.macroenabled.12"},
+        {"xlsb", "application/vnd.ms-excel.sheet.binary.macroenabled.12"},
+        {"xltx", "application/vnd.openxmlformats-officedocument.spreadsheetml.template"},
+        {"xltm", "application/vnd.ms-excel.template.macroenabled.12"},
+        {"docx", "application/vnd.openxmlformats-officedocument.wordprocessingml.document"},
+        {"docm", "application/vnd.ms-word.document.macroenabled.12"},
+        {"dotx", "application/vnd.openxmlformats-officedocument.wordprocessingml.template"},
+        {"dotm", "application/vnd.ms-word.template.macroenabled.12"},
+        {"pptx", "application/vnd.openxmlformats-officedocument.presentationml.presentation"},
+        {"pptm", "application/vnd.ms-powerpoint.presentation.macroenabled.12"},
+        {"potx", "application/vnd.openxmlformats-officedocument.presentationml.template"},
+        {"potm", "application/vnd.ms-powerpoint.template.macroenabled.12"}
+    };
+    int expectedOrder = 0;
+    for (const OfficeCase &entry : office) {
+        const QString extension = QString::fromLatin1(entry.ext);
+        const QString name = QStringLiteral("季度报表.") + extension;
+        const Attachment row = store.importAttachmentBytes(id, name, pkBytes);
+        QVERIFY2(!row.id.isEmpty(), qPrintable(store.lastError()));
+        QCOMPARE(row.originalName, name);
+        QVERIFY2(row.relativePath.endsWith(QStringLiteral("_") + extension), qPrintable(row.relativePath));
+        QVERIFY(!row.relativePath.contains(QLatin1Char('/')));
+        QCOMPARE(row.mime, QString::fromLatin1(entry.mime));
+        QVERIFY(!row.mime.contains(QStringLiteral("macroEnabled"))); // 列表只允许小写 MIME
+        QCOMPARE(row.isImage, false);
+        QCOMPARE(row.size, qint64(pkBytes.size()));
+        QCOMPARE(row.sha256, AttachmentStore::sha256(pkBytes));
+        QCOMPARE(row.sortOrder, expectedOrder++);
+        QCOMPARE(row.localState, AttachmentFileState::Available);
+        QCOMPARE(readBytes(attachmentPath(row.relativePath)), pkBytes);
+        QVERIFY(QFile::exists(attachmentPath(row.relativePath)));
+    }
+    QCOMPARE(scalar(QStringLiteral("SELECT revision FROM entities WHERE id='%1'").arg(id)).toLongLong(),
+             initialRevision + office.size());
+
+    const Attachment archive = store.importAttachmentBytes(id, QStringLiteral("原始压缩包.zip"), pkBytes);
+    QVERIFY2(!archive.id.isEmpty(), qPrintable(store.lastError()));
+    QVERIFY(archive.relativePath.endsWith(QStringLiteral("_zip")));
+    QCOMPARE(archive.mime, QStringLiteral("application/zip"));
+    QCOMPARE(archive.isImage, false);
+
+    const QString unicodeName = QStringLiteral("会议纪要-中文 文件.md");
+    const QByteArray markdown = QStringLiteral("# 你好\n内容").toUtf8();
+    const Attachment unicode = store.importAttachmentBytes(id, unicodeName, markdown);
+    QVERIFY2(!unicode.id.isEmpty(), qPrintable(store.lastError()));
+    QCOMPARE(unicode.originalName, unicodeName);
+    QVERIFY(unicode.relativePath.endsWith(QStringLiteral("_md")));
+    QCOMPARE(unicode.mime, QStringLiteral("text/markdown"));
+    QCOMPARE(readBytes(attachmentPath(unicode.relativePath)), markdown);
+
+    const int dbBefore = scalar(QStringLiteral("SELECT COUNT(*) FROM attachments")).toInt();
+    const int filesBefore = attachmentFileCount();
+    const qint64 revisionBefore = scalar(QStringLiteral("SELECT revision FROM entities WHERE id='%1'").arg(id)).toLongLong();
+    const QStringList badNames = {
+        QString(), QStringLiteral("."), QStringLiteral(".."),
+        QStringLiteral("a/b.txt"), QStringLiteral("a\\b.txt"),
+        QStringLiteral("a") + QChar(QChar::Null) + QStringLiteral("b.txt"),
+        QStringLiteral("a\nb.txt"), QStringLiteral("a\rb.txt"), QStringLiteral("   "),
+        QString(513, QLatin1Char('a')) + QStringLiteral(".txt")
+    };
+    for (const QString &badName : badNames) {
+        const Attachment rejected = store.importAttachmentBytes(id, badName, QByteArray("data"));
+        QVERIFY2(rejected.id.isEmpty(), qPrintable(badName));
+        QVERIFY(!store.lastError().isEmpty());
+        QCOMPARE(scalar(QStringLiteral("SELECT COUNT(*) FROM attachments")).toInt(), dbBefore);
+        QCOMPARE(attachmentFileCount(), filesBefore);
+        QCOMPARE(scalar(QStringLiteral("SELECT revision FROM entities WHERE id='%1'").arg(id)).toLongLong(), revisionBefore);
+    }
+    const QString boundaryName = QString(508, QLatin1Char('a')) + QStringLiteral(".txt");
+    QCOMPARE(boundaryName.size(), 512);
+    const Attachment boundary = store.importAttachmentBytes(id, boundaryName, QByteArray("max-name"));
+    QVERIFY2(!boundary.id.isEmpty(), qPrintable(store.lastError()));
+    QVERIFY(boundary.relativePath.endsWith(QStringLiteral("_txt")));
+
+    const int sizeDbBefore = scalar(QStringLiteral("SELECT COUNT(*) FROM attachments")).toInt();
+    const int sizeFilesBefore = attachmentFileCount();
+    const qint64 sizeRevisionBefore = scalar(QStringLiteral("SELECT revision FROM entities WHERE id='%1'").arg(id)).toLongLong();
+    const Attachment empty = store.importAttachmentBytes(id, QStringLiteral("空.txt"), QByteArray());
+    QVERIFY(empty.id.isEmpty()); QVERIFY(!store.lastError().isEmpty());
+    const QByteArray overLimit(static_cast<int>(attachmentcodec::kMaximumAttachmentBytes + 1), 'x');
+    const Attachment tooLarge = store.importAttachmentBytes(id, QStringLiteral("过大.txt"), overLimit);
+    QVERIFY(tooLarge.id.isEmpty()); QVERIFY(!store.lastError().isEmpty());
+    QCOMPARE(scalar(QStringLiteral("SELECT COUNT(*) FROM attachments")).toInt(), sizeDbBefore);
+    QCOMPARE(attachmentFileCount(), sizeFilesBefore);
+    QCOMPARE(scalar(QStringLiteral("SELECT revision FROM entities WHERE id='%1'").arg(id)).toLongLong(), sizeRevisionBefore);
+    const QByteArray maxBytes(static_cast<int>(attachmentcodec::kMaximumAttachmentBytes), 'x');
+    const Attachment exact = store.importAttachmentBytes(id, QStringLiteral("上限.bin"), maxBytes);
+    QVERIFY2(!exact.id.isEmpty(), qPrintable(store.lastError()));
+    QCOMPARE(exact.size, attachmentcodec::kMaximumAttachmentBytes);
+    QCOMPARE(exact.sha256, AttachmentStore::sha256(maxBytes));
+    QVERIFY(exact.relativePath.endsWith(QStringLiteral("_bin")));
+    QCOMPARE(exact.mime, QStringLiteral("application/octet-stream"));
+    QCOMPARE(scalar(QStringLiteral("SELECT size FROM attachments WHERE id='%1'").arg(exact.id)).toLongLong(),
+             attachmentcodec::kMaximumAttachmentBytes);
+}
+
+void TaskTests::attachmentImportBytesTransactionsAndOpener()
+{
+    QVERIFY(open()); TaskStore store(Database::instance().connection()); QVERIFY(store.load());
+    const QString id = store.createTask(QStringLiteral("附件事务")); QVERIFY(!id.isEmpty());
+    const QByteArray xlsxBytes = QByteArray("PK\x03\x04", 4) + QByteArray("xlsx-payload");
+    const qint64 revisionBefore = scalar(QStringLiteral("SELECT revision FROM entities WHERE id='%1'").arg(id)).toLongLong();
+    const Attachment xlsx = store.importAttachmentBytes(id, QStringLiteral("报表.xlsx"), xlsxBytes);
+    QVERIFY2(!xlsx.id.isEmpty(), qPrintable(store.lastError()));
+    QCOMPARE(scalar(QStringLiteral("SELECT revision FROM entities WHERE id='%1'").arg(id)).toLongLong(), revisionBefore + 1);
+    const Attachment xlsm = store.importAttachmentBytes(id, QStringLiteral("宏报表.xlsm"), xlsxBytes);
+    QVERIFY2(!xlsm.id.isEmpty(), qPrintable(store.lastError()));
+
+    QStringList openedPaths;
+    store.setAttachmentOpener([&openedPaths](const QString &path) { openedPaths.append(path); return true; });
+    QVERIFY(store.openAttachment(xlsx.id));
+    QCOMPARE(openedPaths.size(), 1);
+    QCOMPARE(openedPaths.first(), store.attachmentFilePath(xlsx));
+    QCOMPARE(openedPaths.first(), attachmentPath(xlsx.relativePath));
+    QVERIFY(QFileInfo(openedPaths.first()).fileName().endsWith(QStringLiteral("_xlsx")));
+    QCOMPARE(readBytes(openedPaths.first()), xlsxBytes);
+    QVERIFY(store.openAttachment(xlsm.id));
+    QCOMPARE(openedPaths.size(), 2);
+    QCOMPARE(openedPaths.last(), attachmentPath(xlsm.relativePath));
+    QVERIFY(QFileInfo(openedPaths.last()).fileName().endsWith(QStringLiteral("_xlsm")));
+    QCOMPARE(readBytes(openedPaths.last()), xlsxBytes);
+
+    // readContent 的大小/SHA 校验必须先于 opener：同长度篡改不能触发打开。
+    QByteArray tampered = xlsxBytes;
+    tampered[0] = 'X';
+    QVERIFY(writeBytes(attachmentPath(xlsx.relativePath), tampered));
+    QVERIFY(!store.openAttachment(xlsx.id));
+    QCOMPARE(openedPaths.size(), 2);
+    QCOMPARE(store.attachments(id).at(0).localState, AttachmentFileState::Corrupt);
+    QVERIFY(writeBytes(attachmentPath(xlsx.relativePath), xlsxBytes));
+    QVERIFY(store.refreshAttachmentState(xlsx.id));
+    QCOMPARE(store.attachments(id).at(0).localState, AttachmentFileState::Available);
+
+    // 数据库事务失败回滚后不遗留本次写入的受管文件。
+    QVERIFY(execute(QStringLiteral("CREATE TRIGGER reject_attachment BEFORE INSERT ON attachments BEGIN SELECT RAISE(ABORT,'insert failure'); END")));
+    const int filesBefore = attachmentFileCount();
+    const int dbBefore = scalar(QStringLiteral("SELECT COUNT(*) FROM attachments")).toInt();
+    const qint64 revisionBeforeFailure = scalar(QStringLiteral("SELECT revision FROM entities WHERE id='%1'").arg(id)).toLongLong();
+    const Attachment failed = store.importAttachmentBytes(id, QStringLiteral("回滚.xlsx"), xlsxBytes);
+    QVERIFY(failed.id.isEmpty());
+    QVERIFY(!store.lastError().isEmpty());
+    QCOMPARE(attachmentFileCount(), filesBefore);
+    QCOMPARE(scalar(QStringLiteral("SELECT COUNT(*) FROM attachments")).toInt(), dbBefore);
+    QCOMPARE(scalar(QStringLiteral("SELECT revision FROM entities WHERE id='%1'").arg(id)).toLongLong(), revisionBeforeFailure);
+    QVERIFY(execute(QStringLiteral("DROP TRIGGER reject_attachment")));
+
+    // 已完成任务与笔记允许；回收站和归档清单拒绝且零写入。
+    QVERIFY(store.setCompleted(id, true));
+    const Attachment completedAttachment = store.importAttachmentBytes(id, QStringLiteral("完成.txt"), QByteArray("done"));
+    QVERIFY2(!completedAttachment.id.isEmpty(), qPrintable(store.lastError()));
+    const QString noteId = store.createNote(QStringLiteral("笔记附件"));
+    QVERIFY(!noteId.isEmpty());
+    const Attachment noteAttachment = store.importAttachmentBytes(noteId, QStringLiteral("笔记.txt"), QByteArray("note"));
+    QVERIFY2(!noteAttachment.id.isEmpty(), qPrintable(store.lastError()));
+
+    QVERIFY(store.trashTask(id));
+    const int trashFiles = attachmentFileCount();
+    const int trashDb = scalar(QStringLiteral("SELECT COUNT(*) FROM attachments")).toInt();
+    const qint64 trashRevision = scalar(QStringLiteral("SELECT revision FROM entities WHERE id='%1'").arg(id)).toLongLong();
+    const Attachment trashed = store.importAttachmentBytes(id, QStringLiteral("回收站.txt"), QByteArray("trash"));
+    QVERIFY(trashed.id.isEmpty());
+    QVERIFY(!store.lastError().isEmpty());
+    QCOMPARE(attachmentFileCount(), trashFiles);
+    QCOMPARE(scalar(QStringLiteral("SELECT COUNT(*) FROM attachments")).toInt(), trashDb);
+    QCOMPARE(scalar(QStringLiteral("SELECT revision FROM entities WHERE id='%1'").arg(id)).toLongLong(), trashRevision);
+    QVERIFY(store.restoreTask(id));
+
+    const QString archivedList = store.createList(QStringLiteral("归档清单"));
+    QVERIFY(!archivedList.isEmpty());
+    const QString archivedTask = store.createTask(QStringLiteral("归档任务"), archivedList);
+    QVERIFY(!archivedTask.isEmpty());
+    QVERIFY(store.setListArchived(archivedList, true));
+    const qint64 archivedRevision = scalar(QStringLiteral("SELECT revision FROM entities WHERE id='%1'").arg(archivedTask)).toLongLong();
+    const Attachment archived = store.importAttachmentBytes(archivedTask, QStringLiteral("归档.txt"), QByteArray("archived"));
+    QVERIFY(archived.id.isEmpty());
+    QVERIFY(!store.lastError().isEmpty());
+    QCOMPARE(attachmentFileCount(), trashFiles);
+    QCOMPARE(scalar(QStringLiteral("SELECT COUNT(*) FROM attachments")).toInt(), trashDb);
+    QCOMPARE(scalar(QStringLiteral("SELECT revision FROM entities WHERE id='%1'").arg(archivedTask)).toLongLong(), archivedRevision);
+}
+
+void TaskTests::attachmentImageAndOfficeExtensionRegression()
+{
+    QVERIFY(open()); TaskStore store(Database::instance().connection()); QVERIFY(store.load());
+    const QString id = store.createTask(QStringLiteral("扩展名回归")); QVERIFY(!id.isEmpty());
+    const QByteArray pkXlsx = QByteArray("PK\x03\x04", 4) + QByteArray("ooxml-payload");
+    const Attachment office = store.importAttachmentBytes(id, QStringLiteral("带PK表头.xlsx"), pkXlsx);
+    QVERIFY2(!office.id.isEmpty(), qPrintable(store.lastError()));
+    QVERIFY(office.relativePath.endsWith(QStringLiteral("_xlsx")));
+    QCOMPARE(office.mime, QStringLiteral("application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"));
+    QVERIFY(!office.isImage);
+
+    const QByteArray png = pngBytes();
+    QVERIFY(!png.isEmpty());
+    const Attachment noSuffix = store.importAttachmentBytes(id, QStringLiteral("无后缀图片"), png);
+    QVERIFY2(!noSuffix.id.isEmpty(), qPrintable(store.lastError()));
+    QVERIFY(noSuffix.isImage);
+    QCOMPARE(noSuffix.mime, QStringLiteral("image/png"));
+    QVERIFY2(noSuffix.relativePath.endsWith(QStringLiteral("_png")), qPrintable(noSuffix.relativePath));
+    QCOMPARE(readBytes(attachmentPath(noSuffix.relativePath)), png);
+
+    const Attachment wrongSuffix = store.importAttachmentBytes(id, QStringLiteral("误命名.xlsx"), png);
+    QVERIFY2(!wrongSuffix.id.isEmpty(), qPrintable(store.lastError()));
+    QVERIFY(wrongSuffix.isImage);
+    QCOMPARE(wrongSuffix.mime, QStringLiteral("image/png"));
+    QVERIFY2(wrongSuffix.relativePath.endsWith(QStringLiteral("_png")), qPrintable(wrongSuffix.relativePath));
+    QCOMPARE(readBytes(attachmentPath(wrongSuffix.relativePath)), png);
+}
+
 void TaskTests::desktopNotesAreDeviceIndependent()
 {
     QVERIFY(open()); TaskStore store(Database::instance().connection()); QVERIFY(store.load());
@@ -1736,7 +2072,7 @@ void TaskTests::dateOnlyAndMidnightBackup()
     const QList<QVariantList> before = queryRows(QStringLiteral("SELECT * FROM entities ORDER BY id"));
     QVERIFY2(store.exportBackup(backupPath()), qPrintable(store.lastError()));
     const QJsonObject root = readMetadata(backupPath());
-    QCOMPARE(root.value(QStringLiteral("version")).toInt(), 4);
+    QCOMPARE(root.value(QStringLiteral("version")).toInt(), 5);
     const QJsonArray entities = root.value(QStringLiteral("entities")).toArray();
     QCOMPARE(entities.size(), 1);
     const QJsonObject exported = entities.first().toObject();
@@ -1752,7 +2088,188 @@ void TaskTests::dateOnlyAndMidnightBackup()
     QCOMPARE(store.entity(id).allDayDate, allDayDate);
     QCOMPARE(store.entity(id).startAt, startAt);
     QCOMPARE(store.entity(id).dueAt, dueAt);
-    QCOMPARE(scalar(QStringLiteral("PRAGMA user_version")).toInt(), 7);
+    QCOMPARE(scalar(QStringLiteral("PRAGMA user_version")).toInt(), 9);
+}
+
+// 全天范围：validate 规则、EntityCodec 读写（含没有该键的旧备份）、真正落库、关闭重开、备份导出再导入。
+void TaskTests::allDayRangeValidationCodecAndBackup()
+{
+    QString error;
+    const QDate start(2026, 12, 27), end(2026, 12, 30);
+    Entity task; task.id = newUuid(); task.title = QStringLiteral("全天范围"); task.listId = newUuid();
+    task.createdAt = utc(2026, 12, 1); task.updatedAt = task.createdAt;
+    QVERIFY2(entitycodec::validate(task, &error), qPrintable(error));             // 没有日期也合法
+    task.allDayDate = start;
+    QVERIFY2(entitycodec::validate(task, &error), qPrintable(error));             // 只有开始 = 单日
+    task.allDayEndDate = start;
+    QVERIFY2(entitycodec::validate(task, &error), qPrintable(error));             // 结束等于开始合法
+    task.allDayEndDate = end;
+    QVERIFY2(entitycodec::validate(task, &error), qPrintable(error));
+    const auto rejected = [&](const Entity &value) {
+        const bool ok = entitycodec::validate(value, &error); return !ok && !error.isEmpty();
+    };
+    Entity bad = task; bad.allDayDate = QDate(); QVERIFY(rejected(bad));          // 结束必须有开始
+    bad = task; bad.allDayEndDate = start.addDays(-1); QVERIFY(rejected(bad));    // 结束不能早于开始
+    bad = task; bad.startAt = utc(2026, 12, 27); QVERIFY(rejected(bad));          // 范围与具体时刻互斥
+    bad = task; bad.dueAt = utc(2026, 12, 30); QVERIFY(rejected(bad));
+    bad = task; bad.allDayEndDate = QDate(); bad.dueAt = utc(2026, 12, 30);
+    QVERIFY2(entitycodec::validate(bad, &error), qPrintable(error));              // 旧式“单日全天 + 时刻”仍被容忍
+
+    const QJsonObject json = entitycodec::toJson(task);
+    QCOMPARE(json.value(QStringLiteral("allDayDate")).toString(), QStringLiteral("2026-12-27"));
+    QCOMPARE(json.value(QStringLiteral("allDayEndDate")).toString(), QStringLiteral("2026-12-30"));
+    Entity decoded;
+    QVERIFY2(entitycodec::fromJson(json, &decoded, &error), qPrintable(error));
+    QCOMPARE(decoded.allDayDate, start); QCOMPARE(decoded.allDayEndDate, end);
+    QJsonObject legacy = json; legacy.remove(QStringLiteral("allDayEndDate"));
+    QVERIFY2(entitycodec::fromJson(legacy, &decoded, &error), qPrintable(error));
+    QCOMPARE(decoded.allDayDate, start); QVERIFY(!decoded.allDayEndDate.isValid()); // 旧备份缺键 = 单日
+    const QJsonObject single = entitycodec::toJson(decoded);
+    QVERIFY(single.contains(QStringLiteral("allDayEndDate"))); QVERIFY(single.value(QStringLiteral("allDayEndDate")).isNull());
+    legacy.insert(QStringLiteral("allDayEndDate"), QJsonValue());
+    QVERIFY2(entitycodec::fromJson(legacy, &decoded, &error), qPrintable(error)); QVERIFY(!decoded.allDayEndDate.isValid());
+    for (const QJsonValue &invalid : {QJsonValue(20261230), QJsonValue(true), QJsonValue(QStringLiteral("2026-02-29")),
+                                      QJsonValue(QStringLiteral("2026-12-3")), QJsonValue(QStringLiteral(" 2026-12-30")),
+                                      QJsonValue(QJsonArray{QStringLiteral("2026-12-30")})}) {
+        QJsonObject broken = json; broken.insert(QStringLiteral("allDayEndDate"), invalid);
+        QVERIFY(!entitycodec::fromJson(broken, &decoded, &error)); QVERIFY(!error.isEmpty());
+    }
+
+    QVERIFY(open());
+    QString singleId, rangeId;
+    {                                                                           // Store 先于数据库连接析构
+        TaskStore store(Database::instance().connection()); QVERIFY(store.load());
+        singleId = store.createTask(QStringLiteral("单日"), QString(), QString(), QString(), start);
+        QVERIFY2(isUuid(singleId), qPrintable(store.lastError()));
+        QVERIFY(!store.entity(singleId).allDayEndDate.isValid());               // 缺省结束日期 = 单日
+        rangeId = store.createTask(QStringLiteral("范围"), QString(), QString(), QString(), start,
+                                    QDateTime(), QDateTime(), QDateTime(), QString(), end);
+        QVERIFY2(isUuid(rangeId), qPrintable(store.lastError()));
+        QCOMPARE(store.entity(rangeId).allDayDate, start); QCOMPARE(store.entity(rangeId).allDayEndDate, end);
+        QVERIFY(!store.entity(rangeId).startAt.isValid()); QVERIFY(!store.entity(rangeId).dueAt.isValid());
+        const auto revisions = store.entityRevisions();
+        Entity value = store.entity(rangeId); value.allDayDate = QDate();
+        QVERIFY(!store.saveTask(value)); QCOMPARE(store.lastError(), QStringLiteral("全天结束日期必须与开始日期一起设置"));
+        value = store.entity(rangeId); value.allDayEndDate = start.addDays(-1);
+        QVERIFY(!store.saveTask(value)); QCOMPARE(store.lastError(), QStringLiteral("全天结束日期不能早于开始日期"));
+        value = store.entity(rangeId); value.startAt = utc(2026, 12, 27);
+        QVERIFY(!store.saveTask(value)); QCOMPARE(store.lastError(), QStringLiteral("全天范围不能与具体时刻同时设置"));
+        QCOMPARE(store.entityRevisions(), revisions);                            // 被拒绝的保存不留半成品
+        value = store.entity(rangeId); value.allDayEndDate = QDate(); value.startAt = utc(2026, 12, 27);
+        QVERIFY(store.saveTask(value));                                         // 去掉范围后才能改成定时
+        value = store.entity(rangeId); value.startAt = QDateTime(); value.allDayEndDate = end;
+        QVERIFY2(store.saveTask(value), qPrintable(store.lastError()));
+        QCOMPARE(scalar(QStringLiteral("SELECT all_day_end_date FROM entities WHERE id='%1'").arg(rangeId)).toString(),
+                 QStringLiteral("2026-12-30"));                                 // 真正落库
+        // SQLite 的 NULL 读出来是类型为 QString 的空 QVariant，要用 isNull 而不是 isValid 判断。
+        QVERIFY(scalar(QStringLiteral("SELECT all_day_end_date FROM entities WHERE id='%1'").arg(singleId)).isNull());
+        bool logged = false;
+        for (const EntityEvent &event : store.events(rangeId))
+            if (event.field == QStringLiteral("allDayEndDate")) logged = true;
+        QVERIFY(logged);                                                        // 结束日期变化进入事件日志
+    }
+    Database::instance().close();
+    QVERIFY(open());                                                            // 关闭重开
+    {
+        TaskStore reloaded(Database::instance().connection()); QVERIFY2(reloaded.load(), qPrintable(reloaded.lastError()));
+        QCOMPARE(reloaded.entity(rangeId).allDayDate, start); QCOMPARE(reloaded.entity(rangeId).allDayEndDate, end);
+        QVERIFY(!reloaded.entity(singleId).allDayEndDate.isValid());
+        QVERIFY2(reloaded.exportBackup(backupPath()), qPrintable(reloaded.lastError()));
+        bool exportedRange = false, exportedSingle = false;
+        for (const QJsonValue &value : readMetadata(backupPath()).value(QStringLiteral("entities")).toArray()) {
+            const QJsonObject object = value.toObject();
+            if (object.value(QStringLiteral("id")).toString() == rangeId) {
+                exportedRange = true;
+                QCOMPARE(object.value(QStringLiteral("allDayEndDate")).toString(), QStringLiteral("2026-12-30"));
+            }
+            if (object.value(QStringLiteral("id")).toString() == singleId) {
+                exportedSingle = true; QVERIFY(object.value(QStringLiteral("allDayEndDate")).isNull());
+            }
+        }
+        QVERIFY(exportedRange && exportedSingle);
+        Entity cleared = reloaded.entity(rangeId); cleared.allDayEndDate = QDate(); QVERIFY(reloaded.saveTask(cleared));
+        QVERIFY(!reloaded.entity(rangeId).allDayEndDate.isValid());
+        QVERIFY2(reloaded.importBackup(backupPath()), qPrintable(reloaded.lastError()));   // 备份恢复
+        QCOMPARE(reloaded.entity(rangeId).allDayDate, start); QCOMPARE(reloaded.entity(rangeId).allDayEndDate, end);
+        QVERIFY(!reloaded.entity(singleId).allDayEndDate.isValid());
+    }
+}
+
+// 全天范围在顺延、跨时间分区拖放、子任务继承、副本、重复实例生成和类型转换往返中都保持天数；
+// 结束日期越过有效范围时整批拒绝，不静默退化成单日。
+void TaskTests::allDayRangeShiftsAndRecurrence()
+{
+    QVERIFY(open()); TaskStore store(Database::instance().connection()); QVERIFY(store.load());
+    const QDate today = toAppTime(appNow()).date(); QVERIFY(today.isValid());
+    const QString list = store.createList(QStringLiteral("全天范围"));
+    const auto createRange = [&](const QString &title, const QDate &start, const QDate &end) {
+        return store.createTask(title, list, QString(), QString(), start, QDateTime(), QDateTime(), QDateTime(), QString(), end);
+    };
+    const QString overdue = createRange(QStringLiteral("逾期范围"), today.addDays(-10), today.addDays(-7));
+    const QString drop = createRange(QStringLiteral("拖放范围"), today, today.addDays(2));
+    QVERIFY2(isUuid(overdue) && isUuid(drop), qPrintable(store.lastError()));
+    QVERIFY2(store.postponeOverdueTasks(QStringList{overdue}, today), qPrintable(store.lastError()));
+    QCOMPARE(store.entity(overdue).allDayDate, today);
+    QCOMPARE(store.entity(overdue).allDayEndDate, today.addDays(3));              // 仍是 4 天
+    const QDate tomorrow = today.addDays(1), dayAfter = today.addDays(2);
+    QVERIFY2(store.moveEntityForDrop(drop, QStringList{drop}, QStringLiteral("tomorrow"), tomorrow, false, false),
+             qPrintable(store.lastError()));
+    QCOMPARE(store.entity(drop).allDayDate, tomorrow); QCOMPARE(store.entity(drop).allDayEndDate, tomorrow.addDays(2));
+    QVERIFY2(store.moveEntityForDrop(drop, QStringList{drop}, QStringLiteral("next7days"), dayAfter, false, false),
+             qPrintable(store.lastError()));
+    QCOMPARE(store.entity(drop).allDayDate, dayAfter); QCOMPARE(store.entity(drop).allDayEndDate, dayAfter.addDays(2));
+    QVERIFY(store.load());
+    QCOMPARE(store.entity(drop).allDayEndDate, dayAfter.addDays(2));
+    QCOMPARE(store.entity(overdue).allDayEndDate, today.addDays(3));
+
+    const QString child = store.createSubtask(QStringLiteral("子任务"), overdue);   // 子任务继承整个范围
+    QVERIFY2(isUuid(child), qPrintable(store.lastError()));
+    QCOMPARE(store.entity(child).allDayDate, today); QCOMPARE(store.entity(child).allDayEndDate, today.addDays(3));
+    const QString clone = store.cloneTask(overdue);                                // 副本保留整个范围
+    QVERIFY2(isUuid(clone), qPrintable(store.lastError()));
+    QCOMPARE(store.entity(clone).allDayDate, today); QCOMPARE(store.entity(clone).allDayEndDate, today.addDays(3));
+
+    // 月末开始、跨 3 天的每月重复：完成后下一实例整体平移且保持天数，提醒随之平移。
+    const QString recurring = createRange(QStringLiteral("月末范围"), QDate(2026, 1, 30), QDate(2026, 2, 1));
+    QVERIFY2(isUuid(recurring), qPrintable(store.lastError()));
+    Entity value = store.entity(recurring);
+    value.recurrence = QStringLiteral("monthly"); value.reminderAt = utc(2026, 1, 29, 9);
+    QVERIFY2(store.saveTask(value), qPrintable(store.lastError()));
+    const int count = store.entities().size();
+    QVERIFY2(store.setCompleted(recurring, true), qPrintable(store.lastError()));
+    QCOMPARE(store.entities().size(), count + 1);
+    Entity next;
+    const QString series = store.entity(recurring).recurrenceSeriesId;
+    for (const Entity &candidate : store.entities())
+        if (candidate.id != recurring && candidate.recurrenceSeriesId == series) next = candidate;
+    QVERIFY2(!next.id.isEmpty(), "missing next occurrence");
+    QCOMPARE(next.allDayDate, QDate(2026, 2, 28));                                 // 锚点 30 落到月末
+    QCOMPARE(next.allDayEndDate, QDate(2026, 3, 2));                               // 仍是 3 天
+    QCOMPARE(next.reminderAt, utc(2026, 2, 27, 9));
+    QVERIFY(store.load());
+    QCOMPARE(store.entity(next.id).allDayEndDate, QDate(2026, 3, 2));
+    QVERIFY2(store.setCompleted(recurring, false), qPrintable(store.lastError())); // 撤销完成移除下一实例
+    QCOMPARE(store.entities().size(), count);
+    QVERIFY(store.entity(next.id).id.isEmpty());
+
+    // 转成笔记再转回：Store 与数据库里范围原样保留，只是暂停。
+    QVERIFY2(store.convertKind(recurring, EntityKind::Note), qPrintable(store.lastError()));
+    QCOMPARE(store.entity(recurring).allDayDate, QDate(2026, 1, 30));
+    QCOMPARE(store.entity(recurring).allDayEndDate, QDate(2026, 2, 1));
+    QVERIFY2(store.convertKind(recurring, EntityKind::Task), qPrintable(store.lastError()));
+    QCOMPARE(store.entity(recurring).allDayEndDate, QDate(2026, 2, 1));
+
+    // 结束日期越过 9999-12-31：顺延与拖放都整批拒绝，库内一行不变。
+    const QString edge = createRange(QStringLiteral("边界"), QDate(2000, 1, 1), QDate(9999, 12, 31));
+    QVERIFY2(isUuid(edge), qPrintable(store.lastError()));
+    const QString rowsSql = QStringLiteral("SELECT * FROM entities ORDER BY id");
+    const auto rows = queryRows(rowsSql);
+    QVERIFY(!store.postponeOverdueTasks(QStringList{overdue, edge}, today));
+    QCOMPARE(store.lastError(), QStringLiteral("全天结束日期超出有效范围"));
+    QCOMPARE(queryRows(rowsSql), rows);
+    QVERIFY(!store.moveEntityForDrop(edge, QStringList{edge}, QStringLiteral("tomorrow"), tomorrow, false, false));
+    QCOMPARE(queryRows(rowsSql), rows);
+    QCOMPARE(store.entity(overdue).allDayEndDate, today.addDays(3));
 }
 
 void TaskTests::entityCodecAndBackupRoundTrip()
@@ -1805,7 +2322,7 @@ void TaskTests::entityCodecAndBackupRoundTrip()
     const QVector<EntityEvent> events{first, second};
     const QJsonObject root = backupcodec::toJson(snapshot, events);
     QCOMPARE(root.value(QStringLiteral("format")).toString(), QStringLiteral("KylinList.Entities"));
-    QCOMPARE(root.value(QStringLiteral("version")).toInt(), 4);
+    QCOMPARE(root.value(QStringLiteral("version")).toInt(), 5);
     QCOMPARE(root.value(QStringLiteral("defaultTimezone")).toString(), QStringLiteral("UTC"));
     QCOMPARE(root.value(QStringLiteral("entities")).toArray().size(), 1);
     QCOMPARE(root.value(QStringLiteral("events")).toArray().size(), 2);
@@ -1886,7 +2403,7 @@ void TaskTests::entityCodecAndBackupRoundTrip()
     QCOMPARE(v3Restored.lists.first().icon, QStringLiteral("👨‍👩‍👧‍👦"));
     QVERIFY(v3Restored.folders.first().icon.isEmpty());
     // 未来版本与非法外观拒绝（旧程序同样拒绝 v4）。
-    old = root; old.insert(QStringLiteral("version"), 5);
+    old = root; old.insert(QStringLiteral("version"), 6);
     QVERIFY(!backupcodec::fromJson(old, &rejected, &restoredEvents, &restoredTimezone, &error));
     old = root; QJsonArray badFolders = old.value(QStringLiteral("folders")).toArray();
     QJsonObject badFolder = badFolders.first().toObject(); badFolder.insert(QStringLiteral("icon"), QString(17, QChar(0x4E2D)));
@@ -3541,7 +4058,7 @@ void TaskTests::backupRoundTripAndLegacyRejection()
     QCOMPARE(QString::fromLatin1(bytes.left(4)), QStringLiteral("KLB1"));
     QVector<attachmentcodec::BackupFrame> frames; const QJsonObject root = readMetadata(backupPath(), &frames);
     QCOMPARE(root.value(QStringLiteral("format")).toString(), QStringLiteral("KylinList.Entities"));
-    QCOMPARE(root.value(QStringLiteral("version")).toInt(), 4); QCOMPARE(frames.size(), 1);
+    QCOMPARE(root.value(QStringLiteral("version")).toInt(), 5); QCOMPARE(frames.size(), 1);
     QCOMPARE(root.value(QStringLiteral("defaultTimezone")).toString(), QStringLiteral("Asia/Shanghai"));
     QCOMPARE(root.value(QStringLiteral("events")).toArray().size(), expectedEvents.size());
     QCOMPARE(root.value(QStringLiteral("checklistItems")).toArray().size(), 1);
@@ -3877,6 +4394,850 @@ void TaskTests::outboxDoesNotAccumulateWhileLoggedOut()
     QVERIFY(store.load()); QCOMPARE(store.outbox().size(), count);
 }
 
+void TaskTests::migratesV8ToV9AndRebuildsSeries()
+{
+    const QString inboxId = newUuid();
+    const qint64 now = 1770000000000LL;
+    const QString seriesId = newUuid(), linkedTask = newUuid();
+    const QString v8 = m_directory->filePath(QStringLiteral("v8.db"));
+    QStringList statements = v7SchemaStatements(inboxId, QString::number(now));
+    statements.removeAll(QStringLiteral("PRAGMA user_version=7"));
+    statements.append(QStringLiteral("ALTER TABLE entities ADD COLUMN all_day_end_date TEXT"));
+    statements.append(QStringLiteral("INSERT INTO recurrence_series(id,rrule,anchor_day,timezone,dtstart_date,created_at_utc_ms,updated_at_utc_ms) "
+                                     "VALUES('%1','FREQ=DAILY;INTERVAL=1',0,'Asia/Shanghai','2026-01-01',%2,%2)").arg(seriesId).arg(now));
+    statements.append(QStringLiteral("INSERT INTO entities(id,kind,title,list_id,all_day_date,recurrence_series_id,occurrence_key,"
+                                     "created_at_utc_ms,updated_at_utc_ms) VALUES('%1','task','v8 重复','%2','2026-01-01','%3','2026-01-01',%4,%4)")
+                                     .arg(linkedTask, inboxId, seriesId).arg(now));
+    statements.append(QStringLiteral("PRAGMA user_version=8"));
+    QVERIFY(seed(v8, statements));
+    QString error;
+    QVERIFY2(Database::instance().openAt(v8, &error), qPrintable(error));
+    QCOMPARE(Database::schemaVersion(), 9);
+    QCOMPARE(inspect(v8, QStringLiteral("PRAGMA user_version")).toInt(), 9);
+    QCOMPARE(columnMatchCount(tableInfo(QStringLiteral("lists")), QStringList() << QStringLiteral("pinned"), true), 1);
+    QCOMPARE(columnMatchCount(tableInfo(QStringLiteral("entities")), QStringList() << QStringLiteral("continuous_reminder")
+                             << QStringLiteral("recurrence_cycle"), true), 2);
+    QCOMPARE(columnMatchCount(tableInfo(QStringLiteral("reminder_deliveries")),
+                              QStringList() << QStringLiteral("acknowledged_at_utc_ms"), true), 0);
+    QCOMPARE(scalar(QStringLiteral("SELECT pinned FROM lists WHERE is_inbox=1")).toInt(), 0);
+    QCOMPARE(scalar(QStringLiteral("SELECT continuous_reminder FROM entities WHERE id='%1'").arg(linkedTask)).toInt(), 0);
+    QCOMPARE(scalar(QStringLiteral("SELECT recurrence_cycle FROM entities WHERE id='%1'").arg(linkedTask)).toInt(), 0);
+    QCOMPARE(scalar(QStringLiteral("SELECT COUNT(*) FROM recurrence_series WHERE id='%1' AND rrule='FREQ=DAILY;INTERVAL=1'").arg(seriesId)).toInt(), 1);
+    QCOMPARE(scalar(QStringLiteral("SELECT COUNT(*) FROM entities WHERE recurrence_series_id='%1'").arg(seriesId)).toInt(), 1);
+    QCOMPARE(pragmaRowCount(QStringLiteral("PRAGMA foreign_key_check")), 0);
+    QCOMPARE(scalar(QStringLiteral("PRAGMA foreign_keys")).toInt(), 1);
+    QString pinnedList;
+    {
+        TaskStore store(Database::instance().connection());
+        QVERIFY2(store.load(), qPrintable(store.lastError()));
+        const Entity old = store.entity(linkedTask);
+        QCOMPARE(old.recurrenceSeriesId, seriesId);
+        QVERIFY(!old.continuousReminder);
+        QCOMPARE(old.recurrenceCycle, 0);
+        pinnedList = store.createList(QStringLiteral("置顶清单"));
+        QVERIFY(isUuid(pinnedList));
+        TaskList row;
+        for (const TaskList &candidate : store.lists()) if (candidate.id == pinnedList) row = candidate;
+        row.pinned = true;
+        QVERIFY2(store.saveList(row), qPrintable(store.lastError()));
+        QCOMPARE(scalar(QStringLiteral("SELECT pinned FROM lists WHERE id='%1'").arg(pinnedList)).toInt(), 1);
+        Entity converted = store.entity(linkedTask);
+        converted.recurrence = QStringLiteral("ERULE:NAME=FORGETTINGCURVE;CYCLE=0");
+        QVERIFY2(store.saveTask(converted), qPrintable(store.lastError()));
+        QCOMPARE(store.entity(linkedTask).rrule, QStringLiteral("NAME=FORGETTINGCURVE;CYCLE=0"));
+        QCOMPARE(scalar(QStringLiteral("SELECT rrule FROM recurrence_series WHERE id='%1'").arg(store.entity(linkedTask).recurrenceSeriesId)).toString(),
+                 QStringLiteral("NAME=FORGETTINGCURVE;CYCLE=0"));
+    }
+    QVERIFY(!execute(QStringLiteral("INSERT INTO recurrence_series(id,rrule,anchor_day,timezone,created_at_utc_ms,updated_at_utc_ms) "
+                                    "VALUES('%1','NAME=OTHER;CYCLE=1',0,'Asia/Shanghai',1,1)").arg(newUuid())));
+    Database::instance().close();
+    QVERIFY2(Database::instance().openAt(v8, &error), qPrintable(error));
+    {
+        TaskStore reloaded(Database::instance().connection());
+        QVERIFY2(reloaded.load(), qPrintable(reloaded.lastError()));
+        QCOMPARE(reloaded.entity(linkedTask).rrule, QStringLiteral("NAME=FORGETTINGCURVE;CYCLE=0"));
+        TaskList pinned;
+        for (const TaskList &candidate : reloaded.lists()) if (candidate.id == pinnedList) pinned = candidate;
+        QVERIFY(pinned.pinned);
+    }
+    Database::instance().close();
+
+    const QString broken = m_directory->filePath(QStringLiteral("broken-v8.db"));
+    QStringList malformed = v7SchemaStatements(inboxId, QString::number(now));
+    malformed.removeAll(QStringLiteral("PRAGMA user_version=7"));
+    malformed.append(QStringLiteral("ALTER TABLE entities ADD COLUMN all_day_end_date TEXT"));
+    malformed.append(QStringLiteral("ALTER TABLE lists ADD COLUMN pinned INTEGER NOT NULL DEFAULT 0"));
+    malformed.append(QStringLiteral("CREATE TABLE extra_keep(id TEXT)"));
+    malformed.append(QStringLiteral("INSERT INTO extra_keep VALUES('keep')"));
+    malformed.append(QStringLiteral("PRAGMA user_version=8"));
+    QVERIFY(seed(broken, malformed));
+    QVERIFY(!Database::instance().openAt(broken, &error));
+    QVERIFY(error.contains(QStringLiteral("v8→v9")));
+    QVERIFY(!Database::instance().isOpen());
+    QCOMPARE(inspect(broken, QStringLiteral("PRAGMA user_version")).toInt(), 8);
+    QCOMPARE(inspect(broken, QStringLiteral("SELECT id FROM extra_keep")).toString(), QStringLiteral("keep"));
+    QCOMPARE(inspect(broken, QStringLiteral("SELECT COUNT(*) FROM sqlite_master WHERE type='table' AND name='recurrence_series_v9'")).toInt(), 0);
+    QCOMPARE(inspect(broken, QStringLiteral("SELECT COUNT(*) FROM sqlite_master WHERE type='table' AND name='recurrence_series'")).toInt(), 1);
+}
+
+void TaskTests::migratesV7AndV8PreserveVersionedData()
+{
+    const qint64 now = 1775000000000LL;
+    const QString folder = newUuid(), list = newUuid(), archivedList = newUuid(), section = newUuid();
+    const QString series1 = newUuid(), series2 = newUuid();
+    const QString task = newUuid(), done = newUuid(), next = newUuid(), abandoned = newUuid();
+    const QString trashed = newUuid(), note = newUuid(), child = newUuid();
+    const QString reminder1 = newUuid(), reminder2 = newUuid(), attachment = newUuid();
+    const QString checklist = newUuid(), tag = newUuid(), tagEntity = newUuid();
+    const QString desktop = newUuid(), link = newUuid(), event = newUuid();
+    const QString outbox = newUuid(), batch = newUuid(), binding = newUuid();
+    const QString tomb = newUuid(), viewDef = newUuid(), otherInstall = newUuid(), tombEntity = newUuid();
+    const QString attachmentPath = attachment + QStringLiteral("_old.txt");
+    const QString sha = QString(64, QLatin1Char('a'));
+
+    const auto fixture = [&](const QString &inboxId, bool v8) {
+        QStringList statements = v7SchemaStatements(inboxId, QString::number(now));
+        if (v8) {
+            statements.removeAll(QStringLiteral("PRAGMA user_version=7"));
+            statements.append(QStringLiteral("ALTER TABLE entities ADD COLUMN all_day_end_date TEXT"));
+            statements.append(QStringLiteral("PRAGMA user_version=8"));
+        }
+        statements << QStringLiteral("INSERT INTO folders(id,name,icon,sort_order,created_at_utc_ms,updated_at_utc_ms,revision,server_revision) "
+                                      "VALUES('%1','工作区','📁',2,%2,%3,2,3)").arg(folder).arg(now).arg(now + 10);
+        statements << QStringLiteral("INSERT INTO lists(id,folder_id,kind,name,is_inbox,icon,color,archived_at_utc_ms,sort_order,"
+                                      "created_at_utc_ms,updated_at_utc_ms,revision,server_revision) "
+                                      "VALUES('%1','%2','task','旧版清单',0,'📋','#A1B2C3',0,5,%3,%4,4,7)")
+                         .arg(list, folder).arg(now).arg(now + 11);
+        statements << QStringLiteral("INSERT INTO lists(id,folder_id,kind,name,is_inbox,archived_at_utc_ms,sort_order,"
+                                      "created_at_utc_ms,updated_at_utc_ms,revision,server_revision) "
+                                      "VALUES('%1',NULL,'task','已归档旧清单',0,%2,6,%2,%2,2,1)")
+                         .arg(archivedList).arg(now + 12);
+        statements << QStringLiteral("INSERT INTO sections(id,list_id,name,sort_order,created_at_utc_ms,updated_at_utc_ms,revision,server_revision) "
+                                      "VALUES('%1','%2','旧分区',1,%3,%4,2,2)").arg(section, list).arg(now).arg(now + 13);
+        statements << QStringLiteral("INSERT INTO recurrence_series(id,rrule,anchor_day,timezone,dtstart_date,created_at_utc_ms,updated_at_utc_ms,revision,server_revision) "
+                                      "VALUES('%1','FREQ=MONTHLY;INTERVAL=1',31,'Asia/Shanghai','2026-01-31',%2,%3,4,5)")
+                         .arg(series1).arg(now).arg(now + 14);
+        statements << QStringLiteral("INSERT INTO recurrence_series(id,rrule,anchor_day,timezone,dtstart_date,created_at_utc_ms,updated_at_utc_ms,revision,server_revision) "
+                                      "VALUES('%1','FREQ=WEEKLY;INTERVAL=2;BYDAY=MO,WE',0,'Asia/Shanghai','2026-01-07',%2,%3,3,2)")
+                         .arg(series2).arg(now).arg(now + 15);
+        statements << QStringLiteral("INSERT INTO entities(id,kind,title,body_markdown,list_id,section_id,sort_order,status,all_day_date,timezone,"
+                                      "recurrence_series_id,occurrence_key,priority,pinned_at_utc_ms,revision,server_revision,created_at_utc_ms,updated_at_utc_ms) "
+                                      "VALUES('%1','task','保留任务','正文','%2','%3',1,'active','2026-01-31','Asia/Shanghai','%4','2026-01-31',3,%5,5,6,%6,%7)")
+                         .arg(task, list, section, series1).arg(now + 50).arg(now).arg(now + 20);
+        statements << QStringLiteral("INSERT INTO entities(id,kind,title,body_markdown,list_id,sort_order,status,all_day_date,timezone,"
+                                      "recurrence_series_id,occurrence_key,revision,server_revision,created_at_utc_ms,updated_at_utc_ms,completed_at_utc_ms) "
+                                      "VALUES('%1','task','已完成旧任务','done','%2',0,'completed','2026-01-07','Asia/Shanghai','%3','2026-01-07',3,4,%4,%5,%6)")
+                         .arg(done, inboxId, series2).arg(now).arg(now + 21).arg(now + 100);
+        statements << QStringLiteral("INSERT INTO entities(id,kind,title,body_markdown,list_id,sort_order,status,all_day_date,timezone,"
+                                      "recurrence_series_id,occurrence_key,revision,server_revision,created_at_utc_ms,updated_at_utc_ms) "
+                                      "VALUES('%1','task','下一旧实例','next','%2',1,'active','2026-01-19','Asia/Shanghai','%3','2026-01-19',1,0,%4,%4)")
+                         .arg(next, inboxId, series2).arg(now + 101);
+        statements << QStringLiteral("INSERT INTO entities(id,kind,title,body_markdown,list_id,status,all_day_date,timezone,"
+                                      "revision,server_revision,created_at_utc_ms,updated_at_utc_ms,abandoned_at_utc_ms) "
+                                      "VALUES('%1','task','已放弃旧任务','','%2','abandoned','2026-01-02','Asia/Shanghai',2,1,%3,%4,%4)")
+                         .arg(abandoned, inboxId).arg(now).arg(now + 22);
+        statements << QStringLiteral("INSERT INTO entities(id,kind,title,body_markdown,list_id,status,all_day_date,timezone,"
+                                      "revision,server_revision,created_at_utc_ms,updated_at_utc_ms,deleted_at_utc_ms) "
+                                      "VALUES('%1','task','回收站旧任务','','%2','active','2026-01-01','Asia/Shanghai',2,1,%3,%4,%4)")
+                         .arg(trashed, inboxId).arg(now).arg(now + 23);
+        statements << QStringLiteral("INSERT INTO entities(id,kind,title,body_markdown,list_id,status,all_day_date,timezone,"
+                                      "revision,server_revision,created_at_utc_ms,updated_at_utc_ms) "
+                                      "VALUES('%1','note','保留笔记','笔记正文','%2','active','2026-01-15','Asia/Shanghai',3,1,%3,%4)")
+                         .arg(note, list).arg(now).arg(now + 24);
+        statements << QStringLiteral("INSERT INTO entities(id,kind,title,body_markdown,list_id,section_id,parent_id,sort_order,status,timezone,"
+                                      "revision,server_revision,created_at_utc_ms,updated_at_utc_ms) "
+                                      "VALUES('%1','task','旧子任务','','%2','%3','%4',2,'active','Asia/Shanghai',1,0,%5,%5)")
+                         .arg(child, list, section, task).arg(now + 25);
+        if (v8)
+            statements << QStringLiteral("UPDATE entities SET all_day_end_date='2026-02-02' WHERE id='%1'").arg(task);
+        statements << QStringLiteral("INSERT INTO checklist_items(id,entity_id,text,done,sort_order,created_at_utc_ms,updated_at_utc_ms,revision,server_revision) "
+                                      "VALUES('%1','%2','旧检查项',1,3,%3,%4,2,1)").arg(checklist, task).arg(now).arg(now + 26);
+        statements << QStringLiteral("INSERT INTO tags(id,name,normalized_name,color,revision,server_revision) "
+                                      "VALUES('%1','旧标签','旧标签','#123456',2,1)").arg(tag);
+        statements << QStringLiteral("INSERT INTO entity_tags(id,entity_id,tag_id,revision,server_revision) "
+                                      "VALUES('%1','%2','%3',2,1)").arg(tagEntity, task, tag);
+        statements << QStringLiteral("INSERT INTO reminders(id,entity_id,trigger_at_utc_ms,sort_order,created_at_utc_ms,updated_at_utc_ms,revision,server_revision) "
+                                      "VALUES('%1','%2',%3,0,%4,%5,2,3)").arg(reminder1, task).arg(now + 1000).arg(now).arg(now + 27);
+        statements << QStringLiteral("INSERT INTO reminders(id,entity_id,trigger_at_utc_ms,sort_order,created_at_utc_ms,updated_at_utc_ms,revision,server_revision) "
+                                      "VALUES('%1','%2',%3,0,%4,%5,1,1)").arg(reminder2, done).arg(now + 2000).arg(now).arg(now + 28);
+        statements << QStringLiteral("INSERT INTO reminder_deliveries(reminder_id,installation_id,scheduled_at_utc_ms,delivered_at_utc_ms) "
+                                      "VALUES('%1',(SELECT value FROM local_meta WHERE key='installation_id'),%2,%3)")
+                         .arg(reminder1).arg(now + 1000).arg(now + 1005);
+        statements << QStringLiteral("INSERT INTO reminder_deliveries(reminder_id,installation_id,scheduled_at_utc_ms,delivered_at_utc_ms) "
+                                      "VALUES('%1','%2',%3,%4)").arg(reminder2, otherInstall).arg(now + 2000).arg(now + 2007);
+        statements << QStringLiteral("INSERT INTO attachments(id,entity_id,original_name,relative_path,mime,size,sha256,is_image,local_state,"
+                                      "created_at_utc_ms,sort_order,revision,server_revision) "
+                                      "VALUES('%1','%2','旧文件.txt','%3','text/plain',12,'%4',0,'missing',%5,1,2,1)")
+                         .arg(attachment, task, attachmentPath, sha).arg(now);
+        statements << QStringLiteral("INSERT INTO desktop_notes(id,entity_id,device_id,color,geometry,z_order,layer,open,created_at_utc_ms,updated_at_utc_ms) "
+                                      "VALUES('%1','%2',(SELECT value FROM local_meta WHERE key='device_id'),2,'',1,1,1,%3,%4)")
+                         .arg(desktop, task).arg(now).arg(now + 29);
+        statements << QStringLiteral("INSERT INTO recurrence_links(id,source_id,next_id,next_revision,revision,server_revision) "
+                                      "VALUES('%1','%2','%3',1,2,1)").arg(link, done, next);
+        statements << QStringLiteral("INSERT INTO sync_bindings(id,entity_type,entity_id,remote_id,updated_at_utc_ms,revision,server_revision) "
+                                      "VALUES('%1','task','%2','remote-old-1',%3,2,3)").arg(binding, task).arg(now + 30);
+        statements << QStringLiteral("INSERT INTO view_defs(id,name,spec_json,sort_order,created_at_utc_ms,updated_at_utc_ms,revision,server_revision) "
+                                      "VALUES('%1','旧视图','{\"scope\":\"all\"}',2,%2,%3,2,1)").arg(viewDef).arg(now).arg(now + 31);
+        statements << QStringLiteral("INSERT INTO tombstones(id,entity_type,entity_id,deleted_at_utc_ms) VALUES('%1','task','%2',%3)")
+                         .arg(tomb, tombEntity).arg(now + 32);
+        statements << QStringLiteral("INSERT INTO outbox(id,batch_id,base_server_revision,entity_type,entity_id,operation,payload_json,created_at_utc_ms) "
+                                      "VALUES('%1','%2',0,'task','%3','upsert','{\"old\":true}',%4)").arg(outbox, batch, task).arg(now + 33);
+        statements << QStringLiteral("INSERT INTO entity_events(id,entity_id,entity_kind,entity_title,batch_id,type,field,old_value,new_value,occurred_at_utc_ms) "
+                                      "VALUES('%1','%2','task','保留任务','%3','created','',NULL,'{\"lookup\":\"old\"}',%4)")
+                         .arg(event, task, batch).arg(now + 34);
+        statements << QStringLiteral("UPDATE local_meta SET value='1' WHERE key='signed_in'");
+        return statements;
+    };
+
+    const auto verifyMigrated = [&](const QString &path, const QString &inboxId, bool fromV8) -> void {
+        QString error;
+        QVERIFY2(Database::instance().openAt(path, &error), qPrintable(error));
+        QCOMPARE(inspect(path, QStringLiteral("PRAGMA user_version")).toInt(), 9);
+        QCOMPARE(columnMatchCount(tableInfoAt(path, QStringLiteral("lists")), QStringList() << QStringLiteral("pinned"), true), 1);
+        QCOMPARE(columnMatchCount(tableInfoAt(path, QStringLiteral("entities")),
+                                  QStringList() << QStringLiteral("continuous_reminder") << QStringLiteral("recurrence_cycle"), true), 2);
+        QCOMPARE(columnMatchCount(tableInfoAt(path, QStringLiteral("reminder_deliveries")),
+                                  QStringList() << QStringLiteral("acknowledged_at_utc_ms"), true), 0);
+        const struct { const char *table; int count; } counts[] = {
+            {"folders", 1}, {"lists", 3}, {"sections", 1}, {"recurrence_series", 2}, {"entities", 7},
+            {"recurrence_links", 1}, {"checklist_items", 1}, {"tags", 1}, {"entity_tags", 1},
+            {"reminders", 2}, {"reminder_deliveries", 2}, {"attachments", 1}, {"desktop_notes", 1},
+            {"sync_bindings", 1}, {"view_defs", 1}, {"tombstones", 1}, {"outbox", 1}, {"entity_events", 1}
+        };
+        for (const auto &item : counts)
+            QCOMPARE(inspect(path, QStringLiteral("SELECT COUNT(*) FROM %1").arg(QLatin1String(item.table))).toInt(), item.count);
+        QCOMPARE(inspect(path, QStringLiteral("SELECT COUNT(*) FROM lists WHERE pinned=0")).toInt(), 3);
+        QCOMPARE(inspect(path, QStringLiteral("SELECT COUNT(*) FROM entities WHERE continuous_reminder=0 AND recurrence_cycle=0")).toInt(), 7);
+        QCOMPARE(inspect(path, QStringLiteral("SELECT COUNT(*) FROM reminder_deliveries WHERE acknowledged_at_utc_ms IS NULL")).toInt(), 2);
+        QCOMPARE(inspect(path, QStringLiteral("SELECT COUNT(*) FROM recurrence_series WHERE id IN ('%1','%2')").arg(series1, series2)).toInt(), 2);
+        QCOMPARE(inspect(path, QStringLiteral("SELECT rrule||'|'||anchor_day||'|'||timezone||'|'||dtstart_date||'|'||revision||'|'||server_revision "
+                                             "FROM recurrence_series WHERE id='%1'").arg(series1)).toString(),
+                 QStringLiteral("FREQ=MONTHLY;INTERVAL=1|31|Asia/Shanghai|2026-01-31|4|5"));
+        QCOMPARE(inspect(path, QStringLiteral("SELECT rrule||'|'||anchor_day||'|'||timezone||'|'||dtstart_date||'|'||revision||'|'||server_revision "
+                                             "FROM recurrence_series WHERE id='%1'").arg(series2)).toString(),
+                 QStringLiteral("FREQ=WEEKLY;INTERVAL=2;BYDAY=MO,WE|0|Asia/Shanghai|2026-01-07|3|2"));
+        QCOMPARE(inspect(path, QStringLiteral("SELECT source_id||'|'||next_id||'|'||next_revision||'|'||revision||'|'||server_revision "
+                                             "FROM recurrence_links WHERE id='%1'").arg(link)).toString(),
+                 done + QStringLiteral("|") + next + QStringLiteral("|1|2|1"));
+        QCOMPARE(inspect(path, QStringLiteral("SELECT title||'|'||body_markdown||'|'||list_id||'|'||section_id||'|'||revision||'|'||server_revision||'|'||"
+                                             "COALESCE(recurrence_series_id,'')||'|'||COALESCE(occurrence_key,'')||'|'||all_day_date||'|'||"
+                                             "COALESCE(completed_at_utc_ms,'')||'|'||COALESCE(abandoned_at_utc_ms,'')||'|'||COALESCE(deleted_at_utc_ms,'')||'|'||"
+                                             "COALESCE(parent_id,'')||'|'||COALESCE(pinned_at_utc_ms,'') FROM entities WHERE id='%1'").arg(task)).toString(),
+                 QStringLiteral("保留任务|正文|") + list + QStringLiteral("|") + section + QStringLiteral("|5|6|") + series1 + QStringLiteral("|2026-01-31|2026-01-31|||||") + QString::number(now + 50));
+        QCOMPARE(inspect(path, QStringLiteral("SELECT all_day_date||'|'||COALESCE(all_day_end_date,'NULL') FROM entities WHERE id='%1'").arg(task)).toString(),
+                 fromV8 ? QStringLiteral("2026-01-31|2026-02-02") : QStringLiteral("2026-01-31|NULL"));
+        QCOMPARE(inspect(path, QStringLiteral("SELECT status||'|'||COALESCE(completed_at_utc_ms,'NULL') FROM entities WHERE id='%1'").arg(done)).toString(),
+                 QStringLiteral("completed|") + QString::number(now + 100));
+        QCOMPARE(inspect(path, QStringLiteral("SELECT status||'|'||COALESCE(abandoned_at_utc_ms,'NULL') FROM entities WHERE id='%1'").arg(abandoned)).toString(),
+                 QStringLiteral("abandoned|") + QString::number(now + 22));
+        QCOMPARE(inspect(path, QStringLiteral("SELECT COALESCE(deleted_at_utc_ms,'NULL') FROM entities WHERE id='%1'").arg(trashed)).toString(),
+                 QString::number(now + 23));
+        QCOMPARE(inspect(path, QStringLiteral("SELECT kind||'|'||title||'|'||all_day_date FROM entities WHERE id='%1'").arg(note)).toString(),
+                 QStringLiteral("note|保留笔记|2026-01-15"));
+        QCOMPARE(inspect(path, QStringLiteral("SELECT parent_id||'|'||section_id||'|'||list_id FROM entities WHERE id='%1'").arg(child)).toString(),
+                 task + QStringLiteral("|") + section + QStringLiteral("|") + list);
+        const QString listColumns = QStringLiteral("SELECT name||'|'||icon||'|'||color||'|'||archived_at_utc_ms||'|'||pinned||'|'||revision||'|'||server_revision FROM lists WHERE id='%1'");
+        QCOMPARE(inspect(path, listColumns.arg(inboxId)).toString(), QStringLiteral("收集箱|||0|0|1|0"));
+        QCOMPARE(inspect(path, listColumns.arg(list)).toString(), QStringLiteral("旧版清单|📋|#A1B2C3|0|0|4|7"));
+        QCOMPARE(inspect(path, listColumns.arg(archivedList)).toString(),
+                 QStringLiteral("已归档旧清单|||") + QString::number(now + 12) + QStringLiteral("|0|2|1"));
+        QCOMPARE(inspect(path, QStringLiteral("SELECT name||'|'||icon||'|'||sort_order||'|'||revision||'|'||server_revision FROM folders WHERE id='%1'").arg(folder)).toString(),
+                 QStringLiteral("工作区|📁|2|2|3"));
+        QCOMPARE(inspect(path, QStringLiteral("SELECT list_id||'|'||name||'|'||revision FROM sections WHERE id='%1'").arg(section)).toString(),
+                 list + QStringLiteral("|旧分区|2"));
+        QCOMPARE(inspect(path, QStringLiteral("SELECT reminder_id||'|'||installation_id||'|'||scheduled_at_utc_ms||'|'||delivered_at_utc_ms FROM reminder_deliveries WHERE reminder_id='%1'").arg(reminder1)).toString(),
+                 reminder1 + QStringLiteral("|") + inspect(path, QStringLiteral("SELECT value FROM local_meta WHERE key='installation_id'")).toString()
+                 + QStringLiteral("|") + QString::number(now + 1000) + QStringLiteral("|") + QString::number(now + 1005));
+        QCOMPARE(inspect(path, QStringLiteral("SELECT count(*) FROM reminder_deliveries WHERE reminder_id='%1' AND installation_id='%2' AND delivered_at_utc_ms=%3 AND acknowledged_at_utc_ms IS NULL")
+                                      .arg(reminder2, otherInstall).arg(now + 2007)).toInt(), 1);
+        QCOMPARE(inspect(path, QStringLiteral("SELECT entity_id||'|'||relative_path||'|'||local_state||'|'||sha256 FROM attachments WHERE id='%1'").arg(attachment)).toString(),
+                 task + QStringLiteral("|") + attachmentPath + QStringLiteral("|missing|") + sha);
+        QCOMPARE(inspect(path, QStringLiteral("SELECT entity_id||'|'||color||'|'||open||'|'||z_order||'|'||layer FROM desktop_notes WHERE id='%1'").arg(desktop)).toString(),
+                 task + QStringLiteral("|2|1|1|1"));
+        QCOMPARE(inspect(path, QStringLiteral("SELECT entity_id||'|'||text||'|'||done||'|'||sort_order FROM checklist_items WHERE id='%1'").arg(checklist)).toString(),
+                 task + QStringLiteral("|旧检查项|1|3"));
+        QCOMPARE(inspect(path, QStringLiteral("SELECT name||'|'||normalized_name||'|'||color FROM tags WHERE id='%1'").arg(tag)).toString(),
+                 QStringLiteral("旧标签|旧标签|#123456"));
+        QCOMPARE(inspect(path, QStringLiteral("SELECT entity_id||'|'||tag_id FROM entity_tags WHERE id='%1'").arg(tagEntity)).toString(), task + QStringLiteral("|") + tag);
+        QCOMPARE(inspect(path, QStringLiteral("SELECT entity_type||'|'||entity_id||'|'||remote_id||'|'||revision||'|'||server_revision FROM sync_bindings WHERE id='%1'").arg(binding)).toString(),
+                 QStringLiteral("task|") + task + QStringLiteral("|remote-old-1|2|3"));
+        QCOMPARE(inspect(path, QStringLiteral("SELECT name||'|'||spec_json||'|'||sort_order FROM view_defs WHERE id='%1'").arg(viewDef)).toString(),
+                 QStringLiteral("旧视图|{\"scope\":\"all\"}|2"));
+        QCOMPARE(inspect(path, QStringLiteral("SELECT entity_type||'|'||entity_id FROM tombstones WHERE id='%1'").arg(tomb)).toString(),
+                 QStringLiteral("task|") + tombEntity);
+        QCOMPARE(inspect(path, QStringLiteral("SELECT batch_id||'|'||entity_id||'|'||operation||'|'||payload_json FROM outbox WHERE id='%1'").arg(outbox)).toString(),
+                 batch + QStringLiteral("|") + task + QStringLiteral("|upsert|{\"old\":true}"));
+        QCOMPARE(inspect(path, QStringLiteral("SELECT entity_id||'|'||type||'|'||new_value FROM entity_events WHERE id='%1'").arg(event)).toString(),
+                 task + QStringLiteral("|created|{\"lookup\":\"old\"}"));
+        QCOMPARE(scalar(QStringLiteral("PRAGMA foreign_keys")).toInt(), 1);
+        QCOMPARE(pragmaRowCount(QStringLiteral("PRAGMA foreign_key_check")), 0);
+
+        {
+        TaskStore store(Database::instance().connection());
+        QVERIFY2(store.load(), qPrintable(store.lastError()));
+        QCOMPARE(store.entities().size(), 7);
+        QCOMPARE(store.lists().size(), 3);
+        QCOMPARE(store.folders().size(), 1);
+        QCOMPARE(store.sections().size(), 1);
+        const Entity saved = store.entity(task);
+        QCOMPARE(saved.title, QStringLiteral("保留任务"));
+        QCOMPARE(saved.rrule, QStringLiteral("FREQ=MONTHLY;INTERVAL=1"));
+        QCOMPARE(saved.recurrence, QStringLiteral("monthly"));
+        QCOMPARE(saved.allDayDate, QDate(2026, 1, 31));
+        QCOMPARE(saved.reminders.size(), 1);
+        QCOMPARE(saved.reminders.first().id, reminder1);
+        QVERIFY(saved.pinnedAt.isValid());
+        QCOMPARE(store.attachments(task).size(), 1);
+        QVERIFY(store.entity(done).completed);
+        QCOMPARE(store.entity(done).reminders.size(), 1);
+        QCOMPARE(store.entity(done).reminders.first().id, reminder2);
+        QCOMPARE(store.entity(abandoned).status, TaskStatus::Abandoned);
+        QVERIFY(store.entity(trashed).deleted);
+        QCOMPARE(store.entity(child).parentId, task);
+        QCOMPARE(store.entity(note).kind, EntityKind::Note);
+        QCOMPARE(store.entity(note).allDayDate, QDate(2026, 1, 15));
+        QCOMPARE(store.outbox().size(), 1);
+        QCOMPARE(store.outbox().first().id, outbox);
+        QCOMPARE(store.outbox().first().payloadJson, QStringLiteral("{\"old\":true}"));
+        QCOMPARE(store.entity(next).recurrenceSeriesId, series2);
+        QCOMPARE(store.entity(done).recurrenceSeriesId, series2);
+        }
+        Database::instance().close();
+
+        QVERIFY2(Database::instance().openAt(path, &error), qPrintable(error));
+        QCOMPARE(inspect(path, QStringLiteral("PRAGMA user_version")).toInt(), 9);
+        QCOMPARE(inspect(path, QStringLiteral("SELECT COUNT(*) FROM entities")).toInt(), 7);
+        QCOMPARE(inspect(path, QStringLiteral("SELECT COUNT(*) FROM recurrence_series")).toInt(), 2);
+        QCOMPARE(inspect(path, QStringLiteral("SELECT COUNT(*) FROM reminder_deliveries")).toInt(), 2);
+        Database::instance().close();
+    };
+
+    const QString v7Path = m_directory->filePath(QStringLiteral("representative-v7.db"));
+    const QString v7Inbox = newUuid();
+    QVERIFY(seed(v7Path, fixture(v7Inbox, false)));
+    verifyMigrated(v7Path, v7Inbox, false);
+
+    const QString v8Path = m_directory->filePath(QStringLiteral("representative-v8.db"));
+    const QString v8Inbox = newUuid();
+    QVERIFY(seed(v8Path, fixture(v8Inbox, true)));
+    verifyMigrated(v8Path, v8Inbox, true);
+
+    // 重建中途失败（同名临时表已存在）必须整体回滚，旧 recurrence_series 与版本原样保留。
+    const QString brokenPath = m_directory->filePath(QStringLiteral("broken-rebuild-v8.db"));
+    const QString brokenInbox = newUuid();
+    QStringList broken = v7SchemaStatements(brokenInbox, QString::number(now));
+    broken.removeAll(QStringLiteral("PRAGMA user_version=7"));
+    broken.append(QStringLiteral("ALTER TABLE entities ADD COLUMN all_day_end_date TEXT"));
+    broken.append(QStringLiteral("PRAGMA user_version=8"));
+    broken << QStringLiteral("INSERT INTO recurrence_series(id,rrule,anchor_day,timezone,dtstart_date,created_at_utc_ms,updated_at_utc_ms,revision,server_revision) "
+                             "VALUES('%1','FREQ=DAILY;INTERVAL=1',0,'Asia/Shanghai','2026-01-01',%2,%2,1,0)").arg(series1).arg(now);
+    broken.append(QStringLiteral("CREATE TABLE recurrence_series_v9(id TEXT PRIMARY KEY,sentinel TEXT)"));
+    broken.append(QStringLiteral("INSERT INTO recurrence_series_v9 VALUES('keep','sentinel')"));
+    QVERIFY(seed(brokenPath, broken));
+    QString error;
+    QVERIFY(!Database::instance().openAt(brokenPath, &error));
+    QVERIFY(error.contains(QStringLiteral("v8→v9")));
+    QCOMPARE(inspect(brokenPath, QStringLiteral("PRAGMA user_version")).toInt(), 8);
+    QCOMPARE(columnMatchCount(tableInfoAt(brokenPath, QStringLiteral("lists")), QStringList() << QStringLiteral("pinned")), 0);
+    QCOMPARE(columnMatchCount(tableInfoAt(brokenPath, QStringLiteral("entities")),
+                              QStringList() << QStringLiteral("continuous_reminder") << QStringLiteral("recurrence_cycle")), 0);
+    QCOMPARE(columnMatchCount(tableInfoAt(brokenPath, QStringLiteral("reminder_deliveries")),
+                              QStringList() << QStringLiteral("acknowledged_at_utc_ms")), 0);
+    QCOMPARE(inspect(brokenPath, QStringLiteral("SELECT rrule FROM recurrence_series WHERE id='%1'").arg(series1)).toString(),
+             QStringLiteral("FREQ=DAILY;INTERVAL=1"));
+    QCOMPARE(inspect(brokenPath, QStringLiteral("SELECT sentinel FROM recurrence_series_v9 WHERE id='keep'")).toString(),
+             QStringLiteral("sentinel"));
+
+    // 外键检查失败也回滚已复制的临时表与所有新列，不能留下半升级库。
+    const QString fkPath = m_directory->filePath(QStringLiteral("broken-fk-v8.db"));
+    const QString fkInbox = newUuid();
+    QStringList foreignBad = v7SchemaStatements(fkInbox, QString::number(now));
+    foreignBad.removeAll(QStringLiteral("PRAGMA user_version=7"));
+    foreignBad.append(QStringLiteral("ALTER TABLE entities ADD COLUMN all_day_end_date TEXT"));
+    foreignBad.append(QStringLiteral("PRAGMA user_version=8"));
+    foreignBad << QStringLiteral("INSERT INTO recurrence_series(id,rrule,anchor_day,timezone,dtstart_date,created_at_utc_ms,updated_at_utc_ms,revision,server_revision) "
+                                 "VALUES('%1','FREQ=DAILY;INTERVAL=1',0,'Asia/Shanghai','2026-01-01',%2,%2,1,0)").arg(series1).arg(now);
+    foreignBad << QStringLiteral("INSERT INTO entities(id,kind,title,list_id,all_day_date,recurrence_series_id,occurrence_key,created_at_utc_ms,updated_at_utc_ms) "
+                                 "VALUES('%1','task','孤儿引用','%2','2026-01-01','%3','2026-01-01',%4,%4)")
+                      .arg(newUuid(), fkInbox, newUuid()).arg(now);
+    QVERIFY(seed(fkPath, foreignBad));
+    QVERIFY(!Database::instance().openAt(fkPath, &error));
+    QVERIFY(error.contains(QStringLiteral("v8→v9")));
+    QCOMPARE(inspect(fkPath, QStringLiteral("PRAGMA user_version")).toInt(), 8);
+    QCOMPARE(inspect(fkPath, QStringLiteral("SELECT rrule FROM recurrence_series WHERE id='%1'").arg(series1)).toString(),
+             QStringLiteral("FREQ=DAILY;INTERVAL=1"));
+    QCOMPARE(inspect(fkPath, QStringLiteral("SELECT COUNT(*) FROM sqlite_master WHERE type='table' AND name='recurrence_series_v9'")).toInt(), 0);
+    QCOMPARE(columnMatchCount(tableInfoAt(fkPath, QStringLiteral("lists")), QStringList() << QStringLiteral("pinned")), 0);
+    QCOMPARE(columnMatchCount(tableInfoAt(fkPath, QStringLiteral("entities")),
+                              QStringList() << QStringLiteral("continuous_reminder") << QStringLiteral("recurrence_cycle")), 0);
+    QCOMPARE(columnMatchCount(tableInfoAt(fkPath, QStringLiteral("reminder_deliveries")),
+                              QStringList() << QStringLiteral("acknowledged_at_utc_ms")), 0);
+}
+
+void TaskTests::recurrenceYearlyLeapDayAndMonthAnchor()
+{
+    QVERIFY(open());
+    TaskStore store(Database::instance().connection()); QVERIFY2(store.load(), qPrintable(store.lastError()));
+    QString id = store.createTask(QStringLiteral("闰日年度"));
+    Entity value = store.entity(id);
+    value.allDayDate = QDate(2024, 2, 29);
+    value.recurrence = QStringLiteral("yearly");
+    QVERIFY2(store.saveTask(value), qPrintable(store.lastError()));
+    QCOMPARE(store.entity(id).rrule, QStringLiteral("FREQ=YEARLY;INTERVAL=1"));
+    const QString seriesId = store.entity(id).recurrenceSeriesId;
+    QVERIFY(isUuid(seriesId));
+    QCOMPARE(scalar(QStringLiteral("SELECT anchor_day FROM recurrence_series WHERE id='%1'").arg(seriesId)).toInt(), 29);
+    QCOMPARE(scalar(QStringLiteral("SELECT dtstart_date FROM recurrence_series WHERE id='%1'").arg(seriesId)).toString(), QStringLiteral("2024-02-29"));
+    const QVector<QDate> expected{QDate(2025, 2, 28), QDate(2026, 2, 28), QDate(2027, 2, 28), QDate(2028, 2, 29)};
+    for (const QDate &date : expected) {
+        QVERIFY2(store.setCompleted(id, true), qPrintable(store.lastError()));
+        const QString next = nextOccurrence(store, id);
+        QVERIFY2(!next.isEmpty(), qPrintable(store.lastError()));
+        id = next;
+        const Entity instance = store.entity(id);
+        QCOMPARE(instance.allDayDate, date);
+        QCOMPARE(instance.recurrenceSeriesId, seriesId);
+        QCOMPARE(instance.recurrenceCycle, 0);
+    }
+    QCOMPARE(scalar(QStringLiteral("SELECT anchor_day FROM recurrence_series WHERE id='%1'").arg(seriesId)).toInt(), 29);
+    QCOMPARE(scalar(QStringLiteral("SELECT dtstart_date FROM recurrence_series WHERE id='%1'").arg(seriesId)).toString(), QStringLiteral("2024-02-29"));
+
+    QString timed = store.createTask(QStringLiteral("闰日定时"));
+    Entity timedValue = store.entity(timed);
+    timedValue.dueAt = utc(2024, 2, 29, 0, 30);
+    timedValue.recurrence = QStringLiteral("RRULE:FREQ=YEARLY;INTERVAL=2");
+    QVERIFY2(store.saveTask(timedValue), qPrintable(store.lastError()));
+    QVERIFY2(store.setCompleted(timed, true), qPrintable(store.lastError()));
+    QString next = nextOccurrence(store, timed);
+    QVERIFY(!next.isEmpty());
+    QCOMPARE(store.entity(next).dueAt, utc(2026, 2, 28, 0, 30));
+    timed = next;
+    QVERIFY2(store.setCompleted(timed, true), qPrintable(store.lastError()));
+    next = nextOccurrence(store, timed);
+    QVERIFY(!next.isEmpty());
+    QCOMPARE(store.entity(next).dueAt, utc(2028, 2, 29, 0, 30));
+
+    // 编辑单个实例的日期不会覆盖共享 series 的原始月份/日期锚点。
+    QString editAnchor = store.createTask(QStringLiteral("年度锚点不随实例编辑变化"));
+    Entity editValue = store.entity(editAnchor);
+    editValue.allDayDate = QDate(2024, 2, 29);
+    editValue.recurrence = QStringLiteral("yearly");
+    QVERIFY2(store.saveTask(editValue), qPrintable(store.lastError()));
+    const QString editSeries = store.entity(editAnchor).recurrenceSeriesId;
+    QVERIFY2(store.setCompleted(editAnchor, true), qPrintable(store.lastError()));
+    editAnchor = nextOccurrence(store, editAnchor);
+    QVERIFY(!editAnchor.isEmpty());
+    QCOMPARE(store.entity(editAnchor).allDayDate, QDate(2025, 2, 28));
+    Entity editedInstance = store.entity(editAnchor);
+    editedInstance.allDayDate = QDate(2025, 3, 1);
+    editedInstance.title = QStringLiteral("编辑后的实例");
+    QVERIFY2(store.saveTask(editedInstance), qPrintable(store.lastError()));
+    QCOMPARE(scalar(QStringLiteral("SELECT dtstart_date FROM recurrence_series WHERE id='%1'").arg(editSeries)).toString(), QStringLiteral("2024-02-29"));
+    QCOMPARE(scalar(QStringLiteral("SELECT anchor_day FROM recurrence_series WHERE id='%1'").arg(editSeries)).toInt(), 29);
+    QVERIFY2(store.setCompleted(editAnchor, true), qPrintable(store.lastError()));
+    const QString afterEdit = nextOccurrence(store, editAnchor);
+    QVERIFY(!afterEdit.isEmpty());
+    QCOMPARE(store.entity(afterEdit).allDayDate, QDate(2026, 2, 28));
+}
+
+void TaskTests::recurrenceByDayIntervalHolidayAndUnknownYear()
+{
+    QVERIFY(isValidRecurrence(QStringLiteral("ERULE:NAME=FORGETTINGCURVE;CYCLE=0")));
+    QVERIFY(!isValidRecurrence(QStringLiteral("RRULE:FREQ=DAILY;COUNT=2")));
+    QVERIFY(!isValidRecurrence(QStringLiteral("RRULE:FREQ=WEEKLY;TT_SKIP=WEEKEND")));
+    QCOMPARE(recurrenceRRule(QStringLiteral("RRULE:TT_SKIP=WEEKEND,HOLIDAY;BYDAY=SU,MO;INTERVAL=2;FREQ=WEEKLY")),
+             QStringLiteral("FREQ=WEEKLY;INTERVAL=2;BYDAY=MO,SU;TT_SKIP=HOLIDAY,WEEKEND"));
+    QCOMPARE(recurrenceLabel(QStringLiteral("RRULE:FREQ=WEEKLY;INTERVAL=2;BYDAY=MO,WE")), QStringLiteral("每 2 周一,三"));
+    QCOMPARE(recurrenceLabel(QStringLiteral("RRULE:FREQ=DAILY;INTERVAL=1;TT_SKIP=HOLIDAY,WEEKEND")), QStringLiteral("法定工作日"));
+    QCOMPARE(recurrenceLabel(QStringLiteral("RRULE:FREQ=DAILY;INTERVAL=1;TT_SKIP=OFFICIAL_WORKDAY")), QStringLiteral("法定节假日"));
+    QCOMPARE(recurrenceLabel(QStringLiteral("ERULE:NAME=FORGETTINGCURVE;CYCLE=0")), QStringLiteral("记忆曲线"));
+    const QStringList labelledRules = QStringList() << QStringLiteral("yearly")
+                                             << QStringLiteral("RRULE:FREQ=WEEKLY;INTERVAL=1;BYDAY=MO,TU,WE,TH,FR")
+                                             << QStringLiteral("RRULE:FREQ=DAILY;INTERVAL=1;TT_SKIP=HOLIDAY,WEEKEND")
+                                             << QStringLiteral("RRULE:FREQ=DAILY;INTERVAL=1;TT_SKIP=OFFICIAL_WORKDAY")
+                                             << QStringLiteral("RRULE:FREQ=WEEKLY;BYDAY=MO,WE")
+                                             << QStringLiteral("ERULE:NAME=FORGETTINGCURVE;CYCLE=3");
+    for (const QString &rule : labelledRules)
+        QVERIFY(recurrenceLabel(rule) != QStringLiteral("不重复"));
+
+    QVERIFY(open());
+    TaskStore store(Database::instance().connection()); QVERIFY2(store.load(), qPrintable(store.lastError()));
+    QString id = store.createTask(QStringLiteral("多星期"));
+    Entity value = store.entity(id);
+    value.allDayDate = QDate(2026, 1, 5);
+    value.recurrence = QStringLiteral("RRULE:FREQ=WEEKLY;INTERVAL=2;BYDAY=MO,WE,FR");
+    QVERIFY2(store.saveTask(value), qPrintable(store.lastError()));
+    QCOMPARE(store.entity(id).rrule, QStringLiteral("FREQ=WEEKLY;INTERVAL=2;BYDAY=MO,WE,FR"));
+    const QVector<QDate> expected{QDate(2026, 1, 7), QDate(2026, 1, 9), QDate(2026, 1, 19), QDate(2026, 1, 21)};
+    for (const QDate &date : expected) {
+        QVERIFY2(store.setCompleted(id, true), qPrintable(store.lastError()));
+        const QString next = nextOccurrence(store, id);
+        QVERIFY2(!next.isEmpty(), qPrintable(store.lastError()));
+        id = next;
+        QCOMPARE(store.entity(id).allDayDate, date);
+    }
+
+    QString anchored = store.createTask(QStringLiteral("周锚定"));
+    Entity av = store.entity(anchored);
+    av.allDayDate = QDate(2026, 1, 7);
+    av.recurrence = QStringLiteral("RRULE:FREQ=WEEKLY;INTERVAL=2;BYDAY=MO,WE");
+    QVERIFY2(store.saveTask(av), qPrintable(store.lastError()));
+    const QVector<QDate> anchoredExpected{QDate(2026, 1, 19), QDate(2026, 1, 21), QDate(2026, 2, 2)};
+    for (const QDate &date : anchoredExpected) {
+        QVERIFY2(store.setCompleted(anchored, true), qPrintable(store.lastError()));
+        const QString next = nextOccurrence(store, anchored);
+        QVERIFY2(!next.isEmpty(), qPrintable(store.lastError()));
+        anchored = next;
+        QCOMPARE(store.entity(anchored).allDayDate, date);
+    }
+
+    QString holiday = store.createTask(QStringLiteral("跳过节假日"));
+    Entity hv = store.entity(holiday);
+    hv.allDayDate = QDate(2026, 9, 28);
+    hv.recurrence = QStringLiteral("RRULE:FREQ=WEEKLY;INTERVAL=1;BYDAY=MO;TT_SKIP=HOLIDAY");
+    QVERIFY2(store.saveTask(hv), qPrintable(store.lastError()));
+    QVERIFY2(store.setCompleted(holiday, true), qPrintable(store.lastError()));
+    const QString holidayNext = nextOccurrence(store, holiday);
+    QVERIFY2(!holidayNext.isEmpty(), qPrintable(store.lastError()));
+    QCOMPARE(store.entity(holidayNext).allDayDate, QDate(2026, 10, 12));
+
+    QString work = store.createTask(QStringLiteral("法定工作日"));
+    Entity wv = store.entity(work);
+    wv.allDayDate = QDate(2026, 2, 13);
+    wv.recurrence = QStringLiteral("RRULE:FREQ=DAILY;INTERVAL=1;TT_SKIP=HOLIDAY,WEEKEND");
+    QVERIFY2(store.saveTask(wv), qPrintable(store.lastError()));
+    const QVector<QDate> workExpected{QDate(2026, 2, 14), QDate(2026, 2, 24), QDate(2026, 2, 25),
+                                      QDate(2026, 2, 26), QDate(2026, 2, 27), QDate(2026, 2, 28), QDate(2026, 3, 2)};
+    for (const QDate &date : workExpected) {
+        QVERIFY2(store.setCompleted(work, true), qPrintable(store.lastError()));
+        const QString next = nextOccurrence(store, work);
+        QVERIFY2(!next.isEmpty(), qPrintable(store.lastError()));
+        work = next;
+        QCOMPARE(store.entity(work).allDayDate, date);
+    }
+
+    QString official = store.createTask(QStringLiteral("法定节假日"));
+    Entity ov = store.entity(official);
+    ov.allDayDate = QDate(2026, 10, 7);
+    ov.recurrence = QStringLiteral("RRULE:FREQ=DAILY;INTERVAL=1;TT_SKIP=OFFICIAL_WORKDAY");
+    QVERIFY2(store.saveTask(ov), qPrintable(store.lastError()));
+    QVERIFY2(store.setCompleted(official, true), qPrintable(store.lastError()));
+    const QString officialNext = nextOccurrence(store, official);
+    QVERIFY(!officialNext.isEmpty());
+    QCOMPARE(store.entity(officialNext).allDayDate, QDate(2026, 10, 11));
+
+    QString ordinary = store.createTask(QStringLiteral("普通年份"));
+    Entity nv = store.entity(ordinary);
+    nv.allDayDate = QDate(2028, 5, 1);
+    nv.recurrence = QStringLiteral("daily");
+    QVERIFY2(store.saveTask(nv), qPrintable(store.lastError()));
+
+    const int seriesBefore = scalar(QStringLiteral("SELECT COUNT(*) FROM recurrence_series")).toInt();
+    const int entitiesBefore = store.entities().size();
+    const QString failed = store.createTask(QStringLiteral("未知年份"), QString(), QString(), QString(),
+                                            QDate(2028, 1, 1), QDateTime(), QDateTime(), QDateTime(),
+                                            QStringLiteral("RRULE:FREQ=DAILY;INTERVAL=1;TT_SKIP=HOLIDAY"));
+    QVERIFY(failed.isEmpty());
+    QVERIFY(store.lastError().contains(QStringLiteral("节假日")));
+    QCOMPARE(store.entities().size(), entitiesBefore);
+    QCOMPARE(scalar(QStringLiteral("SELECT COUNT(*) FROM recurrence_series")).toInt(), seriesBefore);
+    QCOMPARE(scalar(QStringLiteral("SELECT COUNT(*) FROM entities WHERE title='未知年份'")).toInt(), 0);
+
+    const qint64 holidayRevision = scalar(QStringLiteral("SELECT revision FROM entities WHERE id='%1'").arg(holiday)).toLongLong();
+    Entity bad = store.entity(holiday);
+    bad.allDayDate = QDate(2028, 1, 1);
+    QVERIFY(!store.saveTask(bad));
+    QVERIFY(store.lastError().contains(QStringLiteral("节假日")));
+    QCOMPARE(store.entity(holiday).allDayDate, QDate(2026, 9, 28));
+    QCOMPARE(scalar(QStringLiteral("SELECT revision FROM entities WHERE id='%1'").arg(holiday)).toLongLong(), holidayRevision);
+
+    const QString cross = store.createTask(QStringLiteral("跨年"));
+    Entity cv = store.entity(cross);
+    cv.allDayDate = QDate(2027, 12, 31);
+    cv.recurrence = QStringLiteral("RRULE:FREQ=DAILY;INTERVAL=1;TT_SKIP=HOLIDAY");
+    QVERIFY2(store.saveTask(cv), qPrintable(store.lastError()));
+    const qint64 crossRevision = scalar(QStringLiteral("SELECT revision FROM entities WHERE id='%1'").arg(cross)).toLongLong();
+    const int beforeEntities = store.entities().size();
+    const int beforeLinks = scalar(QStringLiteral("SELECT COUNT(*) FROM recurrence_links")).toInt();
+    const int beforeEvents = scalar(QStringLiteral("SELECT COUNT(*) FROM entity_events")).toInt();
+    QVERIFY(!store.setCompleted(cross, true));
+    QVERIFY(store.lastError().contains(QStringLiteral("节假日")));
+    QVERIFY(!store.entity(cross).completed);
+    QVERIFY(!store.entity(cross).completedAt.isValid());
+    QCOMPARE(store.entities().size(), beforeEntities);
+    QCOMPARE(scalar(QStringLiteral("SELECT COUNT(*) FROM recurrence_links")).toInt(), beforeLinks);
+    QCOMPARE(scalar(QStringLiteral("SELECT COUNT(*) FROM entity_events")).toInt(), beforeEvents);
+    QCOMPARE(scalar(QStringLiteral("SELECT revision FROM entities WHERE id='%1'").arg(cross)).toLongLong(), crossRevision);
+}
+
+void TaskTests::forgettingCurveCycleRestartAndBackup()
+{
+    QVERIFY(open());
+    TaskStore store(Database::instance().connection()); QVERIFY2(store.load(), qPrintable(store.lastError()));
+    QString id = store.createTask(QStringLiteral("记忆曲线"));
+    Entity value = store.entity(id);
+    value.allDayDate = QDate(2026, 1, 1);
+    value.recurrence = QStringLiteral("ERULE:NAME=FORGETTINGCURVE;CYCLE=0");
+    value.continuousReminder = true;
+    QVERIFY2(store.saveTask(value), qPrintable(store.lastError()));
+    QCOMPARE(store.entity(id).rrule, QStringLiteral("NAME=FORGETTINGCURVE;CYCLE=0"));
+    QCOMPARE(store.entity(id).recurrence, QStringLiteral("NAME=FORGETTINGCURVE;CYCLE=0"));
+    QCOMPARE(store.entity(id).recurrenceCycle, 0);
+    QVERIFY(store.entity(id).continuousReminder);
+    const QString seriesId = store.entity(id).recurrenceSeriesId;
+    const qint64 seriesRevision = scalar(QStringLiteral("SELECT revision FROM recurrence_series WHERE id='%1'").arg(seriesId)).toLongLong();
+    const QStringList expectedDates{QStringLiteral("2026-01-02"), QStringLiteral("2026-01-04"), QStringLiteral("2026-01-07"),
+                                    QStringLiteral("2026-01-15"), QStringLiteral("2026-01-30"), QStringLiteral("2026-02-14"),
+                                    QStringLiteral("2026-03-01")};
+    for (int i = 0; i < expectedDates.size(); ++i) {
+        QVERIFY2(store.setCompleted(id, true), qPrintable(store.lastError()));
+        const QString next = nextOccurrence(store, id);
+        QVERIFY2(!next.isEmpty(), qPrintable(store.lastError()));
+        id = next;
+        const Entity instance = store.entity(id);
+        QCOMPARE(instance.allDayDate, QDate::fromString(expectedDates.at(i), Qt::ISODate));
+        QCOMPARE(instance.recurrenceCycle, i + 1);
+        QCOMPARE(instance.rrule, QStringLiteral("NAME=FORGETTINGCURVE;CYCLE=0"));
+        QVERIFY(instance.continuousReminder);
+        QCOMPARE(instance.recurrenceSeriesId, seriesId);
+    }
+    QCOMPARE(scalar(QStringLiteral("SELECT rrule FROM recurrence_series WHERE id='%1'").arg(seriesId)).toString(),
+             QStringLiteral("NAME=FORGETTINGCURVE;CYCLE=0"));
+    QCOMPARE(scalar(QStringLiteral("SELECT revision FROM recurrence_series WHERE id='%1'").arg(seriesId)).toLongLong(), seriesRevision);
+
+    QVERIFY2(store.exportBackup(backupPath()), qPrintable(store.lastError()));
+    const QJsonObject root = readMetadata(backupPath());
+    QCOMPARE(root.value(QStringLiteral("version")).toInt(), 5);
+    bool foundBackupEntity = false;
+    for (const QJsonValue &entry : root.value(QStringLiteral("entities")).toArray()) {
+        const QJsonObject object = entry.toObject();
+        if (object.value(QStringLiteral("id")).toString() != id) continue;
+        QCOMPARE(object.value(QStringLiteral("recurrenceCycle")).toInt(), 7);
+        QVERIFY(object.value(QStringLiteral("continuousReminder")).toBool());
+        QCOMPARE(object.value(QStringLiteral("rrule")).toString(), QStringLiteral("NAME=FORGETTINGCURVE;CYCLE=0"));
+        foundBackupEntity = true;
+    }
+    QVERIFY(foundBackupEntity);
+    QVERIFY(store.trashTask(id));
+    QVERIFY2(store.importBackup(backupPath()), qPrintable(store.lastError()));
+    {
+        TaskStore reloaded(Database::instance().connection()); QVERIFY2(reloaded.load(), qPrintable(reloaded.lastError()));
+        const Entity restored = reloaded.entity(id);
+        QVERIFY(!restored.deleted);
+        QCOMPARE(restored.recurrenceCycle, 7);
+        QVERIFY(restored.continuousReminder);
+        QCOMPARE(restored.rrule, QStringLiteral("NAME=FORGETTINGCURVE;CYCLE=0"));
+        QCOMPARE(restored.allDayDate, QDate(2026, 3, 1));
+        QVERIFY2(reloaded.setCompleted(id, true), qPrintable(reloaded.lastError()));
+        const QString next = nextOccurrence(reloaded, id);
+        QVERIFY2(!next.isEmpty(), qPrintable(reloaded.lastError()));
+        const Entity eighth = reloaded.entity(next);
+        QCOMPARE(eighth.recurrenceCycle, 8);
+        QCOMPARE(eighth.allDayDate, QDate(2026, 3, 16));
+    }
+
+    QString custom = store.createTask(QStringLiteral("记忆曲线自定义"));
+    Entity cv = store.entity(custom);
+    cv.allDayDate = QDate(2026, 1, 1);
+    cv.recurrence = QStringLiteral("ERULE:NAME=FORGETTINGCURVE;CYCLE=3");
+    QVERIFY2(store.saveTask(cv), qPrintable(store.lastError()));
+    QCOMPARE(store.entity(custom).recurrenceCycle, 3);
+    QVERIFY2(store.setCompleted(custom, true), qPrintable(store.lastError()));
+    QString customNext = nextOccurrence(store, custom);
+    QVERIFY(!customNext.isEmpty());
+    QCOMPARE(store.entity(customNext).allDayDate, QDate(2026, 1, 15));
+    QCOMPARE(store.entity(customNext).recurrenceCycle, 4);
+
+    QString timed = store.createTask(QStringLiteral("定时记忆"));
+    Entity tv = store.entity(timed);
+    tv.dueAt = utc(2026, 1, 1, 1);
+    tv.recurrence = QStringLiteral("ERULE:NAME=FORGETTINGCURVE;CYCLE=0");
+    QVERIFY2(store.saveTask(tv), qPrintable(store.lastError()));
+    QVERIFY2(store.setCompleted(timed, true), qPrintable(store.lastError()));
+    QString timedNext = nextOccurrence(store, timed);
+    QVERIFY(!timedNext.isEmpty());
+    QCOMPARE(store.entity(timedNext).dueAt, utc(2026, 1, 2, 1));
+    QVERIFY2(store.setCompleted(timed, false), qPrintable(store.lastError()));
+    QVERIFY(store.entity(timedNext).id.isEmpty());
+    QCOMPARE(store.entity(timed).recurrenceCycle, 0);
+    QVERIFY2(store.setCompleted(timed, true), qPrintable(store.lastError()));
+    timedNext = nextOccurrence(store, timed);
+    QVERIFY(!timedNext.isEmpty());
+    QCOMPARE(store.entity(timedNext).dueAt, utc(2026, 1, 2, 1));
+}
+
+void TaskTests::continuousReminderDeliveryAckSnoozeAndCas()
+{
+    QVERIFY(open());
+    TaskStore store(Database::instance().connection()); QVERIFY2(store.load(), qPrintable(store.lastError()));
+    const QDateTime T = utc(2026, 5, 1, 2);
+    const QString id = store.createTask(QStringLiteral("持续提醒"));
+    const TaskReminder reminder = store.addReminder(id, T);
+    QVERIFY(isUuid(reminder.id));
+    Entity value = store.entity(id);
+    value.continuousReminder = true;
+    QVERIFY2(store.saveTask(value), qPrintable(store.lastError()));
+    const qint64 baseRevision = scalar(QStringLiteral("SELECT revision FROM entities WHERE id='%1'").arg(id)).toLongLong();
+    ReminderScheduler scheduler(&store);
+    QSignalSpy triggered(&scheduler, &ReminderScheduler::reminderTriggered);
+    scheduler.checkDue(T.addSecs(-1));
+    QCOMPARE(reminderSignalCount(triggered, reminder.id), 0);
+    scheduler.checkDue(T);
+    QCOMPARE(reminderSignalCount(triggered, reminder.id), 1);
+    QCOMPARE(scalar(QStringLiteral("SELECT COUNT(*) FROM reminder_deliveries WHERE reminder_id='%1'").arg(reminder.id)).toInt(), 1);
+    QCOMPARE(scalar(QStringLiteral("SELECT revision FROM entities WHERE id='%1'").arg(id)).toLongLong(), baseRevision);
+    Entity afterFirst = store.entity(id);
+    QCOMPARE(afterFirst.reminders.first().deliveredAt, T);
+    QVERIFY(!afterFirst.reminders.first().acknowledgedAt.isValid());
+    QVERIFY(store.isReminderDelivered(reminder.id));
+    QVERIFY(!store.isReminderAcknowledged(reminder.id));
+    auto deliveryTimes = [&]() -> QPair<qint64, qint64> {
+        QSqlQuery query(Database::instance().connection());
+        query.prepare(QStringLiteral("SELECT delivered_at_utc_ms,COALESCE(acknowledged_at_utc_ms,0) FROM reminder_deliveries "
+                                     "WHERE reminder_id=? AND installation_id=?"));
+        query.addBindValue(reminder.id); query.addBindValue(store.installationId());
+        if (query.exec() && query.next()) return qMakePair(query.value(0).toLongLong(), query.value(1).toLongLong());
+        return qMakePair(qint64(0), qint64(0));
+    };
+    QCOMPARE(deliveryTimes().first, T.toMSecsSinceEpoch());
+
+    scheduler.checkDue(T.addSecs(29));
+    QCOMPARE(reminderSignalCount(triggered, reminder.id), 1);
+    scheduler.checkDue(T.addSecs(30));
+    QCOMPARE(reminderSignalCount(triggered, reminder.id), 2);
+    QCOMPARE(deliveryTimes().first, T.addSecs(30).toMSecsSinceEpoch());
+    scheduler.checkDue(T.addSecs(35));
+    QCOMPARE(reminderSignalCount(triggered, reminder.id), 2);
+    scheduler.checkDue(T.addSecs(120));
+    QCOMPARE(reminderSignalCount(triggered, reminder.id), 3);
+    QCOMPARE(deliveryTimes().first, T.addSecs(120).toMSecsSinceEpoch());
+    scheduler.checkDue(T.addSecs(120));
+    QCOMPARE(reminderSignalCount(triggered, reminder.id), 3);
+    QCOMPARE(scalar(QStringLiteral("SELECT revision FROM entities WHERE id='%1'").arg(id)).toLongLong(), baseRevision);
+
+    {
+        TaskStore restarted(Database::instance().connection()); QVERIFY2(restarted.load(), qPrintable(restarted.lastError()));
+        QCOMPARE(restarted.entity(id).reminders.first().deliveredAt, T.addSecs(120));
+        ReminderScheduler restartedScheduler(&restarted);
+        QSignalSpy restartedSpy(&restartedScheduler, &ReminderScheduler::reminderTriggered);
+        restartedScheduler.checkDue(T.addSecs(150));
+        QCOMPARE(reminderSignalCount(restartedSpy, reminder.id), 1);
+        QVERIFY(restarted.acknowledgeReminder(reminder.id, T.addSecs(160)));
+        QVERIFY(restarted.isReminderAcknowledged(reminder.id));
+        QCOMPARE(deliveryTimes().second, T.addSecs(160).toMSecsSinceEpoch());
+        restartedScheduler.checkDue(T.addSecs(200));
+        QCOMPARE(reminderSignalCount(restartedSpy, reminder.id), 1);
+    }
+    QCOMPARE(scalar(QStringLiteral("SELECT revision FROM entities WHERE id='%1'").arg(id)).toLongLong(), baseRevision);
+
+    const QDateTime T2 = utc(2026, 6, 1, 2);
+    const QString late = store.createTask(QStringLiteral("窗口外"));
+    const TaskReminder lateReminder = store.addReminder(late, T2);
+    Entity lv = store.entity(late); lv.continuousReminder = true;
+    QVERIFY2(store.saveTask(lv), qPrintable(store.lastError()));
+    QSignalSpy lateSpy(&scheduler, &ReminderScheduler::reminderTriggered);
+    scheduler.checkDue(T2.addSecs(30 * 60 + 1));
+    QCOMPARE(reminderSignalCount(lateSpy, lateReminder.id), 0);
+    QVERIFY(!store.isReminderDelivered(lateReminder.id));
+
+    const QDateTime T3 = utc(2026, 7, 1, 2);
+    const QString sleep = store.createTask(QStringLiteral("睡眠补一次"));
+    const TaskReminder sleepReminder = store.addReminder(sleep, T3);
+    Entity sv = store.entity(sleep); sv.continuousReminder = true;
+    QVERIFY2(store.saveTask(sv), qPrintable(store.lastError()));
+    QSignalSpy sleepSpy(&scheduler, &ReminderScheduler::reminderTriggered);
+    scheduler.checkDue(T3.addSecs(10 * 60));
+    QCOMPARE(reminderSignalCount(sleepSpy, sleepReminder.id), 1);
+    scheduler.checkDue(T3.addSecs(10 * 60 + 30));
+    QCOMPARE(reminderSignalCount(sleepSpy, sleepReminder.id), 2);
+
+    const QDateTime snoozeNow = T3.addSecs(10 * 60 + 35);
+    QVERIFY2(scheduler.snoozeReminder(sleepReminder.id, 10, snoozeNow), qPrintable(store.lastError()));
+    QCOMPARE(scalar(QStringLiteral("SELECT COUNT(*) FROM reminder_deliveries WHERE reminder_id='%1'").arg(sleepReminder.id)).toInt(), 0);
+    QCOMPARE(store.entity(sleep).reminders.first().triggerAt, snoozeNow.addSecs(600));
+    QVERIFY(!store.isReminderDelivered(sleepReminder.id));
+    scheduler.checkDue(snoozeNow.addSecs(1));
+    QCOMPARE(reminderSignalCount(sleepSpy, sleepReminder.id), 2);
+    const QDateTime snoozedTrigger = snoozeNow.addSecs(600);
+    scheduler.checkDue(snoozedTrigger);
+    QCOMPARE(reminderSignalCount(sleepSpy, sleepReminder.id), 3);
+    scheduler.checkDue(snoozedTrigger.addSecs(30));
+    QCOMPARE(reminderSignalCount(sleepSpy, sleepReminder.id), 4);
+
+    const QDateTime T4 = utc(2026, 8, 1, 2);
+    const QString cas = store.createTask(QStringLiteral("CAS"));
+    const TaskReminder casReminder = store.addReminder(cas, T4);
+    Entity casValue = store.entity(cas); casValue.continuousReminder = true;
+    QVERIFY2(store.saveTask(casValue), qPrintable(store.lastError()));
+    scheduler.checkDue(T4);
+    QVERIFY(store.isReminderDelivered(casReminder.id));
+    TaskStore stale(Database::instance().connection()); QVERIFY2(stale.load(), qPrintable(stale.lastError()));
+    scheduler.checkDue(T4.addSecs(30));
+    QVERIFY(!stale.repeatReminderDelivered(casReminder.id, T4, T4.addSecs(60)));
+    QVERIFY(!stale.lastError().isEmpty());
+    QCOMPARE(scalar(QStringLiteral("SELECT delivered_at_utc_ms FROM reminder_deliveries WHERE reminder_id='%1'").arg(casReminder.id)).toLongLong(),
+             T4.addSecs(30).toMSecsSinceEpoch());
+    QVERIFY(!stale.acknowledgeReminder(casReminder.id, T4.addSecs(70)));
+    QCOMPARE(scalar(QStringLiteral("SELECT COALESCE(acknowledged_at_utc_ms,0) FROM reminder_deliveries WHERE reminder_id='%1'").arg(casReminder.id)).toLongLong(),
+             qint64(0));
+    TaskStore fresh(Database::instance().connection()); QVERIFY2(fresh.load(), qPrintable(fresh.lastError()));
+    QVERIFY(fresh.acknowledgeReminder(casReminder.id, T4.addSecs(80)));
+    QCOMPARE(scalar(QStringLiteral("SELECT acknowledged_at_utc_ms FROM reminder_deliveries WHERE reminder_id='%1'").arg(casReminder.id)).toLongLong(),
+             T4.addSecs(80).toMSecsSinceEpoch());
+    QVERIFY(!fresh.repeatReminderDelivered(casReminder.id, T4.addSecs(30), T4.addSecs(90)));
+    QVERIFY(!stale.repeatReminderDelivered(casReminder.id, T4, T4.addSecs(90)));
+
+    const QDateTime T6 = utc(2027, 1, 1, 2);
+    const QString archivedList = store.createList(QStringLiteral("归档清单"));
+    QVERIFY(isUuid(archivedList));
+    auto addGateTask = [&](const QString &title, const QString &listId) {
+        const QString taskId = store.createTask(title, listId);
+        const TaskReminder row = store.addReminder(taskId, T6);
+        Entity taskValue = store.entity(taskId);
+        taskValue.continuousReminder = true;
+        if (!store.saveTask(taskValue)) qWarning() << store.lastError();
+        return qMakePair(taskId, row.id);
+    };
+    const auto completedPair = addGateTask(QStringLiteral("完成后停止"), QString());
+    const auto abandonedPair = addGateTask(QStringLiteral("放弃后停止"), QString());
+    const auto trashedPair = addGateTask(QStringLiteral("删除后停止"), QString());
+    const auto archivedPair = addGateTask(QStringLiteral("归档清单后停止"), archivedList);
+    const auto notePair = addGateTask(QStringLiteral("转笔记后停止"), QString());
+    const auto deletedPair = addGateTask(QStringLiteral("永久删除后停止"), QString());
+    const QStringList gateReminderIds = QStringList() << completedPair.second << abandonedPair.second
+        << trashedPair.second << archivedPair.second << notePair.second << deletedPair.second;
+    for (const QString &reminderId : gateReminderIds) QVERIFY(isUuid(reminderId));
+    scheduler.checkDue(T6);
+    for (const QString &reminderId : gateReminderIds) QVERIFY(store.isReminderDelivered(reminderId));
+    QSignalSpy gateSpy(&scheduler, &ReminderScheduler::reminderTriggered);
+    QVERIFY(store.setCompleted(completedPair.first, true));
+    QVERIFY(store.abandonTask(abandonedPair.first));
+    QVERIFY(store.trashTask(trashedPair.first));
+    QVERIFY(store.setListArchived(archivedList, true));
+    QVERIFY(store.convertKind(notePair.first, EntityKind::Note));
+    QVERIFY(store.trashTask(deletedPair.first));
+    QVERIFY(store.deletePermanently(deletedPair.first));
+    scheduler.checkDue(T6.addSecs(30));
+    for (const QString &reminderId : gateReminderIds) {
+        QCOMPARE(reminderSignalCount(gateSpy, reminderId), 0);
+        QVERIFY(!store.repeatReminderDelivered(reminderId, T6, T6.addSecs(60)));
+    }
+
+    const QDateTime T7 = utc(2027, 2, 1, 2);
+    const QString one = store.createTask(QStringLiteral("普通单次"));
+    const TaskReminder oneReminder = store.addReminder(one, T7);
+    QSignalSpy oneSpy(&scheduler, &ReminderScheduler::reminderTriggered);
+    scheduler.checkDue(T7);
+    QCOMPARE(reminderSignalCount(oneSpy, oneReminder.id), 1);
+    scheduler.checkDue(T7.addSecs(30));
+    QCOMPARE(reminderSignalCount(oneSpy, oneReminder.id), 1);
+    scheduler.checkDue(T7.addSecs(60));
+    QCOMPARE(reminderSignalCount(oneSpy, oneReminder.id), 1);
+    QVERIFY(!store.acknowledgeReminder(oneReminder.id, T7.addSecs(70)));
+    QCOMPARE(scalar(QStringLiteral("SELECT COALESCE(acknowledged_at_utc_ms,0) FROM reminder_deliveries WHERE reminder_id='%1'").arg(oneReminder.id)).toLongLong(),
+             qint64(0));
+}
+
 void TaskTests::appTimeZoneHelpers()
 {
     QCOMPARE(appTimeZone().id(), QByteArray("Asia/Shanghai"));
@@ -3885,6 +5246,597 @@ void TaskTests::appTimeZoneHelpers()
     QCOMPARE(absolute, utc(2026, 7, 1, 0, 30).addSecs(15).addMSecs(123));
     QCOMPARE(toAppTime(absolute).date(), wall.date()); QCOMPARE(toAppTime(absolute).time(), wall.time());
     QVERIFY(appNow().isValid()); QCOMPARE(appNow().timeSpec(), Qt::UTC);
+}
+
+void TaskTests::listPinningOrderingAndCas()
+{
+    QVERIFY(open()); TaskStore store(Database::instance().connection()); QVERIFY(store.load());
+    const auto findRow = [&store](const QString &id) {
+        for (const TaskList &row : store.lists()) if (row.id == id) return row;
+        return TaskList();
+    };
+    const QString inbox = store.inboxListId();
+    const qint64 inboxRevision = scalar(QStringLiteral("SELECT revision FROM lists WHERE id='%1'").arg(inbox)).toLongLong();
+    QVERIFY(!store.setListPinned(inbox, true));
+    QVERIFY(!store.lastError().isEmpty());
+    QCOMPARE(scalar(QStringLiteral("SELECT pinned FROM lists WHERE id='%1'").arg(inbox)).toInt(), 0);
+    QCOMPARE(scalar(QStringLiteral("SELECT revision FROM lists WHERE id='%1'").arg(inbox)).toLongLong(), inboxRevision);
+    QVERIFY(!store.setListPinned(newUuid(), true));
+
+    const QString folder = store.createFolder(QStringLiteral("置顶组织"), QStringLiteral("📁"));
+    const QString a = store.createList(QStringLiteral("A"));
+    const QString b = store.createList(QStringLiteral("B"));
+    const QString c = store.createList(QStringLiteral("C"));
+    const QString f1 = store.createList(QStringLiteral("F1"), folder);
+    const QString f2 = store.createList(QStringLiteral("F2"), folder);
+    QVERIFY(isUuid(a) && isUuid(b) && isUuid(c) && isUuid(f1) && isUuid(f2));
+    const int sortC = findRow(c).sortOrder;
+    const int sortF2 = findRow(f2).sortOrder;
+    QVERIFY2(store.setListPinned(c, true), qPrintable(store.lastError()));
+    TaskList pinnedC = findRow(c);
+    QVERIFY(pinnedC.pinned);
+    QCOMPARE(pinnedC.sortOrder, sortC);                                    // 置顶不修改 sortOrder
+    QCOMPARE(pinnedC.revision, qint64(2));
+    QVERIFY2(store.setListPinned(c, true), qPrintable(store.lastError())); // 幂等零写入
+    QCOMPARE(findRow(c).revision, qint64(2));
+    QCOMPARE(scalar(QStringLiteral("SELECT pinned FROM lists WHERE id='%1'").arg(c)).toInt(), 1);
+    QVERIFY2(store.setListPinned(f2, true), qPrintable(store.lastError()));
+    QCOMPARE(findRow(f2).sortOrder, sortF2);
+
+    // 重载后持久化；顶层与文件夹内都按 pinned 优先，再沿用 sortOrder/稳定回退。
+    TaskStore reloaded(Database::instance().connection()); QVERIFY2(reloaded.load(), qPrintable(reloaded.lastError()));
+    const auto idsFor = [](const QVector<TaskList> &rows, const QString &folderId) {
+        QStringList ids;
+        for (const TaskList &row : rows)
+            if (row.folderId == folderId && !row.inbox) ids.append(row.id);
+        return ids;
+    };
+    QVector<TaskList> topRows, folderRows;
+    for (const TaskList &row : reloaded.lists()) {
+        if (row.folderId.isEmpty() && !row.inbox) topRows.append(row);
+        if (row.folderId == folder) folderRows.append(row);
+    }
+    QCOMPARE(idsFor(topRows, QString()), QStringList() << c << a << b);
+    QCOMPARE(idsFor(folderRows, folder), QStringList() << f2 << f1);
+    // 取消置顶后回到原 sortOrder 顺序。
+    QVERIFY(reloaded.setListPinned(c, false));
+    QCOMPARE(idsFor(reloaded.lists(), QString()), QStringList() << a << b << c);
+
+    // 归档区语义不变：归档清单即使带 pinned 也不改变归档区排序。
+    const QString archived1 = reloaded.createList(QStringLiteral("归档一"));
+    const QString archived2 = reloaded.createList(QStringLiteral("归档二"));
+    QVERIFY(reloaded.setListArchived(archived1, true));
+    QVERIFY(reloaded.setListArchived(archived2, true));
+    QVERIFY(reloaded.setListPinned(archived2, true));
+    QStringList archivedOrder;
+    for (const TaskList &row : reloaded.lists())
+        if (row.archivedAtUtcMs > 0) archivedOrder.append(row.id);
+    QCOMPARE(archivedOrder, QStringList() << archived1 << archived2);
+}
+
+void TaskTests::cloneListActiveTopologyAndData()
+{
+    QVERIFY(open()); TaskStore store(Database::instance().connection()); QVERIFY(store.load());
+    const QString folder = store.createFolder(QStringLiteral("复制文件夹"), QStringLiteral("📁"));
+    const QString list = store.createList(QStringLiteral("项目"), folder, EntityKind::Task,
+                                          QStringLiteral("🗂"), QStringLiteral("#A0B1C2"));
+    QVERIFY(isUuid(list));
+    const QString other = store.createList(QStringLiteral("其他清单"));
+    const QString section1 = store.createSection(list, QStringLiteral("阶段一"));
+    const QString section2 = store.createSection(list, QStringLiteral("阶段二"));
+    QVERIFY(isUuid(other) && isUuid(section1) && isUuid(section2));
+
+    const QString parent = store.createTask(QStringLiteral("父任务"), list, section1);
+    Entity parentValue = store.entity(parent);
+    parentValue.body = QStringLiteral("**父正文**");
+    parentValue.priority = 3;
+    parentValue.sortOrder = 17;
+    parentValue.pinnedAt = utc(2026, 1, 1, 8);
+    parentValue.allDayDate = QDate(2026, 5, 1);
+    parentValue.allDayEndDate = QDate(2026, 5, 3);
+    parentValue.tags = QStringList{QStringLiteral("标签甲"), QStringLiteral("标签乙")};
+    QVERIFY2(store.saveTask(parentValue), qPrintable(store.lastError()));
+    const QString child = store.createSubtask(QStringLiteral("子任务"), parent);
+    QVERIFY(isUuid(child));
+    const QString checked = store.addChecklistItem(parent, QStringLiteral("已完成项"));
+    QVERIFY(isUuid(checked));
+    QVERIFY(store.setChecklistDone(checked, true));
+    const QString unchecked = store.addChecklistItem(parent, QStringLiteral("待办项"));
+    QVERIFY(isUuid(unchecked));
+
+    const QDateTime past = utcNow().addSecs(-3600);
+    const QDateTime future = utcNow().addSecs(7200);
+    const TaskReminder sourcePast = store.addReminder(parent, past);
+    const TaskReminder sourceFuture = store.addReminder(parent, future);
+    QVERIFY(isUuid(sourcePast.id) && isUuid(sourceFuture.id));
+    const QDateTime baseNow = utcNow();
+    QVERIFY(store.markReminderDelivered(sourcePast.id, sourcePast.triggerAt, baseNow.addSecs(5)));
+
+    QByteArray attachmentBytes("clone-attachment-original-bytes");
+    const QString attachmentSource = m_directory->filePath(QStringLiteral("原件.txt"));
+    QVERIFY(writeBytes(attachmentSource, attachmentBytes));
+    const Attachment sourceAttachment = store.importAttachment(parent, attachmentSource);
+    QVERIFY(isUuid(sourceAttachment.id));
+    QVERIFY(store.saveDesktopState(parent, NoteColor::Blue, QRect(10, 20, 300, 200), 4, NoteLayer::OnTop, true));
+
+    const QString doneParent = store.createTask(QStringLiteral("完成父"), list, section2);
+    const QString doneChild = store.createSubtask(QStringLiteral("完成父子"), doneParent);
+    QVERIFY(isUuid(doneParent) && isUuid(doneChild));
+    QVERIFY(store.setCompleted(doneParent, true));
+    const QString done = store.createTask(QStringLiteral("已完成"), list, section1);
+    const TaskReminder donePast = store.addReminder(done, past.addSecs(-100));
+    QVERIFY(isUuid(done) && isUuid(donePast.id));
+    QVERIFY(store.setCompleted(done, true));
+    const QString abandoned = store.createTask(QStringLiteral("已放弃"), list, section1);
+    QVERIFY(isUuid(abandoned) && store.abandonTask(abandoned));
+    const QString note = store.createNote(QStringLiteral("笔记"), list, section2);
+    QVERIFY(isUuid(note));
+    Entity noteValue = store.entity(note);
+    noteValue.body = QStringLiteral("笔记正文");
+    noteValue.tags = QStringList{QStringLiteral("标签甲")};
+    QVERIFY(store.saveTask(noteValue));
+    const QString noteItem = store.addChecklistItem(note, QStringLiteral("笔记检查项"));
+    QVERIFY(isUuid(noteItem));
+    const QString trashed = store.createTask(QStringLiteral("回收站任务"), list);
+    QVERIFY(isUuid(trashed) && store.trashTask(trashed));
+
+    const QString binding = newUuid();
+    QVERIFY(execute(QStringLiteral("INSERT INTO sync_bindings(id,entity_type,entity_id,remote_id,updated_at_utc_ms) VALUES('%1','task','%2','remote-parent',1)")
+                        .arg(binding, parent)));
+    TaskList sourceBefore;
+    for (const TaskList &row : store.lists()) if (row.id == list) sourceBefore = row;
+    const Entity parentBefore = store.entity(parent);
+    const qint64 sourceEntityRevision = scalar(QStringLiteral("SELECT revision FROM entities WHERE id='%1'").arg(parent)).toLongLong();
+    const QList<QVariantList> sourceEntitiesBefore = queryRows(
+        QStringLiteral("SELECT id||'|'||revision||'|'||status||'|'||list_id||'|'||COALESCE(parent_id,'') FROM entities "
+                       "WHERE list_id='%1' ORDER BY id").arg(list));
+
+    QVERIFY(store.setLocalMeta(QStringLiteral("signed_in"), QStringLiteral("1")));
+    QCOMPARE(store.outbox().size(), 0);
+    const QString cloneId = store.cloneList(list, QStringLiteral("active"));
+    QVERIFY2(isUuid(cloneId), qPrintable(store.lastError()));
+    QVERIFY(cloneId != list);
+    const QVector<OutboxItem> cloneOutbox = store.outbox();
+
+    TaskList clone;
+    for (const TaskList &row : store.lists()) if (row.id == cloneId) clone = row;
+    QCOMPARE(clone.name, QStringLiteral("项目 副本"));
+    QCOMPARE(clone.folderId, folder);
+    QCOMPARE(clone.kind, EntityKind::Task);
+    QCOMPARE(clone.icon, QStringLiteral("🗂"));
+    QCOMPARE(clone.color, QStringLiteral("#A0B1C2"));
+    QVERIFY(!clone.pinned && clone.archivedAtUtcMs == 0 && !clone.inbox);
+    QCOMPARE(clone.sortOrder, sourceBefore.sortOrder + 1);
+    QCOMPARE(clone.revision, qint64(1));
+    QCOMPARE(clone.serverRevision, qint64(0));
+
+    // 源清单和源内容不变。
+    TaskList sourceAfter;
+    for (const TaskList &row : store.lists()) if (row.id == list) sourceAfter = row;
+    QCOMPARE(sourceAfter.revision, sourceBefore.revision);
+    QCOMPARE(sourceAfter.sortOrder, sourceBefore.sortOrder);
+    QCOMPARE(scalar(QStringLiteral("SELECT revision FROM entities WHERE id='%1'").arg(parent)).toLongLong(), sourceEntityRevision);
+    QCOMPARE(queryRows(QStringLiteral("SELECT id||'|'||revision||'|'||status||'|'||list_id||'|'||COALESCE(parent_id,'') FROM entities "
+                                      "WHERE list_id='%1' ORDER BY id").arg(list)), sourceEntitiesBefore);
+    QVERIFY(QFile::exists(attachmentPath(sourceAttachment.relativePath)));
+    QCOMPARE(store.desktopNote(parent).color, NoteColor::Blue);
+
+    // active：只复制未完成任务 + 全部笔记；完成父级的子树排除。
+    QVector<Entity> cloned;
+    for (const Entity &entity : store.entities()) if (entity.listId == cloneId) cloned.append(entity);
+    QCOMPARE(cloned.size(), 3);
+    QHash<QString, Entity> byTitle;
+    for (const Entity &entity : cloned) byTitle.insert(entity.title, entity);
+    QVERIFY(byTitle.contains(QStringLiteral("父任务")));
+    QVERIFY(byTitle.contains(QStringLiteral("子任务")));
+    QVERIFY(byTitle.contains(QStringLiteral("笔记")));
+    QVERIFY(!byTitle.contains(QStringLiteral("完成父")));
+    QVERIFY(!byTitle.contains(QStringLiteral("完成父子")));
+    QVERIFY(!byTitle.contains(QStringLiteral("已完成")));
+    QVERIFY(!byTitle.contains(QStringLiteral("已放弃")));
+    QVERIFY(!byTitle.contains(QStringLiteral("回收站任务")));
+    const Entity cloneParent = byTitle.value(QStringLiteral("父任务"));
+    const Entity cloneChild = byTitle.value(QStringLiteral("子任务"));
+    const Entity cloneNote = byTitle.value(QStringLiteral("笔记"));
+    QVERIFY(cloneParent.id != parent && cloneChild.id != child && cloneNote.id != note);
+    QCOMPARE(cloneChild.parentId, cloneParent.id);
+    QVERIFY(cloneParent.parentId.isEmpty());
+    QCOMPARE(cloneParent.body, QStringLiteral("**父正文**"));
+    QCOMPARE(cloneParent.priority, 3);
+    QCOMPARE(cloneParent.sortOrder, qint64(17));
+    QCOMPARE(cloneParent.pinnedAt, parentBefore.pinnedAt);
+    QCOMPARE(cloneParent.allDayDate, QDate(2026, 5, 1));
+    QCOMPARE(cloneParent.allDayEndDate, QDate(2026, 5, 3));
+    QCOMPARE(cloneParent.status, TaskStatus::Active);
+    QVERIFY(!cloneParent.completed && !cloneParent.deleted);
+    QVERIFY(cloneParent.tags.contains(QStringLiteral("标签甲")));
+    QVERIFY(cloneParent.tags.contains(QStringLiteral("标签乙")));
+    QCOMPARE(cloneParent.tags.size(), 2);
+    QCOMPARE(cloneNote.kind, EntityKind::Note);
+    QCOMPARE(cloneNote.body, QStringLiteral("笔记正文"));
+    QCOMPARE(cloneNote.tags, QStringList{QStringLiteral("标签甲")});
+    QCOMPARE(cloneNote.checklist.size(), 1);
+    QCOMPARE(cloneNote.checklist.first().text, QStringLiteral("笔记检查项"));
+    QVERIFY(cloneNote.checklist.first().id != noteItem);
+
+    // 分区新 UUID，任务分区映射到新分区。
+    QVector<Section> cloneSections;
+    for (const Section &section : store.sections()) if (section.listId == cloneId) cloneSections.append(section);
+    QCOMPARE(cloneSections.size(), 2);
+    Section cloneStage1, cloneStage2;
+    for (const Section &section : cloneSections) {
+        if (section.name == QStringLiteral("阶段一")) cloneStage1 = section;
+        if (section.name == QStringLiteral("阶段二")) cloneStage2 = section;
+    }
+    QVERIFY(isUuid(cloneStage1.id) && isUuid(cloneStage2.id));
+    QVERIFY(cloneStage1.id != section1 && cloneStage2.id != section2);
+    QCOMPARE(cloneStage1.sortOrder, store.sections().at(0).sortOrder); // 同源分区顺序字段
+    QCOMPARE(cloneParent.sectionId, cloneStage1.id);
+    QCOMPARE(cloneChild.sectionId, cloneStage1.id);
+    QCOMPARE(cloneNote.sectionId, cloneStage2.id);
+    QCOMPARE(cloneStage1.revision, qint64(1));
+    QCOMPARE(cloneStage1.serverRevision, qint64(0));
+
+    // 检查项新 UUID、内容与勾选保留。
+    QCOMPARE(cloneParent.checklist.size(), 2);
+    QSet<QString> sourceChecklistIds{checked, unchecked};
+    for (const ChecklistItem &item : cloneParent.checklist) {
+        QVERIFY(!sourceChecklistIds.contains(item.id));
+        QCOMPARE(item.entityId, cloneParent.id);
+        QCOMPARE(item.revision, qint64(1));
+        QCOMPARE(item.serverRevision, qint64(0));
+    }
+    QCOMPARE(cloneParent.checklist.at(0).text, QStringLiteral("已完成项"));
+    QVERIFY(cloneParent.checklist.at(0).done);
+    QCOMPARE(cloneParent.checklist.at(1).text, QStringLiteral("待办项"));
+    QVERIFY(!cloneParent.checklist.at(1).done);
+
+    // 提醒新 UUID；过去提醒写入防补发凭证，未来提醒保持未投递。
+    QCOMPARE(cloneParent.reminders.size(), 2);
+    const TaskReminder clonedPast = cloneParent.reminders.at(0);
+    const TaskReminder clonedFuture = cloneParent.reminders.at(1);
+    QCOMPARE(clonedPast.triggerAt, sourcePast.triggerAt);
+    QCOMPARE(clonedFuture.triggerAt, sourceFuture.triggerAt);
+    QVERIFY(clonedPast.id != sourcePast.id && clonedFuture.id != sourceFuture.id);
+    QVERIFY(store.isReminderDelivered(clonedPast.id));
+    QVERIFY(!store.isReminderDelivered(clonedFuture.id));
+    QCOMPARE(scalar(QStringLiteral("SELECT COUNT(*) FROM reminder_deliveries WHERE reminder_id='%1' AND installation_id='%2'")
+                        .arg(clonedPast.id, store.installationId())).toInt(), 1);
+    QCOMPARE(scalar(QStringLiteral("SELECT COUNT(*) FROM reminder_deliveries WHERE reminder_id='%1'").arg(clonedFuture.id)).toInt(), 0);
+    QCOMPARE(scalar(QStringLiteral("SELECT revision FROM reminders WHERE id='%1'").arg(clonedPast.id)).toLongLong(), qint64(1));
+    {
+        ReminderScheduler scheduler(&store);
+        QSignalSpy triggered(&scheduler, &ReminderScheduler::reminderTriggered);
+        scheduler.checkDue(baseNow.addSecs(10));
+        QCOMPARE(triggered.count(), 0); // 复制过去的提醒不触发补发
+    }
+
+    // 标签关系新 UUID，标签本体复用。
+    {
+        QSqlQuery query(Database::instance().connection());
+        const QString tagId = scalar(QStringLiteral("SELECT id FROM tags WHERE normalized_name='标签甲'")).toString();
+        QVERIFY(isUuid(tagId));
+        QCOMPARE(scalar(QStringLiteral("SELECT COUNT(*) FROM entity_tags WHERE entity_id='%1' AND tag_id='%2'").arg(cloneParent.id, tagId)).toInt(), 1);
+        QCOMPARE(scalar(QStringLiteral("SELECT COUNT(*) FROM entity_tags WHERE entity_id='%1' AND tag_id='%2'").arg(note, tagId)).toInt(), 1);
+        QVERIFY(scalar(QStringLiteral("SELECT id FROM entity_tags WHERE entity_id='%1' AND tag_id='%2'").arg(cloneParent.id, tagId)).toString()
+                != scalar(QStringLiteral("SELECT id FROM entity_tags WHERE entity_id='%1' AND tag_id='%2'").arg(parent, tagId)).toString());
+    }
+
+    // 附件：新记录 + 独立受管文件副本，不共享 relative_path。
+    const QVector<Attachment> cloneAttachments = store.attachments(cloneParent.id);
+    QCOMPARE(cloneAttachments.size(), 1);
+    const Attachment cloneAttachment = cloneAttachments.first();
+    QVERIFY(cloneAttachment.id != sourceAttachment.id);
+    QVERIFY(cloneAttachment.relativePath != sourceAttachment.relativePath);
+    QCOMPARE(cloneAttachment.originalName, sourceAttachment.originalName);
+    QCOMPARE(cloneAttachment.mime, sourceAttachment.mime);
+    QCOMPARE(cloneAttachment.sha256, sourceAttachment.sha256);
+    QCOMPARE(cloneAttachment.size, sourceAttachment.size);
+    QCOMPARE(cloneAttachment.localState, AttachmentFileState::Available);
+    QCOMPARE(cloneAttachment.revision, qint64(1));
+    QCOMPARE(cloneAttachment.serverRevision, qint64(0));
+    QCOMPARE(readBytes(attachmentPath(cloneAttachment.relativePath)), attachmentBytes);
+    QVERIFY(QFile::exists(attachmentPath(sourceAttachment.relativePath)));
+    // 源附件删除不影响副本文件独立存在（不共享路径）。
+    QVERIFY(store.removeAttachment(parent, sourceAttachment.id));
+    QVERIFY(QFile::exists(attachmentPath(cloneAttachment.relativePath)));
+
+    // 不复制桌面便签与同步绑定（未投影的默认空对象 id 为空，桌面便签不随复制出现）。
+    QVERIFY(store.desktopNote(cloneParent.id).id.isEmpty());
+    QVERIFY(store.desktopNote(cloneChild.id).id.isEmpty());
+    QVERIFY(store.desktopNote(child).id.isEmpty());
+    QCOMPARE(scalar(QStringLiteral("SELECT COUNT(*) FROM sync_bindings WHERE entity_id='%1'").arg(cloneParent.id)).toInt(), 0);
+    QCOMPARE(scalar(QStringLiteral("SELECT COUNT(*) FROM sync_bindings WHERE entity_id='%1'").arg(parent)).toInt(), 1);
+    QVERIFY(!cloneOutbox.isEmpty());
+    const QSet<QString> oldIds{list, parent, child, doneParent, doneChild, done, abandoned, note, trashed,
+                               section1, section2, sourcePast.id, sourceFuture.id, sourceAttachment.id};
+    for (const OutboxItem &item : cloneOutbox) {
+        QVERIFY2(!oldIds.contains(item.entityId), qPrintable(item.entityId));
+        QVERIFY(isUuid(item.id) && isUuid(item.batchId));
+    }
+    bool sawListOutbox = false, sawEntityOutbox = false;
+    for (const OutboxItem &item : cloneOutbox) {
+        if (item.entityId == cloneId) sawListOutbox = true;
+        if (item.entityId == cloneParent.id) sawEntityOutbox = true;
+    }
+    QVERIFY(sawListOutbox && sawEntityOutbox);
+
+    // 重载验证持久化。
+    TaskStore reloaded(Database::instance().connection()); QVERIFY2(reloaded.load(), qPrintable(reloaded.lastError()));
+    QCOMPARE(reloaded.entity(cloneParent.id).title, QStringLiteral("父任务"));
+    QCOMPARE(reloaded.attachments(cloneParent.id).size(), 1);
+}
+
+void TaskTests::cloneListPreserveResetAndRecurrence()
+{
+    QVERIFY(open()); TaskStore store(Database::instance().connection()); QVERIFY(store.load());
+    const QString list = store.createList(QStringLiteral("重复清单"));
+    const QString recurring = store.createTask(QStringLiteral("每日重复"), list, QString(), QString(),
+                                                QDate(2026, 5, 1), QDateTime(), QDateTime(), QDateTime(),
+                                                QStringLiteral("daily"));
+    QVERIFY(isUuid(recurring));
+    QVERIFY(store.setCompleted(recurring, true));
+    const Entity sourceDone = store.entity(recurring);
+    QString nextId;
+    for (const Entity &entity : store.entities())
+        if (entity.id != recurring && entity.recurrenceSeriesId == sourceDone.recurrenceSeriesId) nextId = entity.id;
+    QVERIFY(isUuid(nextId));
+    QVERIFY(isUuid(sourceDone.recurrenceSeriesId));
+    QCOMPARE(scalar(QStringLiteral("SELECT COUNT(*) FROM recurrence_series")).toInt(), 1);
+    QCOMPARE(scalar(QStringLiteral("SELECT COUNT(*) FROM recurrence_links")).toInt(), 1);
+    const QString sourceLinkId = scalar(QStringLiteral("SELECT id FROM recurrence_links WHERE source_id='%1'").arg(recurring)).toString();
+    QVERIFY(isUuid(sourceLinkId));
+
+    const QString preserved = store.cloneList(list, QStringLiteral("all-preserve"));
+    QVERIFY2(isUuid(preserved), qPrintable(store.lastError()));
+    QVector<Entity> preservedEntities;
+    for (const Entity &entity : store.entities()) if (entity.listId == preserved) preservedEntities.append(entity);
+    QCOMPARE(preservedEntities.size(), 2);
+    Entity preserveDone, preserveNext;
+    for (const Entity &entity : preservedEntities) {
+        if (entity.status == TaskStatus::Completed) preserveDone = entity;
+        else preserveNext = entity;
+    }
+    QVERIFY(isUuid(preserveDone.id) && isUuid(preserveNext.id));
+    QVERIFY(preserveDone.recurrenceSeriesId != sourceDone.recurrenceSeriesId);
+    QCOMPARE(preserveNext.recurrenceSeriesId, preserveDone.recurrenceSeriesId);
+    QVERIFY(!preserveDone.occurrenceKey.isEmpty() && !preserveNext.occurrenceKey.isEmpty());
+    QVERIFY(preserveDone.occurrenceKey != sourceDone.occurrenceKey);
+    QVERIFY(preserveDone.occurrenceKey != preserveNext.occurrenceKey);
+    QCOMPARE(scalar(QStringLiteral("SELECT COUNT(*) FROM recurrence_series")).toInt(), 2);
+    QCOMPARE(scalar(QStringLiteral("SELECT COUNT(*) FROM recurrence_links")).toInt(), 2);
+    QCOMPARE(scalar(QStringLiteral("SELECT source_id FROM recurrence_links WHERE source_id='%1'").arg(recurring)).toString(), recurring);
+    QCOMPARE(scalar(QStringLiteral("SELECT next_id FROM recurrence_links WHERE source_id='%1'").arg(recurring)).toString(), nextId);
+    QCOMPARE(scalar(QStringLiteral("SELECT next_id FROM recurrence_links WHERE source_id='%1'").arg(preserveDone.id)).toString(), preserveNext.id);
+    QCOMPARE(scalar(QStringLiteral("SELECT next_revision FROM recurrence_links WHERE source_id='%1'").arg(preserveDone.id)).toInt(), 1);
+    QCOMPARE(scalar(QStringLiteral("SELECT revision FROM recurrence_links WHERE source_id='%1'").arg(preserveDone.id)).toLongLong(), qint64(1));
+    QCOMPARE(scalar(QStringLiteral("SELECT server_revision FROM recurrence_links WHERE source_id='%1'").arg(preserveDone.id)).toLongLong(), qint64(0));
+    QCOMPARE(scalar(QStringLiteral("SELECT COUNT(*) FROM recurrence_series WHERE id='%1' AND revision=1 AND server_revision=0").arg(preserveDone.recurrenceSeriesId)).toInt(), 1);
+    QCOMPARE(preserveDone.recurrence, QStringLiteral("daily"));
+
+    const QString reset = store.cloneList(list, QStringLiteral("all-reset"));
+    QVERIFY2(isUuid(reset), qPrintable(store.lastError()));
+    QVector<Entity> resetEntities;
+    for (const Entity &entity : store.entities()) if (entity.listId == reset) resetEntities.append(entity);
+    QCOMPARE(resetEntities.size(), 2);
+    for (const Entity &entity : resetEntities) {
+        QCOMPARE(entity.status, TaskStatus::Active);
+        QVERIFY(!entity.completed && !entity.completedAt.isValid());
+        QVERIFY(!entity.abandonedAt.isValid());
+        QVERIFY(isUuid(entity.recurrenceSeriesId));
+        QVERIFY(!entity.occurrenceKey.isEmpty());
+        QVERIFY(entity.recurrenceSeriesId != sourceDone.recurrenceSeriesId);
+        QVERIFY(entity.recurrenceSeriesId != preserveDone.recurrenceSeriesId);
+    }
+    QCOMPARE(resetEntities.at(0).recurrenceSeriesId, resetEntities.at(1).recurrenceSeriesId);
+    QVERIFY(resetEntities.at(0).occurrenceKey != resetEntities.at(1).occurrenceKey);
+    QCOMPARE(scalar(QStringLiteral("SELECT COUNT(*) FROM recurrence_links")).toInt(), 2); // reset 后 completed 变 active，不复制 link
+
+    const QString active = store.cloneList(list, QStringLiteral("active"));
+    QVERIFY2(isUuid(active), qPrintable(store.lastError()));
+    QVector<Entity> activeEntities;
+    for (const Entity &entity : store.entities()) if (entity.listId == active) activeEntities.append(entity);
+    QCOMPARE(activeEntities.size(), 1);
+    QVERIFY(activeEntities.first().id != nextId);
+    QVERIFY(activeEntities.first().recurrenceSeriesId != sourceDone.recurrenceSeriesId);
+    QVERIFY(activeEntities.first().recurrenceSeriesId != preserveDone.recurrenceSeriesId);
+    QCOMPARE(scalar(QStringLiteral("SELECT COUNT(*) FROM recurrence_links")).toInt(), 2);
+
+    // abandoned 在 all-reset 中保留非完成状态；completed 恢复 active；已删除不复制。
+    const QString plain = store.createList(QStringLiteral("状态清单"));
+    const QString abandoned = store.createTask(QStringLiteral("放弃任务"), plain);
+    QVERIFY(store.abandonTask(abandoned));
+    const Entity abandonedSource = store.entity(abandoned);
+    const QString completed = store.createTask(QStringLiteral("完成任务"), plain);
+    QVERIFY(store.setCompleted(completed, true));
+    const QString trashed = store.createTask(QStringLiteral("回收任务"), plain);
+    QVERIFY(store.trashTask(trashed));
+    const QString resetPlain = store.cloneList(plain, QStringLiteral("all-reset"));
+    QVERIFY2(isUuid(resetPlain), qPrintable(store.lastError()));
+    QVector<Entity> plainEntities;
+    for (const Entity &entity : store.entities()) if (entity.listId == resetPlain) plainEntities.append(entity);
+    QCOMPARE(plainEntities.size(), 2);
+    QHash<QString, Entity> byTitle;
+    for (const Entity &entity : plainEntities) byTitle.insert(entity.title, entity);
+    QCOMPARE(byTitle.value(QStringLiteral("放弃任务")).status, TaskStatus::Abandoned);
+    QCOMPARE(byTitle.value(QStringLiteral("放弃任务")).abandonedAt, abandonedSource.abandonedAt);
+    QCOMPARE(byTitle.value(QStringLiteral("完成任务")).status, TaskStatus::Active);
+    QVERIFY(!byTitle.value(QStringLiteral("完成任务")).completed);
+    QVERIFY(!byTitle.value(QStringLiteral("完成任务")).completedAt.isValid());
+    QVERIFY(!byTitle.contains(QStringLiteral("回收任务")));
+}
+
+void TaskTests::cloneListAttachmentAtomicity()
+{
+    QVERIFY(open()); TaskStore store(Database::instance().connection()); QVERIFY(store.load());
+    const QString list = store.createList(QStringLiteral("附件原子清单"));
+    const QString task = store.createTask(QStringLiteral("带附件任务"), list);
+    QVERIFY(isUuid(list) && isUuid(task));
+    const QString item = store.addChecklistItem(task, QStringLiteral("检查项"));
+    QVERIFY(isUuid(item));
+    const TaskReminder reminder = store.addReminder(task, utcNow().addSecs(3600));
+    QVERIFY(isUuid(reminder.id));
+    const QString file = m_directory->filePath(QStringLiteral("原子附件.bin"));
+    const QByteArray bytes("atomic-clone-attachment");
+    QVERIFY(writeBytes(file, bytes));
+    const Attachment attachment = store.importAttachment(task, file);
+    QVERIFY(isUuid(attachment.id));
+    Entity tagged = store.entity(task);
+    tagged.tags = QStringList{QStringLiteral("原子标签")};
+    QVERIFY(store.saveTask(tagged));
+
+    const auto counts = [&]() {
+        return QVariantList{
+            scalar(QStringLiteral("SELECT COUNT(*) FROM lists")),
+            scalar(QStringLiteral("SELECT COUNT(*) FROM sections")),
+            scalar(QStringLiteral("SELECT COUNT(*) FROM entities")),
+            scalar(QStringLiteral("SELECT COUNT(*) FROM checklist_items")),
+            scalar(QStringLiteral("SELECT COUNT(*) FROM tags")),
+            scalar(QStringLiteral("SELECT COUNT(*) FROM entity_tags")),
+            scalar(QStringLiteral("SELECT COUNT(*) FROM reminders")),
+            scalar(QStringLiteral("SELECT COUNT(*) FROM attachments")),
+            scalar(QStringLiteral("SELECT COUNT(*) FROM reminder_deliveries")),
+            scalar(QStringLiteral("SELECT COUNT(*) FROM entity_events"))
+        };
+    };
+    const QVariantList before = counts();
+    const int filesBefore = attachmentFileCount();
+    QVERIFY(execute(QStringLiteral("CREATE TRIGGER reject_clone_reminder BEFORE INSERT ON reminders "
+                                   "BEGIN SELECT RAISE(ABORT,'clone failure'); END")));
+    const QString failed = store.cloneList(list, QStringLiteral("active"));
+    QVERIFY(failed.isEmpty());
+    QVERIFY(!store.lastError().isEmpty());
+    QCOMPARE(counts(), before);
+    QCOMPARE(attachmentFileCount(), filesBefore);
+    QCOMPARE(scalar(QStringLiteral("SELECT COUNT(*) FROM entities WHERE list_id='%1'").arg(list)).toInt(), 1);
+    QVERIFY(QFile::exists(attachmentPath(attachment.relativePath)));
+    QVERIFY(execute(QStringLiteral("DROP TRIGGER reject_clone_reminder")));
+
+    const QString cloned = store.cloneList(list, QStringLiteral("active"));
+    QVERIFY2(isUuid(cloned), qPrintable(store.lastError()));
+    QCOMPARE(attachmentFileCount(), filesBefore + 1);
+    QVector<Entity> clonedEntities;
+    for (const Entity &entity : store.entities()) if (entity.listId == cloned) clonedEntities.append(entity);
+    QCOMPARE(clonedEntities.size(), 1);
+    const QVector<Attachment> copied = store.attachments(clonedEntities.first().id);
+    QCOMPARE(copied.size(), 1);
+    QVERIFY(copied.first().id != attachment.id);
+    QVERIFY(copied.first().relativePath != attachment.relativePath);
+    QCOMPARE(readBytes(attachmentPath(copied.first().relativePath)), bytes);
+    QCOMPARE(copied.first().revision, qint64(1));
+    QCOMPARE(copied.first().serverRevision, qint64(0));
+}
+
+void TaskTests::viewDefCrudCasTombstoneOutboxAndBackup()
+{
+    QVERIFY(open()); TaskStore store(Database::instance().connection()); QVERIFY(store.load());
+    const QString legacy = newUuid();
+    QVERIFY(execute(QStringLiteral("INSERT INTO view_defs(id,name,spec_json,sort_order,created_at_utc_ms,updated_at_utc_ms,revision,server_revision) "
+                                   "VALUES('%1','旧视图','{\"scope\":\"all\"}',5,1,1,2,1)").arg(legacy)));
+    QVERIFY2(store.load(), qPrintable(store.lastError())); // 旧的非 FilterSpec view_def 不阻塞快照加载
+    QCOMPARE(store.viewDefs().size(), 1);
+    QCOMPARE(store.viewDef(legacy).specJson, QStringLiteral("{\"scope\":\"all\"}"));
+    QVERIFY(!store.deleteViewDef(legacy)); // 旧数据不能作为 CRUD 目标
+    ViewDef legacyDraft = store.viewDef(legacy);
+    legacyDraft.name = QStringLiteral("改旧");
+    QVERIFY(!store.saveViewDef(legacyDraft));
+    QCOMPARE(store.viewDef(legacy).name, QStringLiteral("旧视图"));
+
+    QVERIFY(store.setLocalMeta(QStringLiteral("signed_in"), QStringLiteral("1")));
+    QCOMPARE(store.outbox().size(), 0);
+    QJsonObject rawSpec;
+    rawSpec.insert(QStringLiteral("version"), 1);
+    rawSpec.insert(QStringLiteral("mode"), QStringLiteral("normal"));
+    rawSpec.insert(QStringLiteral("keyword"), QStringLiteral("  报表  "));
+    rawSpec.insert(QStringLiteral("tags"), QJsonArray{QStringLiteral("A"), QStringLiteral("a"), QStringLiteral("B")});
+    rawSpec.insert(QStringLiteral("listIds"), QJsonArray{QStringLiteral("list-1"), QStringLiteral("list-1")});
+    const QString first = store.createViewDef(QStringLiteral("  我的筛选  "), rawSpec);
+    QVERIFY2(isUuid(first), qPrintable(store.lastError()));
+    const ViewDef firstRow = store.viewDef(first);
+    QCOMPARE(firstRow.name, QStringLiteral("我的筛选"));
+    QCOMPARE(firstRow.sortOrder, 6);
+    QCOMPARE(firstRow.revision, qint64(1));
+    QCOMPARE(firstRow.serverRevision, qint64(0));
+    QString normalizedFirst, normalizeError;
+    QVERIFY2(filterspec::normalizeJson(firstRow.specJson, &normalizedFirst, &normalizeError), qPrintable(normalizeError));
+    QCOMPARE(firstRow.specJson, normalizedFirst);
+    const QJsonObject specObject = QJsonDocument::fromJson(firstRow.specJson.toUtf8()).object();
+    QCOMPARE(specObject.value(QStringLiteral("mode")).toString(), QStringLiteral("normal"));
+    QCOMPARE(specObject.value(QStringLiteral("keyword")).toString(), QStringLiteral("报表"));
+    QCOMPARE(specObject.value(QStringLiteral("tags")).toArray().size(), 2);
+    QCOMPARE(specObject.value(QStringLiteral("listIds")).toArray().size(), 1);
+    const qint64 firstDbRevision = scalar(QStringLiteral("SELECT revision FROM view_defs WHERE id='%1'").arg(first)).toLongLong();
+    QCOMPARE(firstDbRevision, qint64(1));
+
+    // 非法名称/spec 零写入。
+    QVERIFY(store.createViewDef(QStringLiteral("   "), rawSpec).isEmpty());
+    QVERIFY(store.createViewDef(QString(65, QLatin1Char('x')), rawSpec).isEmpty());
+    QVERIFY(store.createViewDef(QStringLiteral("坏\n名"), rawSpec).isEmpty());
+    QVERIFY(store.createViewDef(QStringLiteral("坏 spec"), QStringLiteral("{\"version\":2}")).isEmpty());
+    QVERIFY(store.createViewDef(QStringLiteral("坏 json"), QStringLiteral("not-json")).isEmpty());
+    QCOMPARE(store.viewDefs().size(), 2);
+    QCOMPARE(scalar(QStringLiteral("SELECT COUNT(*) FROM view_defs")).toInt(), 2);
+
+    const QString second = store.createViewDef(QStringLiteral("第二"), QJsonObject{
+        {QStringLiteral("version"), 1}, {QStringLiteral("mode"), QStringLiteral("advanced")},
+        {QStringLiteral("root"), QJsonObject{{QStringLiteral("op"), QStringLiteral("and")},
+            {QStringLiteral("children"), QJsonArray{QJsonObject{{QStringLiteral("field"), QStringLiteral("text")},
+                {QStringLiteral("operator"), QStringLiteral("contains")}, {QStringLiteral("value"), QStringLiteral("报告")}}}}}}});
+    QVERIFY2(isUuid(second), qPrintable(store.lastError()));
+    QCOMPARE(store.viewDef(second).sortOrder, 7);
+
+    // CAS 更新、规范化与非法写入拒绝。
+    ViewDef draft = store.viewDef(first);
+    ViewDef stale = draft;
+    stale.revision = 99;
+    stale.name = QStringLiteral("不应写入");
+    QVERIFY(!store.saveViewDef(stale));
+    QCOMPARE(store.viewDef(first).name, QStringLiteral("我的筛选"));
+    draft.name = QStringLiteral("  改名  ");
+    QJsonObject updatedSpec = rawSpec;
+    updatedSpec.insert(QStringLiteral("keyword"), QStringLiteral("  新词  "));
+    draft.specJson = QString::fromUtf8(QJsonDocument(updatedSpec).toJson(QJsonDocument::Compact));
+    QVERIFY2(store.saveViewDef(draft), qPrintable(store.lastError()));
+    const ViewDef updated = store.viewDef(first);
+    QCOMPARE(updated.name, QStringLiteral("改名"));
+    QCOMPARE(updated.revision, qint64(2));
+    QCOMPARE(scalar(QStringLiteral("SELECT revision FROM view_defs WHERE id='%1'").arg(first)).toLongLong(), qint64(2));
+    QString normalizedUpdated;
+    QVERIFY(filterspec::normalizeJson(updated.specJson, &normalizedUpdated, &normalizeError));
+    QCOMPARE(updated.specJson, normalizedUpdated);
+    QVERIFY(updated.specJson.contains(QStringLiteral("\"keyword\":\"新词\"")));
+
+    ViewDef badUpdate = updated;
+    badUpdate.specJson = QStringLiteral("{\"version\":1,\"mode\":\"normal\",\"unknown\":true}");
+    QVERIFY(!store.saveViewDef(badUpdate));
+    QCOMPARE(store.viewDef(first).revision, qint64(2));
+    badUpdate = updated;
+    badUpdate.name = QStringLiteral("   ");
+    QVERIFY(!store.saveViewDef(badUpdate));
+    QCOMPARE(store.viewDef(first).revision, qint64(2));
+
+    // Delete：tombstone 与 outbox 同步接线。
+    QVERIFY2(store.deleteViewDef(first), qPrintable(store.lastError()));
+    QVERIFY(store.viewDef(first).id.isEmpty());
+    QCOMPARE(scalar(QStringLiteral("SELECT COUNT(*) FROM view_defs WHERE id='%1'").arg(first)).toInt(), 0);
+    QCOMPARE(scalar(QStringLiteral("SELECT COUNT(*) FROM tombstones WHERE entity_type='view_def' AND entity_id='%1'").arg(first)).toInt(), 1);
+    QCOMPARE(scalar(QStringLiteral("SELECT COUNT(*) FROM outbox WHERE entity_type='view_def' AND entity_id='%1' AND operation='upsert'").arg(first)).toInt(), 2);
+    QCOMPARE(scalar(QStringLiteral("SELECT COUNT(*) FROM outbox WHERE entity_type='view_def' AND entity_id='%1' AND operation='delete'").arg(first)).toInt(), 1);
+    QCOMPARE(scalar(QStringLiteral("SELECT COUNT(*) FROM outbox WHERE entity_type='view_def' AND entity_id='%1'").arg(second)).toInt(), 1);
+    QVERIFY(!store.deleteViewDef(first));
+
+    // 备份往返保留旧 view_def 原样与新过滤器规范化数据。
+    QVERIFY2(store.exportBackup(backupPath()), qPrintable(store.lastError()));
+    const QJsonObject backupRoot = readMetadata(backupPath());
+    QCOMPARE(backupRoot.value(QStringLiteral("viewDefs")).toArray().size(), 2);
+    QVERIFY2(store.importBackup(backupPath()), qPrintable(store.lastError()));
+    QCOMPARE(store.viewDefs().size(), 2);
+    QCOMPARE(store.viewDef(legacy).specJson, QStringLiteral("{\"scope\":\"all\"}"));
+    QCOMPARE(store.viewDef(legacy).name, QStringLiteral("旧视图"));
+    QCOMPARE(store.viewDef(legacy).sortOrder, 5);
+    QCOMPARE(store.viewDef(legacy).revision, qint64(2));
+    QCOMPARE(store.viewDef(second).name, QStringLiteral("第二"));
+    QCOMPARE(store.viewDef(second).sortOrder, 7);
 }
 
 int main(int argc, char **argv)

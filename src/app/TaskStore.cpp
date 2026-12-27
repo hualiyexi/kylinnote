@@ -3,6 +3,7 @@
 #include "../domain/AttachmentCodec.h"
 #include "../domain/BackupCodec.h"
 #include "../domain/EntityCodec.h"
+#include "../domain/FilterSpec.h"
 #include "../domain/ViewSpec.h"
 
 #include <QFile>
@@ -16,6 +17,8 @@
 #include <QSet>
 #include <QTimeZone>
 #include <algorithm>
+#include <functional>
+#include <utility>
 
 namespace kl {
 namespace {
@@ -27,13 +30,30 @@ QString occurrenceKey(const Entity &task)
     const QDateTime plan = plannedAt(task);
     return plan.isValid() ? QString::number(utcMs(plan)) : QString();
 }
-QDateTime nextTimedRecurrence(const Entity &task, int anchorDay)
+QDate plannedLocalDate(const Entity &task)
 {
+    if (task.allDayDate.isValid()) return task.allDayDate;
     const QDateTime plan = plannedAt(task);
-    if (!plan.isValid()) return QDateTime();
-    const QTimeZone zone(task.timeZone.toUtf8());
-    const QDateTime local = plan.toTimeZone(zone);
-    return nextRecurrence(local, task.rrule, anchorDay).toUTC();
+    if (!plan.isValid()) return QDate();
+    QTimeZone zone(task.timeZone.toUtf8());
+    if (!zone.isValid()) zone = QTimeZone(defaultTimeZone().toUtf8());
+    return plan.toTimeZone(zone).date();
+}
+QDate seriesStartDate(const RecurrenceSeries &series, const QString &fallbackZone)
+{
+    if (series.dtstartDate.isValid()) return series.dtstartDate;
+    if (series.dtstartAt.isValid()) {
+        QTimeZone zone(series.timeZone.toUtf8());
+        if (!zone.isValid()) zone = QTimeZone(fallbackZone.toUtf8());
+        if (!zone.isValid()) zone = QTimeZone(defaultTimeZone().toUtf8());
+        return series.dtstartAt.toTimeZone(zone).date();
+    }
+    return QDate();
+}
+QSet<TaskStore *> &activeStores()
+{
+    static QSet<TaskStore *> stores;
+    return stores;
 }
 bool sameChecklist(const ChecklistItem &a, const ChecklistItem &b)
 {
@@ -47,18 +67,33 @@ TaskTag makeTaskTag(const QString &entityId, const QString &tagId)
 {
     TaskTag link; link.id = newUuid(); link.entityId = entityId; link.tagId = tagId; return link;
 }
-// 顶层“平铺清单 + 文件夹”混合序列的稳定顺序：sortOrder 优先；同序号时平铺清单在文件夹前
-// （旧 UI 把文件夹排在全部平铺清单之后），再按 id。旧全 0 数据因此退化为
-// “平铺清单在前、文件夹在后、各自 (sortOrder,id)”，与历史 UI 展示一致。
+// 清单显示顺序：置顶优先（归档区语义不变，归档清单不因 pinned 改变顺序），
+// 再沿用原 sortOrder，最后用 id 稳定回退。
+bool listActivePinned(const TaskList &row)
+{
+    return row.pinned && row.archivedAtUtcMs == 0 && !row.inbox;
+}
+bool listDisplayLess(const TaskList &a, const TaskList &b)
+{
+    const bool ap = listActivePinned(a), bp = listActivePinned(b);
+    if (ap != bp) return ap;
+    if (a.sortOrder != b.sortOrder) return a.sortOrder < b.sortOrder;
+    return a.id < b.id;
+}
+// 顶层“平铺清单 + 文件夹”混合序列的稳定顺序：置顶普通清单优先，随后 sortOrder 优先；
+// 同序号时平铺清单在文件夹前（旧 UI 把文件夹排在全部平铺清单之后），再按 id。
+// 旧全 0 数据因此退化为“平铺清单在前、文件夹在后、各自 (sortOrder,id)”，与历史 UI 展示一致。
 struct TopLevelRow {
     const TaskList *list = nullptr;
     const Folder *folder = nullptr;
     int sortOrder() const { return list ? list->sortOrder : folder->sortOrder; }
     bool isFolder() const { return folder != nullptr; }
+    bool isPinned() const { return list && listActivePinned(*list); }
     QString id() const { return list ? list->id : folder->id; }
 };
 bool topLevelLess(const TopLevelRow &a, const TopLevelRow &b)
 {
+    if (a.isPinned() != b.isPinned()) return a.isPinned();
     if (a.sortOrder() != b.sortOrder()) return a.sortOrder() < b.sortOrder();
     if (a.isFolder() != b.isFolder()) return !a.isFolder();   // 同序号：清单在文件夹前
     return a.id() < b.id();
@@ -98,6 +133,11 @@ QString tagSnapshot(const QStringList &tags)
     });
     QJsonArray array; for (const QString &tag : normalized) array.append(tag);
     return QString::fromUtf8(QJsonDocument(array).toJson(QJsonDocument::Compact));
+}
+bool validFilterName(const QString &name)
+{
+    return !name.isEmpty() && name.size() <= 64 && !name.contains(QChar::Null)
+        && !name.contains(QLatin1Char('\n')) && !name.contains(QLatin1Char('\r'));
 }
 class RestoreFiles
 {
@@ -174,7 +214,14 @@ private:
 };
 }
 
-TaskStore::TaskStore(const QSqlDatabase &database, QObject *parent) : QObject(parent), m_repository(database) {}
+TaskStore::TaskStore(const QSqlDatabase &database, QObject *parent) : QObject(parent), m_repository(database)
+{
+    activeStores().insert(this);
+}
+TaskStore::~TaskStore()
+{
+    activeStores().remove(this);
+}
 
 bool TaskStore::fail(const QString &message, QString *error)
 {
@@ -214,10 +261,17 @@ QHash<QString, qint64> TaskStore::entityRevisions() const
 QVector<TaskGroup> TaskStore::groups() const
 {
     QVector<TaskGroup> result;
-    for (const TaskList &row : m_snapshot.lists) if (!row.inbox) result.append(row);
+    QVector<TaskList> sorted = m_snapshot.lists;
+    std::sort(sorted.begin(), sorted.end(), listDisplayLess);
+    for (const TaskList &row : sorted) if (!row.inbox) result.append(row);
     return result;
 }
-QVector<TaskList> TaskStore::lists() const { return m_snapshot.lists; }
+QVector<TaskList> TaskStore::lists() const
+{
+    QVector<TaskList> result = m_snapshot.lists;
+    std::sort(result.begin(), result.end(), listDisplayLess);
+    return result;
+}
 QVector<Folder> TaskStore::folders() const { return m_snapshot.folders; }
 QVector<Section> TaskStore::sections() const { return m_snapshot.sections; }
 const StoredEntity *TaskStore::find(const QString &id) const
@@ -321,6 +375,12 @@ bool TaskStore::commit(EntityChanges *changes, bool reset)
     for (const ReminderDelivery &row : changes->deliverySaves) {
         const TaskReminder *reminder = findReminder(row.reminderId); if (reminder) changedIds.insert(reminder->entityId);
     }
+    for (const ReminderDeliveryRepeat &row : changes->deliveryRepeats) {
+        const TaskReminder *reminder = findReminder(row.reminderId); if (reminder) changedIds.insert(reminder->entityId);
+    }
+    for (const ReminderDeliveryAck &row : changes->deliveryAcks) {
+        const TaskReminder *reminder = findReminder(row.reminderId); if (reminder) changedIds.insert(reminder->entityId);
+    }
     for (const QString &id : changes->checklistRemovals) {
         const ChecklistItem *item = findChecklistItem(id); if (item) changedIds.insert(item->entityId);
     }
@@ -359,7 +419,8 @@ bool TaskStore::commit(EntityChanges *changes, bool reset)
     m_snapshot = snapshot; m_lastError.clear();
     const bool groupChanges = !changes->groupSaves.isEmpty() || !changes->groupRemovals.isEmpty()
         || !changes->folderSaves.isEmpty() || !changes->folderRemovals.isEmpty()
-        || !changes->sectionSaves.isEmpty() || !changes->sectionRemovals.isEmpty();
+        || !changes->sectionSaves.isEmpty() || !changes->sectionRemovals.isEmpty()
+        || !changes->viewDefSaves.isEmpty() || !changes->viewDefRemovals.isEmpty();
     if (groupChanges) emit groupsChanged();
     for (const QString &id : changedIds) emit taskChanged(id);
     for (const QString &id : desktopChangedIds) emit desktopNoteChanged(id);
@@ -430,36 +491,60 @@ bool TaskStore::prepareSave(Entity value, EntityChanges *changes)
         else rule = previous->entity.rrule;
     } else rule = value.rrule.isEmpty() ? value.recurrence : value.rrule;
     if (rule.isEmpty() || rule == QStringLiteral("none")) rule.clear();
-    const QString canonical = rule.isEmpty() ? QString() : recurrenceRRule(rule);
-    if (!rule.isEmpty() && canonical.isEmpty()) return fail(QStringLiteral("重复规则非法或包含未支持的扩展"));
+    recurrence::Rule parsedRule;
+    QString canonical;
+    if (!rule.isEmpty()) {
+        if (!recurrence::parse(rule, &parsedRule, &failure)
+            || parsedRule.kind == recurrence::Kind::None)
+            return fail(QStringLiteral("重复规则非法或包含未支持的扩展"));
+        canonical = recurrence::canonical(parsedRule);
+        if (canonical.isEmpty()) return fail(QStringLiteral("重复规则非法或包含未支持的扩展"));
+    }
     int anchor = 0;
     if (!canonical.isEmpty()) {
-        const QDateTime plan = plannedAt(value);
-        if (canonical.contains(QStringLiteral("FREQ=MONTHLY")))
-            anchor = value.allDayDate.isValid() ? value.allDayDate.day() : plan.date().day();
-        if (!value.allDayDate.isValid() && !plan.isValid()) return fail(QStringLiteral("重复任务必须有计划时间或全天日期"));
-        bool reuse = previous && !previous->entity.recurrenceSeriesId.isEmpty() && previous->entity.rrule == canonical;
+        const QDate anchorDate = plannedLocalDate(value);
+        if (!anchorDate.isValid()) return fail(QStringLiteral("重复任务必须有计划时间或全天日期"));
+        if (parsedRule.kind == recurrence::Kind::Rrule
+            && (parsedRule.frequency == QStringLiteral("MONTHLY")
+                || parsedRule.frequency == QStringLiteral("YEARLY")))
+            anchor = anchorDate.day();
+        bool reuse = previous && !previous->entity.recurrenceSeriesId.isEmpty()
+            && previous->entity.rrule == canonical;
+        const RecurrenceSeries *existingSeries = nullptr;
+        int cycle = 0;
         if (reuse) {
             value.recurrenceSeriesId = previous->entity.recurrenceSeriesId;
-            for (const RecurrenceSeries &series : m_snapshot.recurrenceSeries) if (series.id == value.recurrenceSeriesId && series.anchorDay > 0)
-                anchor = series.anchorDay;
-        } else value.recurrenceSeriesId = newUuid();
+            for (const RecurrenceSeries &series : m_snapshot.recurrenceSeries)
+                if (series.id == value.recurrenceSeriesId) {
+                    existingSeries = &series;
+                    if (series.anchorDay > 0) anchor = series.anchorDay;
+                }
+            if (parsedRule.kind == recurrence::Kind::ForgettingCurve)
+                cycle = previous->entity.recurrenceCycle;
+        } else {
+            value.recurrenceSeriesId = newUuid();
+            cycle = parsedRule.kind == recurrence::Kind::ForgettingCurve ? parsedRule.cycle : 0;
+        }
+        value.recurrenceCycle = cycle;
+        if (recurrence::usesCalendar(parsedRule)
+            && !recurrence::validateDateCoverage(parsedRule, anchorDate, &failure))
+            return fail(failure);
         if (previous && previous->entity.recurrenceSeriesId == value.recurrenceSeriesId
             && plannedAt(previous->entity) == plannedAt(value) && previous->entity.allDayDate == value.allDayDate)
             value.occurrenceKey = previous->entity.occurrenceKey;
         else value.occurrenceKey = occurrenceKey(value);
         value.rrule = canonical; value.recurrence = recurrenceName(canonical);
-        if (!reuse || (previous && (previous->entity.recurrence != value.recurrence
-                                   || plannedAt(previous->entity).date() != plannedAt(value).date()
-                                   || previous->entity.allDayDate != value.allDayDate))) {
+        // 已有 series 的原始开始日期、anchorDay 与记忆曲线起点保持不可变；
+        // 编辑单个实例的日期/正文只改该实例，不污染共享 recurrence_series。
+        if (!reuse || !existingSeries) {
             RecurrenceSeries series; series.id = value.recurrenceSeriesId; series.rrule = canonical; series.anchorDay = anchor;
             series.timeZone = value.timeZone; series.dtstartAt = plannedAt(value); series.dtstartDate = value.allDayDate;
             series.createdAt = now; series.updatedAt = now;
-            if (reuse) for (const RecurrenceSeries &old : m_snapshot.recurrenceSeries) if (old.id == series.id) series.createdAt = old.createdAt;
             changes->seriesSaves.append(series);
         }
     } else {
-        value.recurrenceSeriesId.clear(); value.occurrenceKey.clear(); value.rrule.clear(); value.recurrence = QStringLiteral("none");
+        value.recurrenceSeriesId.clear(); value.occurrenceKey.clear(); value.rrule.clear();
+        value.recurrence = QStringLiteral("none"); value.recurrenceCycle = 0;
     }
 
     // 单提醒 UI 只编辑最早触发的一条；其他提醒保持不变。
@@ -492,8 +577,9 @@ bool TaskStore::prepareSave(Entity value, EntityChanges *changes)
         if (!row.triggerAt.isValid()) return fail(QStringLiteral("提醒时间不能为空"));
         if (oldReminders.contains(row.id)) {
             row.createdAt = oldReminders.value(row.id).createdAt;
-            row.deliveredAt = row.triggerAt == oldReminders.value(row.id).triggerAt
-                ? oldReminders.value(row.id).deliveredAt : QDateTime();
+            const bool sameTrigger = row.triggerAt == oldReminders.value(row.id).triggerAt;
+            row.deliveredAt = sameTrigger ? oldReminders.value(row.id).deliveredAt : QDateTime();
+            row.acknowledgedAt = sameTrigger ? oldReminders.value(row.id).acknowledgedAt : QDateTime();
             if (!sameReminder(row, oldReminders.value(row.id))) { row.updatedAt = now; changes->reminderSaves.append(row); }
         } else {
             row.deliveredAt = QDateTime(); row.createdAt = now; row.updatedAt = now; changes->reminderSaves.append(row);
@@ -584,19 +670,53 @@ bool TaskStore::prepareSave(Entity value, EntityChanges *changes)
             next.completedAt = QDateTime(); next.abandonedAt = QDateTime(); next.deleted = false; next.deletedAt = QDateTime();
             next.createdAt = now; next.updatedAt = now; next.notifiedAt = QDateTime(); next.parentId.clear();
             QDateTime nextPlan;
+            QDate nextOccurrenceDate;
+            QDate seriesStart;
+            int seriesAnchor = anchor;
+            if (!value.recurrenceSeriesId.isEmpty()) {
+                for (const RecurrenceSeries &series : m_snapshot.recurrenceSeries)
+                    if (series.id == value.recurrenceSeriesId) {
+                        if (series.anchorDay > 0) seriesAnchor = series.anchorDay;
+                        seriesStart = seriesStartDate(series, value.timeZone);
+                    }
+            }
             if (value.allDayDate.isValid()) {
-                next.allDayDate = nextRecurrenceDate(value.allDayDate, canonical, anchor);
+                if (!seriesStart.isValid()) seriesStart = value.allDayDate;
+                if (!recurrence::nextDate(value.allDayDate, parsedRule, seriesAnchor, seriesStart,
+                                          value.recurrenceCycle, &nextOccurrenceDate, &failure))
+                    return fail(failure.isEmpty() ? QStringLiteral("下一重复日期超出范围") : failure);
+                next.allDayDate = nextOccurrenceDate;
                 if (!next.allDayDate.isValid()) return fail(QStringLiteral("下一重复日期超出范围"));
+                // 全天范围随开始日期整体平移并保持天数；结束日期越过有效范围同样视为超出。
+                next.allDayEndDate = QDate();
+                if (value.allDayEndDate.isValid()) {
+                    next.allDayEndDate = next.allDayDate.addDays(value.allDayDate.daysTo(value.allDayEndDate));
+                    if (!entitycodec::validAllDayDate(next.allDayEndDate)) return fail(QStringLiteral("下一重复日期超出范围"));
+                }
                 next.startAt = QDateTime(); next.dueAt = QDateTime();
             } else {
-                nextPlan = nextTimedRecurrence(value, anchor);
-                if (!nextPlan.isValid() || !entitycodec::validDate(nextPlan)) return fail(QStringLiteral("下一重复日期超出范围"));
                 const QDateTime plan = plannedAt(value);
+                if (!plan.isValid()) return fail(QStringLiteral("下一重复日期超出范围"));
+                QTimeZone zone(value.timeZone.toUtf8());
+                if (!zone.isValid()) zone = QTimeZone(defaultTimeZone().toUtf8());
+                const QDateTime local = plan.toTimeZone(zone);
+                if (!seriesStart.isValid()) seriesStart = local.date();
+                if (!recurrence::nextDate(local.date(), parsedRule, seriesAnchor, seriesStart,
+                                          value.recurrenceCycle, &nextOccurrenceDate, &failure))
+                    return fail(failure.isEmpty() ? QStringLiteral("下一重复日期超出范围") : failure);
+                QDateTime nextLocal = local;
+                nextLocal.setDate(nextOccurrenceDate);
+                nextPlan = nextLocal.toUTC();
+                if (!nextPlan.isValid() || !entitycodec::validDate(nextPlan)) return fail(QStringLiteral("下一重复日期超出范围"));
                 if (value.dueAt.isValid()) {
                     next.dueAt = nextPlan;
                     if (value.startAt.isValid()) next.startAt = nextPlan.addMSecs(-value.startAt.msecsTo(value.dueAt));
                 } else next.startAt = nextPlan;
             }
+            next.recurrenceCycle = parsedRule.kind == recurrence::Kind::ForgettingCurve
+                ? value.recurrenceCycle + 1 : 0;
+            if (next.recurrenceCycle < 0 || next.recurrenceCycle > 999999999)
+                return fail(QStringLiteral("重复周期超出范围"));
             next.occurrenceKey = occurrenceKey(next);
             for (TaskReminder &reminder : next.reminders) {
                 if (value.allDayDate.isValid()) {
@@ -608,6 +728,7 @@ bool TaskStore::prepareSave(Entity value, EntityChanges *changes)
                 }
                 if (!reminder.triggerAt.isValid() || !entitycodec::validDate(reminder.triggerAt)) return fail(QStringLiteral("下一提醒时间超出范围"));
                 reminder.id = newUuid(); reminder.entityId = next.id; reminder.deliveredAt = QDateTime();
+                reminder.acknowledgedAt = QDateTime();
                 reminder.createdAt = now; reminder.updatedAt = now; changes->reminderSaves.append(reminder);
             }
             const int nextPrimary = primaryReminderIndex(next);
@@ -655,12 +776,18 @@ void TaskStore::recordSaveEvents(const StoredEntity *previous, const Entity &val
     scalar(QStringLiteral("start"), msValue(old.startAt), msValue(value.startAt));
     scalar(QStringLiteral("allDayDate"), old.allDayDate.isValid() ? QVariant(old.allDayDate.toString(Qt::ISODate)) : QVariant(),
            value.allDayDate.isValid() ? QVariant(value.allDayDate.toString(Qt::ISODate)) : QVariant());
+    scalar(QStringLiteral("allDayEndDate"), old.allDayEndDate.isValid() ? QVariant(old.allDayEndDate.toString(Qt::ISODate)) : QVariant(),
+           value.allDayEndDate.isValid() ? QVariant(value.allDayEndDate.toString(Qt::ISODate)) : QVariant());
     scalar(QStringLiteral("priority"), QString::number(old.priority), QString::number(value.priority));
     scalar(QStringLiteral("list"), idValue(old.listId), idValue(value.listId));
     scalar(QStringLiteral("section"), idValue(old.sectionId), idValue(value.sectionId));
     scalar(QStringLiteral("pinned"), msValue(old.pinnedAt), msValue(value.pinnedAt));
     scalar(QStringLiteral("recurrence"), old.rrule.isEmpty() ? QStringLiteral("none") : old.rrule,
            value.rrule.isEmpty() ? QStringLiteral("none") : value.rrule);
+    scalar(QStringLiteral("recurrenceCycle"), QString::number(old.recurrenceCycle),
+           QString::number(value.recurrenceCycle));
+    scalar(QStringLiteral("continuousReminder"), old.continuousReminder ? QStringLiteral("1") : QStringLiteral("0"),
+           value.continuousReminder ? QStringLiteral("1") : QStringLiteral("0"));
     scalar(QStringLiteral("folder"), idValue(old.folderId), idValue(value.folderId));
     scalar(QStringLiteral("parent"), idValue(old.parentId), idValue(value.parentId));
     scalar(QStringLiteral("timeZone"), old.timeZone, value.timeZone);
@@ -699,12 +826,20 @@ void TaskStore::recordSaveEvents(const StoredEntity *previous, const Entity &val
 }
 
 QString TaskStore::createTask(const QString &title, const QString &listId, const QString &sectionId,
-                              const QString &parentId, const QDate &allDayDate)
+                              const QString &parentId, const QDate &allDayDate, const QDateTime &startAt,
+                              const QDateTime &dueAt, const QDateTime &reminderAt, const QString &recurrence,
+                              const QDate &allDayEndDate, const QVector<QDateTime> &reminders,
+                              bool continuousReminder)
 {
     if (!ensureLoaded()) return QString();
     Entity value; value.kind = EntityKind::Task; value.title = title;
-    value.allDayDate = allDayDate;
+    value.allDayDate = allDayDate; value.allDayEndDate = allDayEndDate;
+    value.startAt = startAt; value.dueAt = dueAt;
+    value.reminderAt = reminderAt; value.recurrence = recurrence;
+    value.continuousReminder = continuousReminder;
     value.listId = listId; value.sectionId = sectionId; value.parentId = parentId;
+    // 空 id 交给 prepareSave 统一分配 UUID/sortOrder 并入同一次提交；无效时刻在那里整单拒绝。
+    for (const QDateTime &triggerAt : reminders) { TaskReminder row; row.triggerAt = triggerAt.toUTC(); value.reminders.append(row); }
     EntityChanges changes;
     if (!prepareSave(value, &changes)) return QString();
     if (!commit(&changes, true)) return QString();
@@ -726,8 +861,9 @@ QString TaskStore::createSubtask(const QString &title, const QString &parentId)
     value.title = title;
     value.listId = parent.listId; value.sectionId = parent.sectionId; value.parentId = parent.id;
     // 只继承日期语义：时间视图（今天/明天/最近7天/已过期）按 effectiveDate 聚合，
-    // 复制 allDayDate/startAt/dueAt/timeZone 让子任务与父项同桶立即可见。
-    value.allDayDate = parent.allDayDate; value.startAt = parent.startAt; value.dueAt = parent.dueAt;
+    // 复制 allDayDate/allDayEndDate/startAt/dueAt/timeZone 让子任务与父项同桶立即可见。
+    value.allDayDate = parent.allDayDate; value.allDayEndDate = parent.allDayEndDate;
+    value.startAt = parent.startAt; value.dueAt = parent.dueAt;
     value.timeZone = parent.timeZone;
     // 不继承置顶、提醒、重复/完成状态：pinnedAt/reminders/rrule 保持新任务默认空值。
     qint64 order = 0;
@@ -775,6 +911,7 @@ QString TaskStore::cloneTask(const QString &id)
     value.createdAt = QDateTime(); value.updatedAt = QDateTime(); value.completedAt = QDateTime();
     value.abandonedAt = QDateTime(); value.deletedAt = QDateTime();
     value.recurrenceSeriesId.clear(); value.occurrenceKey.clear(); value.rrule.clear(); value.recurrence = QStringLiteral("none");
+    value.recurrenceCycle = 0; value.continuousReminder = false;
     value.reminders.clear(); value.reminderAt = QDateTime(); value.notifiedAt = QDateTime();
     value.color = NoteColor::Yellow; value.geometry = QRect(); value.zOrder = 0; value.layer = NoteLayer::Normal;
     for (ChecklistItem &item : value.checklist) {
@@ -972,10 +1109,7 @@ bool TaskStore::moveList(const QString &sourceId, const QString &targetFolderId,
         // 文件夹容器是纯清单序列：排序后重插 source 并规范为 0..n-1。
         QVector<TaskList> destination;
         for (const TaskList &row : m_snapshot.lists) if (row.folderId == targetFolderId && row.id != sourceId) destination.append(row);
-        std::sort(destination.begin(), destination.end(), [](const TaskList &a, const TaskList &b) {
-            if (a.sortOrder != b.sortOrder) return a.sortOrder < b.sortOrder;
-            return a.id < b.id;
-        });
+        std::sort(destination.begin(), destination.end(), listDisplayLess);
         int insertAt = destination.size();                   // 目标空 = 容器末尾
         if (!targetListId.isEmpty())
             for (int i = 0; i < destination.size(); ++i) if (destination.at(i).id == targetListId) insertAt = after ? i + 1 : i;
@@ -1000,10 +1134,7 @@ bool TaskStore::moveList(const QString &sourceId, const QString &targetFolderId,
         } else {
             QVector<TaskList> remaining;
             for (const TaskList &row : m_snapshot.lists) if (row.folderId == sourceFolderId && row.id != sourceId) remaining.append(row);
-            std::sort(remaining.begin(), remaining.end(), [](const TaskList &a, const TaskList &b) {
-                if (a.sortOrder != b.sortOrder) return a.sortOrder < b.sortOrder;
-                return a.id < b.id;
-            });
+            std::sort(remaining.begin(), remaining.end(), listDisplayLess);
             for (int i = 0; i < remaining.size(); ++i) {
                 if (remaining.at(i).sortOrder == i) continue;
                 TaskList row = remaining.at(i);
@@ -1084,10 +1215,7 @@ QString TaskStore::createFolderFromLists(const QString &name, const QString &ico
     if (!sourceFolderId.isEmpty()) {
         QVector<TaskList> remaining;
         for (const TaskList &row : m_snapshot.lists) if (row.folderId == sourceFolderId && row.id != sourceId) remaining.append(row);
-        std::sort(remaining.begin(), remaining.end(), [](const TaskList &a, const TaskList &b) {
-            if (a.sortOrder != b.sortOrder) return a.sortOrder < b.sortOrder;
-            return a.id < b.id;
-        });
+        std::sort(remaining.begin(), remaining.end(), listDisplayLess);
         for (int i = 0; i < remaining.size(); ++i) {
             if (remaining.at(i).sortOrder == i) continue;
             TaskList row = remaining.at(i);
@@ -1097,6 +1225,420 @@ QString TaskStore::createFolderFromLists(const QString &name, const QString &ico
     }
     return commit(&changes) ? folder.id : QString();
 }
+QString TaskStore::cloneList(const QString &id, const QString &mode)
+{
+    if (!ensureLoaded()) return QString();
+    if (mode != QStringLiteral("active") && mode != QStringLiteral("all-preserve")
+        && mode != QStringLiteral("all-reset")) {
+        fail(QStringLiteral("复制模式无效"));
+        return QString();
+    }
+    const TaskList *source = findList(id);
+    if (id.isEmpty() || !source) { fail(QStringLiteral("清单不存在")); return QString(); }
+    if (source->inbox) { fail(QStringLiteral("收集箱不可复制")); return QString(); }
+
+    const QDateTime now = utcNow();
+    EntityChanges changes;
+
+    // 1) 新清单：名称加“ 副本”，保留 folder/icon/color/kind，默认未归档未置顶，插入源后。
+    TaskList newList;
+    newList.id = newUuid();
+    {
+        const QString suffix = QStringLiteral(" 副本");
+        QString base = source->name;
+        if (base.size() + suffix.size() > kListNameMaxLength)
+            base = base.left(qMax(0, kListNameMaxLength - suffix.size()));
+        newList.name = base + suffix;
+    }
+    newList.folderId = source->folderId;
+    newList.kind = source->kind;
+    newList.icon = source->icon;
+    newList.color = source->color;
+    newList.inbox = false;
+    newList.archivedAtUtcMs = 0;
+    newList.pinned = false;
+    newList.createdAt = now; newList.updatedAt = now;
+    newList.revision = 1; newList.serverRevision = 0;
+
+    auto bumpListsAfterSource = [&](QVector<TaskList> rows) {
+        std::sort(rows.begin(), rows.end(), listDisplayLess);
+        int sourceIndex = -1;
+        for (int i = 0; i < rows.size(); ++i)
+            if (rows.at(i).id == source->id) { sourceIndex = i; break; }
+        if (sourceIndex < 0) return;
+        int previous = source->sortOrder;
+        newList.sortOrder = previous + 1;
+        previous = newList.sortOrder;
+        for (int i = sourceIndex + 1; i < rows.size(); ++i) {
+            TaskList value = rows.at(i);
+            if (value.sortOrder <= previous) {
+                value.sortOrder = previous + 1;
+                value.updatedAt = now;
+                changes.groupSaves.append(value);
+            }
+            previous = qMax(previous, value.sortOrder);
+        }
+    };
+    if (source->folderId.isEmpty()) {
+        // 顶层混合序列：排除 inbox，避免复制清单改动收集箱的固定顺序。
+        QVector<TopLevelRow> rows;
+        for (const TaskList &row : m_snapshot.lists)
+            if (row.folderId.isEmpty() && !row.inbox) rows.append(TopLevelRow{&row, nullptr});
+        for (const Folder &row : m_snapshot.folders) rows.append(TopLevelRow{nullptr, &row});
+        std::sort(rows.begin(), rows.end(), topLevelLess);
+        int sourceIndex = -1;
+        for (int i = 0; i < rows.size(); ++i)
+            if (rows.at(i).list && rows.at(i).list->id == source->id) { sourceIndex = i; break; }
+        if (sourceIndex >= 0) {
+            int previous = source->sortOrder;
+            newList.sortOrder = previous + 1;
+            previous = newList.sortOrder;
+            for (int i = sourceIndex + 1; i < rows.size(); ++i) {
+                const TopLevelRow &row = rows.at(i);
+                const int current = row.list ? row.list->sortOrder : row.folder->sortOrder;
+                if (current <= previous) {
+                    const int next = previous + 1;
+                    if (row.list) {
+                        TaskList value = *row.list; value.sortOrder = next; value.updatedAt = now;
+                        changes.groupSaves.append(value);
+                    } else {
+                        Folder value = *row.folder; value.sortOrder = next; value.updatedAt = now;
+                        changes.folderSaves.append(value);
+                    }
+                    previous = next;
+                } else {
+                    previous = current;
+                }
+            }
+        } else {
+            newList.sortOrder = source->sortOrder + 1;
+        }
+    } else {
+        QVector<TaskList> rows;
+        for (const TaskList &row : m_snapshot.lists)
+            if (row.folderId == source->folderId) rows.append(row);
+        if (!rows.isEmpty()) bumpListsAfterSource(rows);
+        else newList.sortOrder = source->sortOrder + 1;
+    }
+    changes.groupSaves.append(newList);
+    const QString newListId = newList.id;
+
+    // 2) 分区：新 UUID，保留名称与顺序。
+    QHash<QString, QString> sectionMap;
+    {
+        QVector<Section> sourceSections;
+        for (const Section &row : m_snapshot.sections) if (row.listId == source->id) sourceSections.append(row);
+        std::sort(sourceSections.begin(), sourceSections.end(), [](const Section &a, const Section &b) {
+            if (a.sortOrder != b.sortOrder) return a.sortOrder < b.sortOrder;
+            return a.id < b.id;
+        });
+        for (const Section &section : sourceSections) {
+            Section row = section;
+            row.id = newUuid(); row.listId = newListId;
+            row.createdAt = now; row.updatedAt = now; row.revision = 1; row.serverRevision = 0;
+            sectionMap.insert(section.id, row.id);
+            changes.sectionSaves.append(row);
+        }
+    }
+
+    // 3) 选择要复制的非删除任务/笔记。
+    const bool activeMode = mode == QStringLiteral("active");
+    const bool resetMode = mode == QStringLiteral("all-reset");
+    QSet<QString> selectedIds;
+    for (const StoredEntity &stored : m_snapshot.entities) {
+        const Entity &entity = stored.entity;
+        if (entity.listId != source->id || entity.deleted) continue;
+        if (activeMode && entity.kind == EntityKind::Task && entity.status != TaskStatus::Active) continue;
+        selectedIds.insert(entity.id);
+    }
+    QHash<QString, const StoredEntity *> sourceById;
+    for (const StoredEntity &stored : m_snapshot.entities) sourceById.insert(stored.entity.id, &stored);
+    if (activeMode) {
+        // 完成/放弃等被排除父级的整棵子树一并排除（只沿本清单内父级传播）。
+        bool changed = true;
+        while (changed) {
+            changed = false;
+            for (const StoredEntity &stored : m_snapshot.entities) {
+                if (!selectedIds.contains(stored.entity.id)) continue;
+                const QString parentId = stored.entity.parentId;
+                if (parentId.isEmpty()) continue;
+                const StoredEntity *parent = sourceById.value(parentId);
+                if (!parent || parent->entity.listId != source->id) continue;
+                if (!selectedIds.contains(parentId)) {
+                    selectedIds.remove(stored.entity.id);
+                    changed = true;
+                }
+            }
+        }
+    }
+
+    // 父级先于子级排序，确保插入实体行时外键满足。
+    QVector<const StoredEntity *> roots;
+    QHash<QString, QVector<const StoredEntity *>> children;
+    for (const StoredEntity &stored : m_snapshot.entities) {
+        if (!selectedIds.contains(stored.entity.id)) continue;
+        const QString &parentId = stored.entity.parentId;
+        if (!parentId.isEmpty() && selectedIds.contains(parentId) && sourceById.contains(parentId))
+            children[parentId].append(&stored);
+        else
+            roots.append(&stored);
+    }
+    const auto entityLess = [](const StoredEntity *a, const StoredEntity *b) {
+        if (a->entity.sortOrder != b->entity.sortOrder) return a->entity.sortOrder < b->entity.sortOrder;
+        if (a->entity.createdAt != b->entity.createdAt) return a->entity.createdAt < b->entity.createdAt;
+        return a->entity.id < b->entity.id;
+    };
+    std::sort(roots.begin(), roots.end(), entityLess);
+    for (auto it = children.begin(); it != children.end(); ++it)
+        std::sort(it.value().begin(), it.value().end(), entityLess);
+    QVector<const StoredEntity *> ordered;
+    QSet<QString> visited;
+    std::function<void(const StoredEntity *)> visit = [&](const StoredEntity *row) {
+        if (!row || visited.contains(row->entity.id)) return;
+        visited.insert(row->entity.id);
+        ordered.append(row);
+        for (const StoredEntity *child : children.value(row->entity.id)) visit(child);
+    };
+    for (const StoredEntity *root : roots) visit(root);
+    for (const StoredEntity &stored : m_snapshot.entities)
+        if (selectedIds.contains(stored.entity.id) && !visited.contains(stored.entity.id))
+            visit(&stored);
+
+    // 4) 标签缓存（复用已有标签，缺失时补建）。
+    QHash<QString, Tag> tagCache;
+    for (const Tag &tag : m_snapshot.tags) tagCache.insert(tag.normalizedName, tag);
+    const auto tagForName = [&](const QString &raw, QString *error) -> Tag {
+        const QString name = raw.trimmed();
+        const QString normalized = name.toLower();
+        if (tagCache.contains(normalized)) return tagCache.value(normalized);
+        Tag tag;
+        tag.id = newUuid(); tag.name = name; tag.normalizedName = normalized;
+        tag.color = QString(); tag.revision = 1; tag.serverRevision = 0;
+        changes.tagSaves.append(tag);
+        tagCache.insert(normalized, tag);
+        if (error) error->clear();
+        return tag;
+    };
+
+    // 5) 克隆实体、检查项、提醒、标签关联、重复序列与附件元数据。
+    QHash<QString, QString> entityMap;
+    QHash<QString, TaskStatus> clonedStatus;
+    QHash<QString, QString> seriesMap;
+    QHash<QString, int> seriesAnchor;
+    struct PendingAttachment { Attachment source; Attachment target; };
+    QVector<PendingAttachment> pendingAttachments;
+
+    for (const StoredEntity *sourceStored : ordered) {
+        const Entity &src = sourceStored->entity;
+        Entity dst;
+        dst.id = newUuid();
+        dst.kind = src.kind;
+        dst.title = src.title;
+        dst.body = src.body;
+        dst.folderId = src.folderId;
+        dst.listId = newListId;
+        dst.sectionId = src.sectionId.isEmpty() ? QString() : sectionMap.value(src.sectionId);
+        dst.parentId = (!src.parentId.isEmpty() && selectedIds.contains(src.parentId))
+            ? entityMap.value(src.parentId) : QString();
+        dst.sortOrder = src.sortOrder;
+        dst.priority = src.priority;
+        dst.status = src.status;
+        dst.completed = src.completed;
+        dst.completedAt = src.completedAt;
+        dst.abandonedAt = src.abandonedAt;
+        if (activeMode && dst.kind == EntityKind::Task) {
+            dst.status = TaskStatus::Active;
+            dst.completed = false; dst.completedAt = QDateTime();
+            dst.abandonedAt = QDateTime();
+        }
+        if (resetMode && dst.status == TaskStatus::Completed) {
+            dst.status = TaskStatus::Active;
+            dst.completed = false; dst.completedAt = QDateTime();
+        }
+        dst.deleted = false; dst.deletedAt = QDateTime();
+        dst.pinnedAt = src.pinnedAt;
+        dst.startAt = src.startAt; dst.dueAt = src.dueAt;
+        dst.allDayDate = src.allDayDate; dst.allDayEndDate = src.allDayEndDate;
+        dst.timeZone = src.timeZone;
+        dst.continuousReminder = src.continuousReminder;
+        dst.createdAt = now; dst.updatedAt = now;
+        // 不复制桌面投影外观。
+        dst.color = NoteColor::Yellow; dst.geometry = QRect(); dst.zOrder = 0; dst.layer = NoteLayer::Normal;
+
+        // 重复规则与 series：每个新清单使用独立 series 与 occurrence 凭证。
+        QString rule = src.rrule;
+        if (rule == QStringLiteral("none")) rule.clear();
+        if (!rule.isEmpty() && !src.recurrenceSeriesId.isEmpty()) {
+            const QString oldSeriesId = src.recurrenceSeriesId;
+            QString newSeriesId = seriesMap.value(oldSeriesId);
+            if (newSeriesId.isEmpty()) {
+                const RecurrenceSeries *oldSeries = nullptr;
+                for (const RecurrenceSeries &row : m_snapshot.recurrenceSeries)
+                    if (row.id == oldSeriesId) { oldSeries = &row; break; }
+                if (!oldSeries) { fail(QStringLiteral("重复序列不存在")); return QString(); }
+                RecurrenceSeries series = *oldSeries;
+                series.id = newUuid();
+                series.createdAt = now; series.updatedAt = now;
+                series.revision = 1; series.serverRevision = 0;
+                changes.seriesSaves.append(series);
+                seriesMap.insert(oldSeriesId, series.id);
+                seriesAnchor.insert(series.id, series.anchorDay);
+                newSeriesId = series.id;
+                rule = series.rrule;
+            }
+            dst.recurrenceSeriesId = newSeriesId;
+            dst.occurrenceKey = newUuid();
+            dst.rrule = rule;
+            dst.recurrence = recurrenceName(rule);
+            dst.recurrenceCycle = src.recurrenceCycle;
+        } else {
+            dst.recurrenceSeriesId.clear(); dst.occurrenceKey.clear();
+            dst.rrule.clear(); dst.recurrence = QStringLiteral("none"); dst.recurrenceCycle = 0;
+        }
+
+        // 检查项：新 UUID、保留文本/勾选/顺序。
+        dst.checklist.clear();
+        for (const ChecklistItem &srcItem : src.checklist) {
+            ChecklistItem item = srcItem;
+            item.id = newUuid(); item.entityId = dst.id;
+            item.createdAt = now; item.updatedAt = now; item.revision = 1; item.serverRevision = 0;
+            dst.checklist.append(item);
+            changes.checklistSaves.append(item);
+        }
+
+        // 提醒：新 UUID；过去提醒写入本机防补发凭证，未来提醒保持未投递。
+        dst.reminders.clear();
+        for (const TaskReminder &srcReminder : src.reminders) {
+            TaskReminder reminder = srcReminder;
+            reminder.id = newUuid(); reminder.entityId = dst.id;
+            reminder.revision = 1; reminder.serverRevision = 0;
+            reminder.createdAt = now; reminder.updatedAt = now;
+            const bool past = reminder.triggerAt.isValid() && reminder.triggerAt <= now;
+            reminder.deliveredAt = past ? now : QDateTime();
+            reminder.acknowledgedAt = QDateTime();
+            dst.reminders.append(reminder);
+            changes.reminderSaves.append(reminder);
+            if (past) {
+                ReminderDelivery delivery;
+                delivery.reminderId = reminder.id; delivery.installationId = installationId();
+                delivery.scheduledAt = reminder.triggerAt; delivery.deliveredAt = now;
+                changes.deliverySeedSaves.append(delivery);
+            }
+        }
+        const int primary = primaryReminderIndex(dst);
+        dst.reminderAt = primary >= 0 ? dst.reminders.at(primary).triggerAt : QDateTime();
+        dst.notifiedAt = primary >= 0 ? dst.reminders.at(primary).deliveredAt : QDateTime();
+
+        // 标签：复用已有标签，关系使用新 UUID。
+        dst.tags.clear();
+        QStringList seenTags;
+        for (const QString &raw : src.tags) {
+            const QString normalized = raw.trimmed().toLower();
+            if (normalized.isEmpty() || seenTags.contains(normalized)) continue;
+            seenTags.append(normalized);
+            const Tag tag = tagForName(raw, nullptr);
+            dst.tags.append(tag.name);
+            TaskTag link;
+            link.id = newUuid(); link.entityId = dst.id; link.tagId = tag.id;
+            link.revision = 1; link.serverRevision = 0;
+            changes.taskTagSaves.append(link);
+        }
+
+        // 附件：生成新记录和独立受管路径，文件稍后在事务提交前复制。
+        for (const Attachment &srcAttachment : m_snapshot.attachments) {
+            if (srcAttachment.entityId != src.id) continue;
+            Attachment attachment = srcAttachment;
+            QString extension = QStringLiteral("bin");
+            const int separator = srcAttachment.relativePath.indexOf(QLatin1Char('_'));
+            if (separator >= 0) extension = srcAttachment.relativePath.mid(separator + 1);
+            QString relativePath;
+            for (int attempt = 0; attempt < 8; ++attempt) {
+                attachment.id = newUuid();
+                relativePath = attachmentcodec::attachmentRelativePath(attachment.id, extension);
+                Attachment probe;
+                probe.relativePath = relativePath;
+                const QString candidate = m_attachmentStore ? m_attachmentStore->filePath(probe) : QString();
+                if (!m_attachmentStore || candidate.isEmpty() || !QFile::exists(candidate)) break;
+                attachment.id.clear();
+            }
+            if (attachment.id.isEmpty()) { fail(QStringLiteral("无法分配附件存储名")); return QString(); }
+            attachment.entityId = dst.id;
+            attachment.relativePath = relativePath;
+            attachment.localState = AttachmentFileState::Available;
+            attachment.createdAt = now; attachment.verifiedAt = now;
+            attachment.revision = 1; attachment.serverRevision = 0;
+            changes.attachmentSaves.append(attachment);
+            pendingAttachments.append(PendingAttachment{srcAttachment, attachment});
+        }
+
+        StoredEntity stored;
+        stored.entity = dst;
+        stored.revision = 0; stored.serverRevision = 0;
+        stored.recurrenceAnchorDay = seriesAnchor.value(dst.recurrenceSeriesId, 0);
+        QString validationError;
+        if (!entitycodec::validate(dst, &validationError)) {
+            fail(validationError.isEmpty() ? QStringLiteral("复制后的内容无效") : validationError);
+            return QString();
+        }
+        entityMap.insert(src.id, dst.id);
+        clonedStatus.insert(dst.id, dst.status);
+        changes.saves.append(stored);
+        addEvent(&changes, dst, QStringLiteral("created"), QString(), QVariant(), createdSnapshot(dst), now);
+    }
+
+    // 6) 重复生成凭证：仅复制作废/完成状态仍为 completed 的源实例，并映射到新实例。
+    for (const RecurrenceLink &link : m_snapshot.recurrenceLinks) {
+        const QString newSourceId = entityMap.value(link.sourceId);
+        if (newSourceId.isEmpty()) continue;
+        if (clonedStatus.value(newSourceId) != TaskStatus::Completed) continue;
+        RecurrenceLink copy;
+        copy.id = newUuid(); copy.sourceId = newSourceId;
+        if (!link.nextId.isEmpty()) {
+            const QString newNextId = entityMap.value(link.nextId);
+            if (!newNextId.isEmpty()) { copy.nextId = newNextId; copy.nextRevision = 1; }
+        }
+        if (copy.nextId.isEmpty()) copy.nextRevision = 1;
+        copy.revision = 1; copy.serverRevision = 0;
+        changes.recurrenceLinkSaves.append(copy);
+    }
+
+    // 7) 复制附件受管文件；失败清理本次新文件，数据库不进入事务。
+    QStringList createdFiles;
+    const auto cleanupFiles = [this, &createdFiles]() {
+        if (!m_attachmentStore) return;
+        for (const QString &relativePath : createdFiles) {
+            QString ignored;
+            m_attachmentStore->removeFile(relativePath, &ignored);
+        }
+        createdFiles.clear();
+    };
+    if (!pendingAttachments.isEmpty()) {
+        if (!m_attachmentStore) { fail(QStringLiteral("附件存储未初始化")); return QString(); }
+        for (const PendingAttachment &pending : pendingAttachments) {
+            QByteArray content;
+            QString failure;
+            if (!m_attachmentStore->readContent(pending.source, &content, &failure)) {
+                cleanupFiles();
+                fail(failure);
+                return QString();
+            }
+            if (!m_attachmentStore->writeFile(pending.target.relativePath, content, &failure)) {
+                cleanupFiles();
+                fail(failure);
+                return QString();
+            }
+            createdFiles.append(pending.target.relativePath);
+        }
+    }
+
+    // 8) 一次事务提交全部新行。
+    if (!commit(&changes, true)) {
+        cleanupFiles();
+        return QString();
+    }
+    return newListId;
+}
+
 bool TaskStore::deleteFolder(const QString &id)
 {
     if (!ensureLoaded()) return false; if (!hasFolder(id) || id.isEmpty()) return fail(QStringLiteral("文件夹不存在"));
@@ -1164,6 +1706,7 @@ bool TaskStore::saveList(const TaskList &list)
     if (row.name == existing->name.trimmed()) row.name = existing->name; // 原名更新保留 v5 原文
     row.icon = list.icon; row.color = list.color;
     row.folderId = list.folderId; row.sortOrder = list.sortOrder;
+    row.pinned = list.pinned;
     if (row.name.isEmpty()) return fail(QStringLiteral("清单名称不能为空"));
     // 长度上限只约束新建与真正改名；v5 历史长名称的原名更新照常放行。
     if (row.name != existing->name && row.name.size() > kListNameMaxLength)
@@ -1171,7 +1714,8 @@ bool TaskStore::saveList(const TaskList &list)
     if (!isValidListIcon(row.icon)) return fail(QStringLiteral("清单图标超出长度限制"));
     if (!isValidListColor(row.color)) return fail(QStringLiteral("清单颜色必须为空或 #RRGGBB"));
     if (row.name == existing->name && row.icon == existing->icon && row.color == existing->color
-        && row.folderId == existing->folderId && row.sortOrder == existing->sortOrder) {
+        && row.folderId == existing->folderId && row.sortOrder == existing->sortOrder
+        && row.pinned == existing->pinned) {
         m_lastError.clear(); return true;
     }
     row.updatedAt = utcNow();
@@ -1189,6 +1733,19 @@ bool TaskStore::setListArchived(const QString &id, bool archived)
     row.archivedAtUtcMs = archived ? utcMs(utcNow()) : 0;
     row.updatedAt = utcNow();
     // 只改清单行本身：groupsChanged/tasksReset 会让视图、提醒弹窗与桌面投影重验。
+    EntityChanges changes; changes.groupSaves.append(row); return commit(&changes);
+}
+bool TaskStore::setListPinned(const QString &id, bool pinned)
+{
+    if (!ensureLoaded()) return false;
+    const TaskList *existing = findList(id);
+    if (id.isEmpty() || !existing) return fail(QStringLiteral("清单不存在"));
+    if (existing->inbox) return fail(QStringLiteral("收集箱不可置顶"));
+    if (existing->pinned == pinned) { m_lastError.clear(); return true; }
+    TaskList row = *existing;
+    row.pinned = pinned;
+    row.updatedAt = utcNow();
+    // 只切换置顶标记，保留原 sortOrder；排序按 pinned 优先在读取/显示层生效。
     EntityChanges changes; changes.groupSaves.append(row); return commit(&changes);
 }
 bool TaskStore::isListArchived(const QString &id) const
@@ -1224,6 +1781,11 @@ bool TaskStore::postponeOverdueTasks(const QStringList &ids, const QDate &today)
             return fromAppTime(toAppTime(when).addDays(days));
         };
         if (value.allDayDate.isValid()) value.allDayDate = value.allDayDate.addDays(days);
+        if (value.allDayEndDate.isValid()) {                                  // 全天范围保持天数
+            value.allDayEndDate = value.allDayEndDate.addDays(days);
+            // 无效的结束日期等价于“单日”，越界时必须整体失败而不是静默丢掉范围。
+            if (!entitycodec::validAllDayDate(value.allDayEndDate)) return fail(QStringLiteral("全天结束日期超出有效范围"));
+        }
         if (value.dueAt.isValid()) value.dueAt = shiftDate(value.dueAt);
         if (value.startAt.isValid()) value.startAt = shiftDate(value.startAt);
         if (!prepareSave(value, &changes)) return false;               // 事务内统一提交，失败无部分成功
@@ -1328,11 +1890,18 @@ bool TaskStore::moveEntityForDrop(const QString &sourceId, const QStringList &or
                     return fromAppTime(toAppTime(when).addDays(days));
                 };
                 if (value.allDayDate.isValid()) value.allDayDate = value.allDayDate.addDays(days);
+                if (value.allDayEndDate.isValid()) {                              // 全天范围保持天数
+                    value.allDayEndDate = value.allDayEndDate.addDays(days);
+                    // 无效的结束日期等价于“单日”，越界时必须整批拒绝而不是静默丢掉范围。
+                    if (!entitycodec::validAllDayDate(value.allDayEndDate))
+                        return fail(QStringLiteral("全天结束日期超出有效范围"));
+                }
                 if (value.dueAt.isValid()) value.dueAt = shiftDate(value.dueAt);
                 if (value.startAt.isValid()) value.startAt = shiftDate(value.startAt);
             }
             rowChanged = rowChanged || value.pinnedAt != stored->entity.pinnedAt
                 || value.parentId != stored->entity.parentId || value.allDayDate != stored->entity.allDayDate
+                || value.allDayEndDate != stored->entity.allDayEndDate
                 || value.startAt != stored->entity.startAt || value.dueAt != stored->entity.dueAt;
         }
         if (!rowChanged) continue;                               // 位置与内容都未变就不写
@@ -1377,6 +1946,12 @@ bool TaskStore::setChecklistDone(const QString &itemId, bool done)
 {
     const ChecklistItem *item = findChecklistItem(itemId); if (!item) return fail(QStringLiteral("清单项不存在"));
     Entity value = entity(item->entityId); for (ChecklistItem &row : value.checklist) if (row.id == itemId) row.done = done;
+    return saveTask(value);
+}
+bool TaskStore::setChecklistText(const QString &itemId, const QString &text)
+{
+    const ChecklistItem *item = findChecklistItem(itemId); if (!item) return fail(QStringLiteral("清单项不存在"));
+    Entity value = entity(item->entityId); for (ChecklistItem &row : value.checklist) if (row.id == itemId) row.text = text;
     return saveTask(value);
 }
 bool TaskStore::removeChecklistItem(const QString &itemId)
@@ -1432,6 +2007,58 @@ bool TaskStore::markReminderNotified(const QString &entityId, const QDateTime &e
     if (primary < 0) return false;
     return markReminderDelivered(current.reminders.at(primary).id, expectedReminder, now);
 }
+bool TaskStore::isReminderAcknowledged(const QString &reminderId) const
+{
+    for (const ReminderDelivery &row : m_snapshot.reminderDeliveries)
+        if (row.reminderId == reminderId && row.installationId == installationId())
+            return row.acknowledgedAt.isValid();
+    return false;
+}
+bool TaskStore::repeatReminderDelivered(const QString &reminderId, const QDateTime &expectedDeliveredAt,
+                                        const QDateTime &now)
+{
+    if (!ensureLoaded() || !now.isValid() || !expectedDeliveredAt.isValid()) return false;
+    const TaskReminder *reminder = findReminder(reminderId);
+    if (!reminder || !reminder->triggerAt.isValid() || reminder->triggerAt > now) return false;
+    if (!reminder->deliveredAt.isValid() || reminder->deliveredAt != expectedDeliveredAt) return false;
+    if (reminder->acknowledgedAt.isValid()) return false;
+    const Entity task = entity(reminder->entityId);
+    if (task.kind != EntityKind::Task || task.status != TaskStatus::Active || task.deleted
+        || isListArchived(task.listId) || !task.continuousReminder) return false;
+    if (now > reminder->triggerAt.addSecs(30 * 60)) return false;
+    if (now < expectedDeliveredAt.addSecs(30)) return false;
+    ReminderDeliveryRepeat repeat;
+    repeat.reminderId = reminderId; repeat.installationId = installationId();
+    repeat.expectedDeliveredAt = expectedDeliveredAt; repeat.deliveredAt = now;
+    EntityChanges changes; changes.deliveryRepeats.append(repeat);
+    return commit(&changes);
+}
+bool TaskStore::acknowledgeReminder(const QString &reminderId, const QDateTime &now)
+{
+    if (!ensureLoaded() || !now.isValid()) return false;
+    const TaskReminder *reminder = findReminder(reminderId);
+    if (!reminder || !reminder->triggerAt.isValid() || !reminder->deliveredAt.isValid()
+        || reminder->acknowledgedAt.isValid()) return false;
+    const Entity task = entity(reminder->entityId);
+    if (task.kind != EntityKind::Task || task.status != TaskStatus::Active || task.deleted
+        || isListArchived(task.listId) || !task.continuousReminder) return false;
+    ReminderDeliveryAck ack;
+    ack.reminderId = reminderId; ack.installationId = installationId();
+    ack.expectedDeliveredAt = reminder->deliveredAt; ack.acknowledgedAt = now;
+    EntityChanges changes; changes.deliveryAcks.append(ack);
+    return commit(&changes);
+}
+bool TaskStore::acknowledgeActiveReminder(const QString &reminderId, const QDateTime &now)
+{
+    if (reminderId.isEmpty()) return false;
+    const QDateTime when = now.isValid() ? now : QDateTime::currentDateTimeUtc();
+    QVector<TaskStore *> stores;
+    for (TaskStore *store : activeStores()) if (store) stores.append(store);
+    bool acknowledged = false;
+    for (TaskStore *store : stores)
+        if (store->acknowledgeReminder(reminderId, when)) acknowledged = true;
+    return acknowledged;
+}
 
 DesktopNote TaskStore::desktopNote(const QString &entityId, const QString &device) const
 {
@@ -1476,6 +2103,28 @@ Attachment TaskStore::importAttachment(const QString &entityId, const QString &s
     addEvent(&changes, entity(entityId), QStringLiteral("attachment_added"), QStringLiteral("attachment"), QVariant(), row.id, utcNow());
     if (!commit(&changes)) { QString ignored; m_attachmentStore->removeFile(row.relativePath, &ignored); return Attachment(); }
     return row;
+}
+Attachment TaskStore::importAttachmentBytes(const QString &entityId, const QString &originalName,
+                                            const QByteArray &bytes)
+{
+    if (!ensureLoaded()) return Attachment();
+    const StoredEntity *stored = find(entityId);
+    if (!stored) { fail(QStringLiteral("任务不存在")); return Attachment(); }
+    if (stored->entity.deleted) { fail(QStringLiteral("回收站中的任务不能添加附件")); return Attachment(); }
+    if (isListArchived(stored->entity.listId)) { fail(QStringLiteral("归档清单中的任务不能添加附件")); return Attachment(); }
+    if (!m_attachmentStore) { fail(QStringLiteral("附件存储未初始化")); return Attachment(); }
+    QString failure; Attachment row = m_attachmentStore->importContent(entityId, originalName, bytes,
+        nextAttachmentSortOrder(entityId), &failure);
+    if (row.id.isEmpty()) { fail(failure); return Attachment(); }
+    EntityChanges changes; changes.attachmentSaves.append(row); changes.touches.append(*stored);
+    addEvent(&changes, entity(entityId), QStringLiteral("attachment_added"), QStringLiteral("attachment"), QVariant(), row.id, utcNow());
+    if (!commit(&changes)) { QString ignored; m_attachmentStore->removeFile(row.relativePath, &ignored); return Attachment(); }
+    return row;
+}
+void TaskStore::setAttachmentOpener(std::function<bool(const QString &)> opener)
+{
+    if (!m_attachmentStore) m_attachmentStore.reset(new AttachmentStore(dataDirPath()));
+    m_attachmentStore->setOpener(std::move(opener));
 }
 bool TaskStore::removeAttachment(const QString &entityId, const QString &attachmentId)
 {
@@ -1611,6 +2260,82 @@ bool TaskStore::endAllSessions()
     QStringList sessions = m_journal.activeEditSessions(); sessions.sort();
     for (const QString &sessionId : sessions) if (!endEditSession(sessionId)) return false;
     m_lastError.clear(); return true;
+}
+
+QVector<ViewDef> TaskStore::viewDefs() const { return m_snapshot.viewDefs; }
+ViewDef TaskStore::viewDef(const QString &id) const
+{
+    for (const ViewDef &row : m_snapshot.viewDefs) if (row.id == id) return row;
+    return ViewDef();
+}
+QString TaskStore::createViewDef(const QString &name, const QString &specJson)
+{
+    if (!ensureLoaded()) return QString();
+    const QString trimmed = name.trimmed();
+    if (!validFilterName(trimmed)) {
+        fail(QStringLiteral("过滤器名称必须为 1..64 个单行字符"));
+        return QString();
+    }
+    QString normalized, failure;
+    if (!filterspec::normalizeJson(specJson, &normalized, &failure)) {
+        fail(failure.isEmpty() ? QStringLiteral("过滤器定义无效") : failure);
+        return QString();
+    }
+    int nextOrder = 0;
+    for (const ViewDef &row : m_snapshot.viewDefs) nextOrder = qMax(nextOrder, row.sortOrder + 1);
+    const QDateTime now = utcNow();
+    ViewDef row;
+    row.id = newUuid(); row.name = trimmed; row.specJson = normalized; row.sortOrder = nextOrder;
+    row.createdAt = now; row.updatedAt = now; row.revision = 1; row.serverRevision = 0;
+    EntityChanges changes; changes.viewDefSaves.append(row);
+    if (!commit(&changes)) return QString();
+    m_lastError.clear();
+    return row.id;
+}
+QString TaskStore::createViewDef(const QString &name, const QJsonObject &spec)
+{
+    const QString specJson = QString::fromUtf8(QJsonDocument(spec).toJson(QJsonDocument::Compact));
+    return createViewDef(name, specJson);
+}
+bool TaskStore::saveViewDef(const ViewDef &viewDef)
+{
+    if (!ensureLoaded()) return false;
+    const ViewDef *existing = nullptr;
+    for (const ViewDef &row : m_snapshot.viewDefs) if (row.id == viewDef.id) existing = &row;
+    if (!existing) return fail(QStringLiteral("过滤器不存在"));
+    QString ignoredNormalized, existingFailure;
+    if (!filterspec::normalizeJson(existing->specJson, &ignoredNormalized, &existingFailure))
+        return fail(QStringLiteral("只能修改合法的过滤器"));
+    if (viewDef.revision != existing->revision)
+        return fail(QStringLiteral("过滤器已被其他操作修改，请重新加载"));
+    ViewDef row = *existing;
+    row.name = viewDef.name.trimmed();
+    if (!validFilterName(row.name))
+        return fail(QStringLiteral("过滤器名称必须为 1..64 个单行字符"));
+    QString normalized, failure;
+    if (!filterspec::normalizeJson(viewDef.specJson, &normalized, &failure))
+        return fail(failure.isEmpty() ? QStringLiteral("过滤器定义无效") : failure);
+    row.specJson = normalized;
+    // 更新只改名称/条件，排序由创建时的连续追加顺序决定，不因草稿未带 sortOrder 而被打乱。
+    if (viewDef.sortOrder < 0) return fail(QStringLiteral("过滤器排序非法"));
+    if (row.name == existing->name && row.specJson == existing->specJson) {
+        m_lastError.clear(); return true;
+    }
+    row.updatedAt = utcNow();
+    EntityChanges changes; changes.viewDefSaves.append(row);
+    return commit(&changes);
+}
+bool TaskStore::deleteViewDef(const QString &id)
+{
+    if (!ensureLoaded()) return false;
+    const ViewDef *existing = nullptr;
+    for (const ViewDef &row : m_snapshot.viewDefs) if (row.id == id) existing = &row;
+    if (!existing) return fail(QStringLiteral("过滤器不存在"));
+    QString normalized, failure;
+    if (!filterspec::normalizeJson(existing->specJson, &normalized, &failure))
+        return fail(QStringLiteral("只能删除合法的过滤器"));
+    EntityChanges changes; changes.viewDefRemovals.append(id);
+    return commit(&changes, true);
 }
 
 bool TaskStore::setLocalMeta(const QString &key, const QString &value)

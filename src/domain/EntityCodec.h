@@ -86,6 +86,8 @@ inline bool validate(const Entity &task, QString *error)
     if (task.title.trimmed().isEmpty()) return fail(error, QStringLiteral("任务标题不能为空"));
     if (task.sortOrder < 0) return fail(error, QStringLiteral("实体排序必须为非负整数"));
     if (task.priority < 0 || task.priority > 3) return fail(error, QStringLiteral("优先级必须为 0 到 3"));
+    if (task.recurrenceCycle < 0 || task.recurrenceCycle > 999999999)
+        return fail(error, QStringLiteral("重复周期必须为非负整数"));
     if (taskStatusName(task.status).isEmpty()) return fail(error, QStringLiteral("任务状态非法"));
     if (task.completed != (task.status == TaskStatus::Completed))
         return fail(error, QStringLiteral("completed 与任务状态不一致"));
@@ -99,8 +101,15 @@ inline bool validate(const Entity &task, QString *error)
                                task.completedAt, task.abandonedAt, task.reminderAt, task.notifiedAt, task.pinnedAt};
     for (const QDateTime &date : dates)
         if (!validDate(date)) return fail(error, QStringLiteral("任务时间超出有效范围"));
-    if (!validAllDayDate(task.allDayDate) || !validTimeZone(task.timeZone))
+    if (!validAllDayDate(task.allDayDate) || !validAllDayDate(task.allDayEndDate) || !validTimeZone(task.timeZone))
         return fail(error, QStringLiteral("全天日期或 IANA 时区非法"));
+    if (task.allDayEndDate.isValid() && !task.allDayDate.isValid())
+        return fail(error, QStringLiteral("全天结束日期必须与开始日期一起设置"));
+    // 无效 QDate 的内部表示小于任何有效日期，比较前必须先确认结束日期存在。
+    if (task.allDayEndDate.isValid() && task.allDayEndDate < task.allDayDate)
+        return fail(error, QStringLiteral("全天结束日期不能早于开始日期"));
+    if (task.allDayEndDate.isValid() && (task.startAt.isValid() || task.dueAt.isValid()))
+        return fail(error, QStringLiteral("全天范围不能与具体时刻同时设置"));
     if (task.startAt.isValid() && task.dueAt.isValid() && task.startAt > task.dueAt)
         return fail(error, QStringLiteral("开始时间不能晚于截止时间"));
     const QString normalizedRule = recurrenceRRule(task.rrule.isEmpty() ? task.recurrence : task.rrule);
@@ -119,7 +128,8 @@ inline bool validate(const Entity &task, QString *error)
     }
     for (const TaskReminder &reminder : task.reminders) {
         if (!isUuid(reminder.id) || reminder.entityId != task.id || !reminder.triggerAt.isValid()
-            || !validDate(reminder.triggerAt) || !validDate(reminder.deliveredAt) || reminder.sortOrder < 0)
+            || !validDate(reminder.triggerAt) || !validDate(reminder.deliveredAt)
+            || !validDate(reminder.acknowledgedAt) || reminder.sortOrder < 0)
             return fail(error, QStringLiteral("提醒非法"));
     }
     if (error) error->clear();
@@ -169,10 +179,13 @@ inline QJsonObject toJson(const Entity &task)
     object.insert(QStringLiteral("startAtUtcMs"), dateJson(task.startAt));
     object.insert(QStringLiteral("dueAtUtcMs"), dateJson(task.dueAt));
     object.insert(QStringLiteral("allDayDate"), allDayJson(task.allDayDate));
+    object.insert(QStringLiteral("allDayEndDate"), allDayJson(task.allDayEndDate));
     object.insert(QStringLiteral("timeZone"), task.timeZone);
     object.insert(QStringLiteral("recurrenceSeriesId"), task.recurrenceSeriesId.isEmpty() ? QJsonValue(QJsonValue::Null) : QJsonValue(task.recurrenceSeriesId));
     object.insert(QStringLiteral("occurrenceKey"), task.occurrenceKey.isEmpty() ? QJsonValue(QJsonValue::Null) : QJsonValue(task.occurrenceKey));
     object.insert(QStringLiteral("rrule"), task.rrule.isEmpty() ? QJsonValue(QJsonValue::Null) : QJsonValue(task.rrule));
+    object.insert(QStringLiteral("continuousReminder"), task.continuousReminder);
+    object.insert(QStringLiteral("recurrenceCycle"), task.recurrenceCycle);
     object.insert(QStringLiteral("createdAtUtcMs"), dateJson(task.createdAt));
     object.insert(QStringLiteral("updatedAtUtcMs"), dateJson(task.updatedAt));
     object.insert(QStringLiteral("completedAtUtcMs"), dateJson(task.completedAt));
@@ -271,6 +284,9 @@ inline bool fromJson(const QJsonObject &object, Entity *out, QString *error)
         if (!readDate(object.value(QLatin1String(entry.key)), &(task.*entry.field), error)) return false;
     task.deleted = task.deletedAt.isValid();
     if (!readAllDay(object.value(QStringLiteral("allDayDate")), &task.allDayDate, error)) return false;
+    // allDayEndDate 是后加的可选键：没有它就是单日全天，旧备份因此无需专门分支。
+    const QJsonValue allDayEnd = object.value(QStringLiteral("allDayEndDate"));
+    if (!allDayEnd.isUndefined() && !readAllDay(allDayEnd, &task.allDayEndDate, error)) return false;
     task.timeZone = object.value(QStringLiteral("timeZone")).toString();
     const QJsonValue occurrence = object.value(QStringLiteral("occurrenceKey"));
     if (!occurrence.isNull() && !occurrence.isString()) return fail(error, QStringLiteral("occurrenceKey 非法"));
@@ -279,6 +295,19 @@ inline bool fromJson(const QJsonObject &object, Entity *out, QString *error)
     if (!rrule.isNull() && !rrule.isString()) return fail(error, QStringLiteral("rrule 非法"));
     task.rrule = rrule.toString();
     task.recurrence = recurrenceName(task.rrule);
+    // 后加字段：旧备份缺键时按 false / 0 处理。
+    const QJsonValue continuous = object.value(QStringLiteral("continuousReminder"));
+    if (!continuous.isUndefined()) {
+        if (!continuous.isBool()) return fail(error, QStringLiteral("continuousReminder 必须为布尔值"));
+        task.continuousReminder = continuous.toBool();
+    }
+    const QJsonValue cycle = object.value(QStringLiteral("recurrenceCycle"));
+    if (!cycle.isUndefined()) {
+        qint64 value = 0;
+        if (!readInteger(cycle, 0, 999999999, &value))
+            return fail(error, QStringLiteral("recurrenceCycle 必须为非负整数"));
+        task.recurrenceCycle = static_cast<int>(value);
+    }
     const QJsonValue tags = object.value(QStringLiteral("tags"));
     const QJsonValue checklist = object.value(QStringLiteral("checklist"));
     const QJsonValue reminders = object.value(QStringLiteral("reminders"));

@@ -1,0 +1,30 @@
+// Targeted core-js polyfills for Chrome 78 (2019-10, V8 7.8).
+// Loaded from a regular module script (never inline, never eval) so the strict
+// `script-src 'self'` Content Security Policy is preserved and Vite emits a
+// single native ESM entry graph. Keep this list explicit and reviewed: bare
+// `import 'core-js'` would bundle the entire core-js library.
+import 'core-js/modules/es.symbol.js'
+import 'core-js/modules/es.global-this.js'
+import 'core-js/modules/es.object.entries.js'
+import 'core-js/modules/es.object.values.js'
+import 'core-js/modules/es.object.from-entries.js'
+import 'core-js/modules/es.object.has-own.js'
+import 'core-js/modules/es.object.group-by.js'
+import 'core-js/modules/es.array.flat.js'
+import 'core-js/modules/es.array.flat-map.js'
+import 'core-js/modules/es.array.at.js'
+import 'core-js/modules/es.array.find-last.js'
+import 'core-js/modules/es.array.find-last-index.js'
+import 'core-js/modules/es.array.to-sorted.js'
+import 'core-js/modules/es.array.to-reversed.js'
+import 'core-js/modules/es.array.to-spliced.js'
+import 'core-js/modules/es.array.with.js'
+import 'core-js/modules/es.map.group-by.js'
+import 'core-js/modules/es.string.match-all.js'
+import 'core-js/modules/es.string.replace-all.js'
+import 'core-js/modules/es.promise.finally.js'
+import 'core-js/modules/es.promise.all-settled.js'
+import 'core-js/modules/es.promise.any.js'
+import 'core-js/modules/es.promise.with-resolvers.js'
+import 'core-js/modules/esnext.promise.try.js'
+import 'core-js/modules/web.queue-microtask.js'

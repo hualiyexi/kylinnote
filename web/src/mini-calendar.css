@@ -1,0 +1,99 @@
+/* Sidebar mini calendar: a 78px week strip that expands in place to a 238px six-week month grid.
+   The month header (title, paging arrows, twelve-month panel) comes from MonthNavigator.vue.
+   Chrome 78: grid for the seven columns (no flex gap), focus ring comes from the :focus rule in style.css. */
+.mini-calendar {
+  display: flex;
+  flex-direction: column;
+  flex: none;
+  height: 78px;
+  overflow: hidden;
+  border-top: 1px solid var(--line);
+  background: var(--surface);
+}
+.mini-calendar.is-expanded { height: 238px; }
+
+/* 36x12 handle: the chevron points down when collapsed and flips once expanded. */
+.mini-handle {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  flex: none;
+  align-self: center;
+  width: 36px;
+  height: 12px;
+  margin: 0 auto;
+  border-radius: 6px;
+  color: var(--secondary);
+}
+.mini-handle:hover { color: var(--text); background: var(--hover); }
+.mini-handle .icon { transition: transform .15s ease; }
+.mini-handle .icon.is-open { transform: rotate(180deg); }
+
+/* 12px handle + 226px body: 26px month header, 18px weekdays, 182px grid. */
+.mini-body { display: flex; flex-direction: column; flex: 1; min-height: 0; padding: 0 10px; }
+
+.mini-weekdays { display: grid; grid-template-columns: repeat(7, minmax(0, 1fr)); flex: none; height: 18px; }
+.mini-weekdays small { text-align: center; line-height: 18px; }
+
+.mini-days {
+  display: grid;
+  grid-template-columns: repeat(7, minmax(0, 1fr));
+  grid-template-rows: repeat(6, 1fr);
+  flex: 1;
+  min-height: 0;
+}
+.mini-days.is-week { grid-template-rows: 1fr; }
+
+/* Each cell stacks weekday label (week only), day number and a 4px task dot.
+   The dot always occupies its row so numbers stay on one baseline across the grid. */
+.mini-day {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  min-width: 0;
+  min-height: 0;
+  border-radius: 6px;
+  font-size: 12px;
+}
+.mini-label { line-height: 18px; }
+.mini-num {
+  position: relative;
+  width: 24px;
+  height: 24px;
+  border-radius: 50%;
+  font-size: 12px;
+  line-height: 24px;
+  text-align: center;
+  font-variant-numeric: tabular-nums;
+}
+.mini-dot {
+  flex: none;
+  width: 4px;
+  height: 4px;
+  margin-top: 1px;
+  border-radius: 50%;
+  background: var(--accent);
+  visibility: hidden;
+}
+.mini-dot.has-tasks { visibility: visible; }
+
+/* Statutory holiday badge (休 / 班, from the offline table in holidays.ts) on the
+   top-right corner of the number. It is positioned inside .mini-num, a block box,
+   so neither layout grows and the Chrome 78 flex-containing-block rule is met. */
+.mini-holiday { position: absolute; top: -3px; right: -5px; }
+.mini-day.is-outside .mini-holiday { opacity: .45; }
+
+.mini-day:hover .mini-num { background: var(--hover); }
+.mini-day.is-outside { color: var(--secondary); }
+.mini-day.is-outside .mini-dot { background: var(--secondary); }
+.mini-day.is-today .mini-num { color: var(--accent); font-weight: 600; }
+.mini-day.is-selected .mini-num { color: var(--surface); background: var(--accent); font-weight: 600; }
+.mini-day.is-selected:hover .mini-num { background: var(--link); }
+/* The dot sits on the surface below the number, so a selected day keeps the accent
+   dot: surface-coloured it vanished on today, outside and ordinary selected cells. */
+.mini-day.is-selected .mini-dot { background: var(--accent); }
+
+@media (prefers-reduced-motion: reduce) {
+  .mini-handle .icon { transition: none; }
+}

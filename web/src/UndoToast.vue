@@ -17,11 +17,12 @@ function clear() {
 function expire() {
   clear()
   store.undo = null
+  store.notice = ''
 }
 
 function arm() {
   clear()
-  if (!store.undo || remaining <= 0) return expire()
+  if ((!store.undo && !store.notice) || remaining <= 0) return expire()
   started = Date.now()
   timer = window.setTimeout(expire, remaining)
 }
@@ -32,21 +33,21 @@ function pause() {
   remaining = Math.max(0, remaining - (Date.now() - started))
 }
 
-watch(() => store.undo, current => {
+watch(() => [store.undo, store.notice], () => {
   clear()
   remaining = duration
-  if (current) arm()
+  if (store.undo || store.notice) arm()
 })
 
 onUnmounted(clear)
 </script>
 
 <template>
-  <div v-if="store.undo" class="undo-toast" role="status" @mouseenter="pause" @mouseleave="arm">
-    <span>{{ store.undo.message }}</span>
-    <button class="undo-action" :disabled="!!store.writing || store.expired" @click="store.undoLast()">
+  <div v-if="store.undo || store.notice" class="undo-toast" role="status" @mouseenter="pause" @mouseleave="arm">
+    <span>{{ store.undo?.message || store.notice }}</span>
+    <button v-if="store.undo" class="undo-action" :disabled="!!store.writing || store.expired" @click="store.undoLast()">
       <Icon name="undo" :size="18" />撤销
     </button>
-    <button class="undo-dismiss" aria-label="关闭撤销提示" title="关闭" @click="store.undo = null"><Icon name="close" :size="16" /></button>
+    <button class="undo-dismiss" aria-label="关闭提示" v-tooltip="'关闭'" @click="expire"><Icon name="close" :size="16" /></button>
   </div>
 </template>

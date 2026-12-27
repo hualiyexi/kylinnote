@@ -163,25 +163,36 @@ bool KylinListApp::startWeb(QString* error) {
             task.zOrder, note.id.isEmpty() ? Settings::instance().defaultLayer() : task.layer, open);
     });
     api->setSettingsHandler([this](const QByteArray& method, const QJsonObject& body, int* status) {
-        const auto current = [this] {
+        auto& settings = Settings::instance();
+        const auto current = [this, &settings] {
             // Isolated runs neither inspect nor change the real login entry.
             return QJsonObject{{QStringLiteral("settings"), QJsonObject{
                 {QStringLiteral("autostart"), !m_isolatedRun && Autostart::isInstalled()},
-                {QStringLiteral("autostartWritable"), !m_isolatedRun}}}};
+                {QStringLiteral("autostartWritable"), !m_isolatedRun},
+                {QStringLiteral("showCompleted"), settings.showCompleted()},
+                {QStringLiteral("showDetails"), settings.showDetails()},
+                {QStringLiteral("sidebarHidden"), settings.sidebarHidden()},
+                {QStringLiteral("calendarWeeks"), settings.calendarWeeks()}}}};
         };
         if (method == "GET") return current();
-        if (m_isolatedRun) {
-            *status = 409;
-            return QJsonObject{{QStringLiteral("error"), QStringLiteral("隔离预览不会修改真实自启动项。")}};
+        if (body.contains(QStringLiteral("autostart"))) {
+            if (m_isolatedRun) {
+                *status = 409;
+                return QJsonObject{{QStringLiteral("error"), QStringLiteral("隔离预览不会修改真实自启动项。")}};
+            }
+            QString error;
+            if (!Autostart::setEnabled(body.value(QStringLiteral("autostart")).toBool(), &error)) {
+                *status = 500;
+                return QJsonObject{{QStringLiteral("error"), QStringLiteral("开机自启设置保存失败，请检查系统权限后重试。")}};
+            }
+            // A successful manual choice must never be undone by first-run defaults.
+            settings.setAutostartInitialized(true);
         }
-        QString error;
-        if (!Autostart::setEnabled(body.value(QStringLiteral("autostart")).toBool(), &error)) {
-            *status = 500;
-            return QJsonObject{{QStringLiteral("error"), QStringLiteral("开机自启设置保存失败，请检查系统权限后重试。")}};
-        }
-        // A successful manual choice must never be undone by first-run defaults.
-        Settings::instance().setAutostartInitialized(true);
-        Settings::instance().sync();
+        if (body.contains(QStringLiteral("showCompleted"))) settings.setShowCompleted(body.value(QStringLiteral("showCompleted")).toBool());
+        if (body.contains(QStringLiteral("showDetails"))) settings.setShowDetails(body.value(QStringLiteral("showDetails")).toBool());
+        if (body.contains(QStringLiteral("sidebarHidden"))) settings.setSidebarHidden(body.value(QStringLiteral("sidebarHidden")).toBool());
+        if (body.contains(QStringLiteral("calendarWeeks"))) settings.setCalendarWeeks(body.value(QStringLiteral("calendarWeeks")).toInt());
+        settings.sync();
         return current();
     });
     m_web->setHandler([this, api](const QByteArray& method, const QString& path,
@@ -191,6 +202,15 @@ bool KylinListApp::startWeb(QString* error) {
             return QJsonObject{{QStringLiteral("error"), QStringLiteral("请等待当前操作完成，检查便签是否已保存后重试。")}};
         }
         return api->handle(method, path, body, status);
+    });
+    m_web->setUploadHandler([this, api](const QString& path, const QByteArray& body,
+                                        const QByteArray& encodedFileName, const QByteArray& revision,
+                                        int* status) {
+        if (m_restoring || m_shutdown || m_updateBusy || !m_notes->flushAll()) {
+            *status = 409;
+            return QJsonObject{{QStringLiteral("error"), QStringLiteral("请等待当前操作完成，检查便签是否已保存后重试。")}};
+        }
+        return api->handleUpload(path, body, encodedFileName, revision, status);
     });
     return true;
 }

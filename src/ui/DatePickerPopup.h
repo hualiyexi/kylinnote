@@ -32,6 +32,10 @@ public:
     void setHasDate(bool has);
     void setReminder(const QDateTime& reminder);
     void setRecurrence(const QString& rule);
+    void setPersistentReminder(bool enabled);
+    void setContinuousReminder(bool enabled) { setPersistentReminder(enabled); }
+    bool persistentReminder() const;
+    bool continuousReminder() const { return persistentReminder(); }
 
     QDateTime dateTime() const;
     QDate allDayDate() const;

@@ -19,6 +19,8 @@ public:
     void setDesktopHandler(std::function<bool(const QString &, bool)> handler);
     void setSettingsHandler(std::function<QJsonObject(const QByteArray &, const QJsonObject &, int *)> handler);
     QJsonObject handle(const QByteArray &method, const QString &path, const QJsonObject &body, int *status);
+    QJsonObject handleUpload(const QString &path, const QByteArray &body,
+                             const QByteArray &encodedFileName, const QByteArray &revision, int *status);
 
 signals:
     // 原生便签、提醒等经同一 store 写入时也通知页面刷新。

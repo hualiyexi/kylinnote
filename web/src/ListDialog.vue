@@ -1,24 +1,26 @@
 <script setup lang="ts">
-import { nextTick, ref } from 'vue'
+import { computed, nextTick, ref } from 'vue'
 import { useTasks } from './tasks.ts'
 import type { TaskList } from './api.ts'
+import ColorField from './ColorField.vue'
+import EmojiField from './EmojiField.vue'
+import EmojiGlyph from './EmojiGlyph.vue'
 
 const store = useTasks()
 const dialog = ref<HTMLDialogElement>()
 const field = ref<HTMLInputElement>()
 const current = ref<TaskList>()
 const name = ref('')
-const kind = ref<'task' | 'note'>('task')
 const folderId = ref('')
 const icon = ref('')
 const color = ref('')
-const colors = ['#EC6666', '#F2B04B', '#FFD966', '#DDE358', '#5DD1A8', '#4AA6EF', '#CF66F7', '#ED70A5']
+// 标题栏右侧预览直接读取草稿，只随输入更新，不触发任何请求。
+const previewName = computed(() => name.value.trim())
 
 async function open(list?: TaskList) {
   if (!await store.flush()) return
   store.commandError = ''
   current.value = list
-  kind.value = list?.kind || 'task'
   name.value = list?.name || ''
   folderId.value = list?.folderId || ''
   icon.value = list?.icon || ''
@@ -34,8 +36,14 @@ async function save() {
   const appearance = { folderId: folderId.value, icon: icon.value.trim(), color: color.value }
   const saved = await store.saveList(current.value
     ? { list: current.value, changes: { name: value, ...appearance } }
-    : { name: value, kind: kind.value, ...appearance })
+    : { name: value, ...appearance })
   if (saved) dialog.value?.close()
+}
+
+async function remove() {
+  const list = current.value
+  if (!list || !window.confirm('删除清单后，其中所有任务和笔记会移入垃圾桶，可在垃圾桶中恢复。是否继续？')) return
+  if (await store.removeList(list)) dialog.value?.close()
 }
 
 defineExpose({ open })
@@ -44,29 +52,54 @@ defineExpose({ open })
 <template>
   <dialog ref="dialog" aria-labelledby="list-title">
     <form @submit.prevent="save">
-      <h2 id="list-title">{{ current ? '编辑清单' : '新建清单' }}</h2>
+      <div class="list-dialog-head">
+        <h2 id="list-title">{{ current ? '编辑清单' : '新建清单' }}</h2>
+        <div v-if="current" class="list-preview" role="group" aria-label="清单预览">
+          <span class="list-preview-icon"><EmojiGlyph :value="icon" :size="20" fallback="list" /></span>
+          <span class="list-preview-name ellipsis" :class="{ unset: !previewName }">{{ previewName || '未命名清单' }}</span>
+        </div>
+      </div>
       <label>清单名称<input ref="field" v-model="name" type="text" maxlength="64" required autofocus></label>
-      <label v-if="!current">清单类型
-        <select v-model="kind"><option value="task">任务</option><option value="note">笔记</option></select>
-      </label>
       <label>所在文件夹
         <select v-model="folderId">
           <option value="">无文件夹</option>
           <option v-for="folder in store.data.folders" :key="folder.id" :value="folder.id">{{ folder.name }}</option>
         </select>
       </label>
-      <label>自定义 emoji（留空使用默认图标）<input v-model="icon" type="text" maxlength="16" placeholder="例如 📁"></label>
-      <label>清单颜色
-        <select v-model="color">
-          <option value="">默认颜色</option>
-          <option v-for="hex in colors" :key="hex" :value="hex">{{ hex }}</option>
-        </select>
-      </label>
+      <label>清单图标</label>
+      <EmojiField v-model="icon" :disabled="!!store.writing" />
+      <label>清单颜色</label>
+      <ColorField v-model="color" :disabled="!!store.writing" />
       <p v-if="store.commandError" class="error" role="alert">{{ store.commandError }}</p>
       <footer>
+        <button v-if="current" type="button" class="plain danger-action" :disabled="!!store.writing" @click="remove">删除清单</button>
+        <span class="spacer"></span>
         <button type="button" class="plain" @click="dialog?.close()">取消</button>
         <button class="primary" :disabled="!name.trim() || !!store.writing">{{ current ? '保存' : '新建' }}</button>
       </footer>
     </form>
   </dialog>
 </template>
+
+<style scoped>
+.list-dialog-head { display: flex; align-items: center; justify-content: space-between; margin-bottom: 18px; }
+.list-dialog-head h2 { flex: none; margin-bottom: 0; }
+.list-preview {
+  display: flex;
+  align-items: center;
+  flex: 0 1 auto;
+  min-width: 0;
+  max-width: 60%;
+  height: 28px;
+  margin-left: 12px;
+  padding: 0 8px;
+  border-radius: 7px;
+  background: var(--quick);
+  color: var(--text);
+  font-size: 13px;
+  line-height: 20px;
+}
+.list-preview-icon { display: flex; align-items: center; flex: none; margin-right: 6px; }
+.list-preview-name { flex: 0 1 auto; min-width: 0; }
+.list-preview-name.unset { color: var(--muted); }
+</style>

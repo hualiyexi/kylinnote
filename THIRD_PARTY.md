@@ -22,8 +22,17 @@
 - Source: `NotoEmoji[wght].ttf`, Google Fonts variable font, converted locally to a static Regular 400 subset with fontTools. `src/resources/fonts/NotoEmoji-Regular.ttf` has no `fvar` table and contains the monochrome emoji ranges used by the picker and common custom icons.
 - Copyright 2013, 2022 Google Inc. All Rights Reserved.
 - License: SIL Open Font License 1.1; full text in `src/resources/fonts/OFL.txt`. The font and license are installed beside the application or in its bundle.
-- Purpose: offline monochrome emoji glyphs without depending on an installed system emoji font. The stored icon strings and existing picker are unchanged; arbitrary sequences outside the bundled repertoire should not be treated as guaranteed supported.
+- Purpose: offline monochrome emoji glyphs for the remaining legacy native widgets, without depending on an installed system emoji font. The stored icon strings and native picker are unchanged; arbitrary sequences outside the bundled repertoire should not be treated as guaranteed supported. The WebUI does not use this font: its color icons come from the bundled Twemoji sprite below.
 - Conversion was a local development step; target machines need neither Python nor fontTools. Native Kylin ARM64 rendering remains subject to user acceptance.
+
+## Twemoji 14.0.2 color graphics
+
+- Upstream: https://github.com/twitter/twemoji, tag `v14.0.2`, commit `7a3dad4a4da30497093dab22eafba135f02308e1`.
+- Vendored files: `web/src/assets/emoji/twemoji-sprite.svg`, `manifest.json`, `LICENSE-GRAPHICS`, and `NOTICE.txt`. The sprite contains 306 SVG symbols: the 302 entries shared with the native picker plus 📁, 📂, 🗂, and 🗄 for Web list/folder icons.
+- Source archive: `https://api.github.com/repos/twitter/twemoji/tarball/v14.0.2`, SHA-256 `70dd6eb73b11701992752bc73309dd9687d007b53a1ff8ff39735dbc8d151ad6`. The manifest records the sprite hash and every source/embedded-body hash; `web/emoji-assets.mjs` verifies the pinned archive and rejects active or external SVG content.
+- Copyright: Twitter, Inc and other contributors.
+- License: Creative Commons Attribution 4.0 International (CC-BY-4.0); full text and attribution are bundled beside the sprite.
+- Modification: only each upstream outer `<svg>` wrapper is replaced by a `<symbol>` with the same viewBox; the artwork is unchanged. The sprite is embedded in the JavaScript bundle and rendered with local `<use>` references, with no runtime CDN, system emoji font, or network dependency.
 
 ## Qt
 

@@ -17,6 +17,18 @@ struct StoredEntity {
     qint64 serverRevision = 0;
     int recurrenceAnchorDay = 0;
 };
+struct ReminderDeliveryRepeat {
+    QString reminderId;
+    QString installationId;
+    QDateTime expectedDeliveredAt;
+    QDateTime deliveredAt;           // 新的最近投递时刻；仅 CAS 成功才更新
+};
+struct ReminderDeliveryAck {
+    QString reminderId;
+    QString installationId;
+    QDateTime expectedDeliveredAt;
+    QDateTime acknowledgedAt;
+};
 struct RecurrenceLink {
     QString id;
     QString sourceId;
@@ -68,6 +80,12 @@ struct EntityChanges {
     QVector<TaskReminder> reminderSaves;
     QStringList reminderRemovals;
     QVector<ReminderDelivery> deliverySaves;
+    // 内部批量复制（整清单复制）的历史提醒防补发凭证：直接写入，不受活动任务门槛限制。
+    QVector<ReminderDelivery> deliverySeedSaves;
+    QVector<ReminderDeliveryRepeat> deliveryRepeats;
+    QVector<ReminderDeliveryAck> deliveryAcks;
+    QVector<ViewDef> viewDefSaves;
+    QStringList viewDefRemovals;
     QVector<Attachment> attachmentSaves;
     QVector<Attachment> attachmentRemovals;
     QVector<DesktopNote> desktopNoteSaves;
@@ -110,8 +128,12 @@ private:
     bool saveTag(Tag *tag, QString *error);
     bool saveReminder(TaskReminder *reminder, QString *error);
     bool saveDelivery(const ReminderDelivery &delivery, QString *error);
+    bool saveDeliverySeed(const ReminderDelivery &delivery, QString *error);
+    bool saveDeliveryRepeat(const ReminderDeliveryRepeat &repeat, QString *error);
+    bool saveDeliveryAck(const ReminderDeliveryAck &ack, QString *error);
     bool saveAttachment(const Attachment &attachment, QString *error);
     bool saveDesktopNote(DesktopNote *note, QString *error);
+    bool saveViewDef(ViewDef *viewDef, QString *error);
     bool insertLink(const RecurrenceLink &link, QString *error);
     bool touchTask(const StoredEntity &stored, QString *error);
     bool removeTask(const StoredEntity &stored, QString *error);

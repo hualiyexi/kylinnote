@@ -825,6 +825,7 @@ void EntityCommands::execute(EntityCommand cmd, const QString &entityId)
             return;
         if (cmd == EntityCommand::SetDateNone || cmd == EntityCommand::ClearDate) {
             entity.allDayDate = QDate();
+            entity.allDayEndDate = QDate();
             entity.startAt = QDateTime();
             entity.dueAt = QDateTime();
         } else {
@@ -834,7 +835,12 @@ void EntityCommands::execute(EntityCommand cmd, const QString &entityId)
                 days = 1;
             else if (cmd == EntityCommand::SetDateNextWeek)
                 days = 7;
-            entity.allDayDate = today.addDays(days);
+            const QDate target = today.addDays(days);
+            if (entity.allDayDate.isValid() && entity.allDayEndDate.isValid())
+                entity.allDayEndDate = entity.allDayEndDate.addDays(entity.allDayDate.daysTo(target));
+            else
+                entity.allDayEndDate = QDate();
+            entity.allDayDate = target;
             entity.startAt = QDateTime();
             entity.dueAt = QDateTime();
         }

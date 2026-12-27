@@ -21,8 +21,8 @@ public:
     void stop();
     void reset();
     void checkDue(const QDateTime &now = QDateTime::currentDateTimeUtc());
-    bool snooze(const QString &entityId, int minutes = 10); // 旧 UI：snooze 第一条提醒
-    bool snoozeReminder(const QString &reminderId, int minutes = 10);
+    bool snooze(const QString &entityId, int minutes = 10, const QDateTime &now = QDateTime()); // 旧 UI：snooze 第一条提醒
+    bool snoozeReminder(const QString &reminderId, int minutes = 10, const QDateTime &now = QDateTime());
 
 signals:
     void reminderDue(QString entityId);

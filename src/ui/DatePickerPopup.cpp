@@ -27,6 +27,7 @@
 #include <QVBoxLayout>
 
 #include "../Common.h"
+#include "../domain/Recurrence.h"
 #include "AppIcons.h"
 #include "design/ThemeManager.h"
 #include "design/TypeSystem.h"
@@ -906,6 +907,12 @@ bool DatePickerPopup::applyCustomRecurrence()
         m_customRecurrenceEdit->setFocus();
         return false;
     }
+    recurrence::Rule parsed;
+    if (!recurrence::parse(rule, &parsed)) {
+        setInputInvalid(m_customRecurrenceEdit, true, QStringLiteral("重复规则无效或包含不支持的扩展"));
+        m_customRecurrenceEdit->setFocus();
+        return false;
+    }
     m_recurrence = rule;
     m_cleared = false;
     setInputInvalid(m_customRecurrenceEdit, false);
@@ -960,6 +967,15 @@ void DatePickerPopup::setRecurrence(const QString& rule)
     const QString trimmed = rule.trimmed();
     m_recurrence = trimmed.isEmpty() ? QStringLiteral("none") : trimmed;
     m_cleared = false;
+}
+void DatePickerPopup::setPersistentReminder(bool enabled)
+{
+    m_persistentReminder = enabled;
+    if (m_persistentCheck) m_persistentCheck->setChecked(enabled);
+}
+bool DatePickerPopup::persistentReminder() const
+{
+    return m_persistentReminder;
 }
 
 QDateTime DatePickerPopup::dateTime() const

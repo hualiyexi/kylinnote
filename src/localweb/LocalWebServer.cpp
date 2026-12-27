@@ -22,6 +22,9 @@ constexpr int MaxConnections = 16;
 constexpr int ConnectionTimeoutMs = 5000;
 constexpr int MaxHeaderBytes = 16 * 1024;
 constexpr int MaxBodyBytes = 1024 * 1024;
+constexpr int MaxUploadBytes = 2 * 1024 * 1024;
+constexpr int MaxEncodedFileNameBytes = 4096;
+constexpr int MaxRevisionBytes = 32;
 constexpr int MaxAssetBytes = 16 * 1024 * 1024;
 
 const char *reason(int status)
@@ -113,6 +116,31 @@ bool alphaNumeric(char c)
     return (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') || (c >= '0' && c <= '9');
 }
 
+bool validUuid(const QByteArray &id)
+{
+    if (id.size() != 36) return false;
+    for (int i = 0; i < id.size(); ++i) {
+        const char c = id.at(i);
+        if (i == 8 || i == 13 || i == 18 || i == 23) {
+            if (c != '-') return false;
+        } else if (!((c >= '0' && c <= '9') || (c >= 'a' && c <= 'f'))) {
+            return false;
+        }
+    }
+    return true;
+}
+
+bool isUploadRoute(const QByteArray &method, const QByteArray &path)
+{
+    if (method != "POST") return false;
+    const QByteArray prefix = "/api/v1/tasks/";
+    if (!path.startsWith(prefix)) return false;
+    const QByteArray rest = path.mid(prefix.size());
+    const int slash = rest.indexOf('/');
+    if (slash < 0 || !validUuid(rest.left(slash))) return false;
+    return rest.mid(slash + 1) == "attachments";
+}
+
 bool validPath(const QByteArray &path)
 {
     // Vite asset names and API identifiers need no URL decoding. In particular
@@ -134,8 +162,11 @@ struct LocalWebServer::Request {
     QByteArray method;
     QByteArray path;
     QByteArray bytes;
+    QByteArray encodedFileName;
+    QByteArray revision;
     QByteArray authenticatedSession;
-    int length = -1;
+    qint64 length = -1;
+    bool upload = false;
     bool handled = false;
 
     bool isApi() const { return path.startsWith("/api/v1/") && path.size() > 8; }
@@ -157,6 +188,7 @@ struct LocalWebServer::Request {
         const int query = target.indexOf('?');
         path = query < 0 ? target : target.left(query);
         if (!validPath(path)) return 400;
+        const bool uploadRoute = isUploadRoute(method, path);
 
         QHash<QByteArray, QByteArray> headers;
         for (const auto &line : lines) {
@@ -183,12 +215,29 @@ struct LocalWebServer::Request {
         length = 0;
         const QByteArray size = headers.value("content-length", "0");
         if (size.isEmpty()) return 400;
+        const qint64 limit = uploadRoute ? MaxUploadBytes : MaxBodyBytes;
         for (char c : size) {
             if (c < '0' || c > '9') return 400;
-            length = length * 10 + (c - '0');
-            if (length > MaxBodyBytes) return 413;
+            const int digit = c - '0';
+            if (length > (limit - digit) / 10) return 413;
+            length = length * 10 + digit;
         }
         if (!write && length) return 400;
+        if (uploadRoute) {
+            // Unlike JSON APIs, only this exact route accepts raw octets.
+            if (!length) return 400;
+            const auto type = headers.value("content-type").toLower().split(';');
+            if (type.size() != 1 || type.first().trimmed() != "application/octet-stream") return 415;
+            // Metadata stays encoded/raw here; the business layer validates it.
+            const QByteArray name = headers.value("x-kylinlist-file-name");
+            const QByteArray rev = headers.value("x-kylinlist-revision");
+            if (name.isEmpty() || name.size() > MaxEncodedFileNameBytes
+                || rev.isEmpty() || rev.size() > MaxRevisionBytes) return 400;
+            upload = true;
+            encodedFileName = name;
+            revision = rev;
+            return 200;
+        }
         if (write && !length && method != "DELETE") return 400;
         if (length) {
             const auto type = headers.value("content-type").toLower().split(';');
@@ -210,8 +259,8 @@ struct LocalWebServer::Request {
             if (status != 200) return status;
             bytes.remove(0, end + 4);
         }
-        if (bytes.size() > length) return 400;
-        if (bytes.size() < length) return 0;
+        if (qint64(bytes.size()) > length) return 400;
+        if (qint64(bytes.size()) < length) return 0;
         // Finish reading the bounded frame before replying: closing with an
         // outstanding upload can reset the socket instead of delivering 401.
         // A restore may also have invalidated the session since parseHead.
@@ -228,6 +277,21 @@ LocalWebServer::LocalWebServer(QObject *parent)
     connect(m_listener, &QTcpServer::newConnection, this, &LocalWebServer::acceptConnections);
 }
 
+bool LocalWebServer::isBrowserPortAllowed(quint16 port)
+{
+    // Chromium's restricted TCP ports also apply to loopback HTTP URLs.
+    static const quint16 blocked[] = {
+        1, 7, 9, 11, 13, 15, 17, 19, 20, 21, 22, 23, 25, 37, 42, 43, 53, 69, 77, 79, 87, 95,
+        101, 102, 103, 104, 109, 110, 111, 113, 115, 117, 119, 123, 135, 137, 139, 143, 161, 179,
+        389, 427, 465, 512, 513, 514, 515, 526, 530, 531, 532, 540, 548, 554, 556, 563, 587, 601,
+        636, 989, 990, 993, 995, 1719, 1720, 1723, 2049, 3659, 4045, 5060, 5061, 6000, 6566,
+        6665, 6666, 6667, 6668, 6669, 6697, 10080,
+    };
+    if (!port) return false;
+    for (const quint16 value : blocked) if (port == value) return false;
+    return true;
+}
+
 bool LocalWebServer::start(const QString &webRoot, QString *error)
 {
     if (error) error->clear();
@@ -240,8 +304,20 @@ bool LocalWebServer::start(const QString &webRoot, QString *error)
         if (error) *error = QStringLiteral("本地网页资源缺失或不可读");
         return false;
     }
-    if (!m_listener->listen(QHostAddress::LocalHost, 0)) {
-        if (error) *error = QStringLiteral("无法启动本地网页服务");
+    bool listening = false;
+    for (int attempt = 0; attempt < 64; ++attempt) {
+        if (!m_listener->listen(QHostAddress::LocalHost, 0)) {
+            if (error) *error = QStringLiteral("无法启动本地网页服务");
+            return false;
+        }
+        if (isBrowserPortAllowed(m_listener->serverPort())) {
+            listening = true;
+            break;
+        }
+        m_listener->close();
+    }
+    if (!listening) {
+        if (error) *error = QStringLiteral("无法分配浏览器可访问的本地端口");
         return false;
     }
     rotateSession();
@@ -268,6 +344,11 @@ QUrl LocalWebServer::launchUrl(const QString &taskId) const
 void LocalWebServer::setHandler(Handler handler)
 {
     m_handler = std::move(handler);
+}
+
+void LocalWebServer::setUploadHandler(UploadHandler handler)
+{
+    m_uploadHandler = std::move(handler);
 }
 
 void LocalWebServer::acceptConnections()
@@ -308,6 +389,15 @@ void LocalWebServer::acceptConnections()
 void LocalWebServer::dispatch(QTcpSocket *socket, const Request &request)
 {
     if (!request.isApi()) return serveAsset(socket, m_webRoot, request.path);
+    if (request.upload) {
+        if (!m_uploadHandler) return replyJson(socket, 503);
+        QPointer<QTcpSocket> client(socket);
+        int status = 200;
+        const auto result = m_uploadHandler(QString::fromLatin1(request.path), request.bytes,
+                                            request.encodedFileName, request.revision, &status);
+        if (client && client->state() == QAbstractSocket::ConnectedState) replyJson(client, status, result);
+        return;
+    }
     QJsonObject body;
     if (!request.bytes.isEmpty()) {
         const auto doc = QJsonDocument::fromJson(request.bytes);

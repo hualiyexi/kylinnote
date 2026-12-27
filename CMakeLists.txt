@@ -35,10 +35,12 @@ message(STATUS "Qt version: ${Qt5Core_VERSION}; Qt directory: ${Qt5_DIR}")
 set(KYLINLIST_CORE_SOURCES
     src/Common.cpp
     src/domain/ViewSpec.cpp
+    src/domain/FilterSpec.cpp
     src/domain/TaskDrop.cpp
     src/domain/InternalLink.cpp
     src/db/Database.cpp
     src/db/TaskRepository.cpp
+    src/domain/Recurrence.cpp
     src/app/Settings.cpp
     src/app/Branding.cpp
     src/app/UsageStatistics.cpp
@@ -46,6 +48,7 @@ set(KYLINLIST_CORE_SOURCES
     src/app/AttachmentStore.cpp
     src/app/Journal.cpp
     src/app/TaskStore.cpp
+    src/app/TextStatistics.cpp
     src/app/WebTaskApi.cpp
     src/localweb/LocalWebServer.cpp
     src/app/ReminderScheduler.cpp
@@ -165,7 +168,7 @@ else()
     install(DIRECTORY "${KYLINLIST_WEB_DIST}/" DESTINATION share/kylinlist/web)
 endif()
 add_custom_target(kylinlist_web_assets
-    COMMAND ${CMAKE_COMMAND} -E rm -rf "${CMAKE_RUNTIME_OUTPUT_DIRECTORY}/web"
+    COMMAND ${CMAKE_COMMAND} -E remove_directory "${CMAKE_RUNTIME_OUTPUT_DIRECTORY}/web"
     COMMAND ${CMAKE_COMMAND} -E copy_directory "${KYLINLIST_WEB_DIST}" "${CMAKE_RUNTIME_OUTPUT_DIRECTORY}/web"
     VERBATIM)
 add_dependencies(kylinlist kylinlist_web_assets)
@@ -212,7 +215,7 @@ if(BUILD_TESTING)
         src/ui/WindowBorderOverlay.cpp
     )
     target_link_libraries(kylinlist_ui_fixtures PUBLIC kylinlist_ui)
-    foreach(test IN ITEMS tasks ui updates stats branding localweb webtaskapi todaywidget autostart webdesktop)
+    foreach(test IN ITEMS tasks ui updates stats branding localweb webtaskapi todaywidget autostart webdesktop filterspec)
         if(NOT EXISTS "${CMAKE_CURRENT_SOURCE_DIR}/tests/tst_${test}.cpp")
             message(FATAL_ERROR "BUILD_TESTING requires tests/tst_${test}.cpp")
         endif()
@@ -220,7 +223,7 @@ if(BUILD_TESTING)
         target_compile_definitions(test_${test} PRIVATE KYLINLIST_SOURCE_DIR="${CMAKE_CURRENT_SOURCE_DIR}")
         if(test STREQUAL "tasks" OR test STREQUAL "branding" OR test STREQUAL "webtaskapi")
             target_link_libraries(test_${test} PRIVATE kylinlist_core Qt5::Test Qt5::Widgets)
-        elseif(test STREQUAL "updates" OR test STREQUAL "stats" OR test STREQUAL "localweb" OR test STREQUAL "autostart")
+        elseif(test STREQUAL "updates" OR test STREQUAL "stats" OR test STREQUAL "localweb" OR test STREQUAL "autostart" OR test STREQUAL "filterspec")
             target_link_libraries(test_${test} PRIVATE kylinlist_core Qt5::Test)
         elseif(test STREQUAL "ui")
             add_dependencies(test_ui kylinlist_web_assets)
@@ -253,6 +256,12 @@ endif()
 if(EXISTS "${CMAKE_CURRENT_SOURCE_DIR}/THIRD_PARTY.md")
     install(FILES THIRD_PARTY.md DESTINATION share/doc/kylinlist)
 endif()
+if(EXISTS "${CMAKE_CURRENT_SOURCE_DIR}/web/src/assets/emoji/LICENSE-GRAPHICS")
+    install(FILES
+        web/src/assets/emoji/LICENSE-GRAPHICS
+        web/src/assets/emoji/NOTICE.txt
+        DESTINATION share/doc/kylinlist)
+endif()
 if(EXISTS "${CMAKE_CURRENT_SOURCE_DIR}/third_party/md4c/LICENSE.md")
     install(FILES third_party/md4c/LICENSE.md DESTINATION share/doc/kylinlist)
 endif()
@@ -263,6 +272,12 @@ if(WIN32)
     install(TARGETS kylinlist RUNTIME DESTINATION .)
     if(EXISTS "${CMAKE_CURRENT_SOURCE_DIR}/THIRD_PARTY.md")
         install(FILES THIRD_PARTY.md DESTINATION .)
+    endif()
+    if(EXISTS "${CMAKE_CURRENT_SOURCE_DIR}/web/src/assets/emoji/LICENSE-GRAPHICS")
+        install(FILES
+            web/src/assets/emoji/LICENSE-GRAPHICS
+            web/src/assets/emoji/NOTICE.txt
+            DESTINATION .)
     endif()
     if(EXISTS "${CMAKE_CURRENT_SOURCE_DIR}/third_party/md4c/LICENSE.md")
         install(FILES third_party/md4c/LICENSE.md DESTINATION . RENAME md4c-LICENSE.txt)

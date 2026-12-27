@@ -5,7 +5,7 @@ export const viewNames = {
   starred: '已置顶', desktop: '已贴桌面', notes: '笔记', search: '搜索',
   completed: '已完成', abandoned: '已放弃', trash: '回收站',
 }
-export type Scope = keyof typeof viewNames | `list:${string}` | `day:${string}`
+export type Scope = keyof typeof viewNames | `list:${string}` | `folder:${string}` | `day:${string}`
 
 // The desktop application uses Asia/Shanghai, not the browser's time zone.
 const chinaTime = new Intl.DateTimeFormat('zh-CN', {
@@ -52,15 +52,77 @@ export function taskDay(task: Task) {
 export function dateLabel(task: Task, today: string) {
   const day = taskDay(task)
   if (!day) return ''
+  const name = (date: string) => date === today ? '今天' : date === shiftDay(today, 1) ? '明天' : shortDate(date)
+  if (task.allDayDate && task.allDayEndDate) return `${name(task.allDayDate)}–${name(task.allDayEndDate)}`
+  if (task.startAtUtcMs != null && task.dueAtUtcMs != null) {
+    const start = localTime(task.startAtUtcMs)
+    const end = localTime(task.dueAtUtcMs)
+    return start.date === end.date
+      ? `${name(start.date)} ${start.time}–${end.time}`
+      : `${name(start.date)} ${start.time}–${name(end.date)} ${end.time}`
+  }
   const ms = task.dueAtUtcMs ?? (task.allDayDate ? null : task.startAtUtcMs)
-  const date = day === today ? '今天' : day === shiftDay(today, 1) ? '明天' : shortDate(day)
-  return ms == null ? date : `${date} ${localTime(ms).time}`
+  return ms == null ? name(day) : `${name(day)} ${localTime(ms).time}`
 }
 
 export function scopeDate(scope: Scope, today: string) {
   if (scope === 'today' || scope === 'week') return today
   if (scope === 'tomorrow') return shiftDay(today, 1)
   return scope.startsWith('day:') ? scope.slice(4) : ''
+}
+
+export interface SearchFilters {
+  listId: string
+  tag: string
+  date: string
+  priority: string
+  kind: string
+  status: string
+}
+
+export const emptySearchFilters = (): SearchFilters => ({ listId: '', tag: '', date: '', priority: '', kind: '', status: '' })
+
+function searchText(task: Task) {
+  return `${task.title}\n${task.body}\n${task.tags?.join(' ') || ''}\n${task.checklist?.map(item => item.text).join('\n') || ''}`.toLowerCase()
+}
+
+export function hasSearchCriteria(query: string, filters: SearchFilters) {
+  return !!query.trim() || Object.values(filters).some(Boolean)
+}
+
+export function matchesSearch(task: Task, lists: Map<string, TaskList>, today: string,
+                              query: string, filters: SearchFilters) {
+  if (!hasSearchCriteria(query, filters) || task.deleted || lists.get(task.listId)?.archived) return false
+  const note = task.kind === 'note'
+  const terms = query.trim().toLowerCase().split(/\s+/).filter(Boolean)
+  if (!terms.every(term => searchText(task).includes(term))) return false
+  if (filters.listId && task.listId !== filters.listId) return false
+  if (filters.tag && !task.tags?.some(tag => tag.toLowerCase() === filters.tag.toLowerCase())) return false
+  if (filters.kind && (note ? 'note' : 'task') !== filters.kind) return false
+  if (filters.priority && String(task.priority || 0) !== filters.priority) return false
+  if (filters.status === 'active' && (!note && (task.completed || task.status === 'abandoned'))) return false
+  if (filters.status === 'completed' && (note || !task.completed)) return false
+  if (filters.status === 'abandoned' && (note || task.status !== 'abandoned')) return false
+  if (filters.date) {
+    if (note) return false
+    const day = taskDay(task)
+    if (filters.date === 'none' && day) return false
+    if (filters.date === 'overdue' && (!day || day >= today || task.completed || task.status === 'abandoned')) return false
+    if (filters.date === 'today' && day !== today) return false
+    if (filters.date === 'tomorrow' && day !== shiftDay(today, 1)) return false
+    if (filters.date === 'week' && (!day || day > shiftDay(today, 6))) return false
+  }
+  return true
+}
+
+export function searchReason(task: Task, query: string) {
+  const terms = query.trim().toLowerCase().split(/\s+/).filter(Boolean)
+  if (!terms.length) return ''
+  const fields: [string, string][] = [
+    ['标题', task.title], ['说明', task.body], ['标签', task.tags?.join(' ') || ''],
+    ['检查项', task.checklist?.map(item => item.text).join('\n') || ''],
+  ]
+  return fields.filter(([, text]) => terms.some(term => text.toLowerCase().includes(term))).map(([label]) => label).join('、')
 }
 
 export function matches(task: Task, scope: Scope, lists: Map<string, TaskList>, today: string,
@@ -71,13 +133,16 @@ export function matches(task: Task, scope: Scope, lists: Map<string, TaskList>, 
   if (scope === 'completed') return !note && task.completed
   if (scope === 'abandoned') return !note && task.status === 'abandoned'
   const listView = scope.startsWith('list:')
+  const folderView = scope.startsWith('folder:')
   if (!listView && lists.get(task.listId)?.archived) return false
   if (scope === 'search') {
-    const text = `${task.title}\n${task.body}\n${task.tags?.join(' ') || ''}`.toLowerCase()
+    if (!query.trim()) return false
+    const text = searchText(task)
     return query.trim().toLowerCase().split(/\s+/).every(term => text.includes(term))
   }
   if (!note && (task.status === 'abandoned' || (task.completed && !showCompleted))) return false
   if (listView) return task.listId === scope.slice(5)
+  if (folderView) return lists.get(task.listId)?.folderId === scope.slice(7)
   if (scope === 'all') return true
   if (scope === 'notes') return note
   if (scope === 'starred') return task.starred
@@ -96,6 +161,11 @@ export function viewCounts(data: Snapshot, lists: Map<string, TaskList>, today: 
   for (const task of data.tasks) {
     const list = `list:${task.listId}` as const
     if (matches(task, list, lists, today)) increment(list)
+    const folderId = lists.get(task.listId)?.folderId
+    if (folderId) {
+      const folder = `folder:${folderId}` as const
+      if (matches(task, folder, lists, today)) increment(folder)
+    }
     for (const key of Object.keys(viewNames) as (keyof typeof viewNames)[]) {
       if (key !== 'search' && matches(task, key, lists, today)) increment(key)
     }
@@ -114,6 +184,7 @@ export function taskGroups(tasks: Task[], scope: Scope, lists: Map<string, TaskL
                            order: Order = 'default', sections: Map<string, Section> = new Map()) {
   const groups = new Map<string, Group>()
   const history = scope === 'completed' || scope === 'abandoned' || scope === 'trash'
+  const folderView = scope.startsWith('folder:')
   const pinned: Task[] = []
   const done: Task[] = []
   for (const task of tasks) {
@@ -130,7 +201,7 @@ export function taskGroups(tasks: Task[], scope: Scope, lists: Map<string, TaskL
     if (scope.startsWith('list:') && task.sectionId && sections.has(task.sectionId)) {
       key = `section:${task.sectionId}`
       name = sections.get(task.sectionId)!.name
-    } else if (scope === 'all') {
+    } else if (scope === 'all' || folderView) {
       key = `list:${task.listId}`
       name = lists.get(task.listId)?.name || '收集箱'
     } else if (scope === 'week' || scope === 'today') {

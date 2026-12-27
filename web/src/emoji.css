@@ -1,0 +1,129 @@
+/* Emoji field + picker + glyph. Chrome 78 baseline: no gap / inset / :is() / :focus-visible / aspect-ratio / clamp,
+   spacing is explicit margins, grid for the nine columns. Colours only via the global semantic tokens in style.css.
+   Focus rings come from the global .keyboard-nav :focus rule (outline only), so nothing here sets outline colour. */
+
+/* Hidden sprite host injected once by EmojiGlyph.vue; <use> references its <symbol> elements in-document. */
+.emoji-sprite { position: absolute; width: 0; height: 0; overflow: hidden; }
+.emoji-glyph { display: block; flex: none; }
+
+/* ---------------------------------------------------------------------------
+   Inline field (same place as ColorField inside a dialog form).
+   --------------------------------------------------------------------------- */
+.emoji-field { display: flex; align-items: center; margin-top: 4px; }
+.emoji-trigger {
+  display: inline-flex;
+  align-items: center;
+  min-width: 0;
+  max-width: 100%;
+  height: 36px;
+  padding: 0 8px 0 10px;
+  border: 1px solid var(--line);
+  border-radius: 6px;
+  background: var(--surface);
+  color: var(--text);
+}
+.emoji-trigger:hover:not(:disabled) { border-color: var(--secondary); }
+.emoji-trigger[aria-expanded='true'] { border-color: var(--accent); }
+.emoji-trigger .emoji-glyph, .emoji-trigger .icon { margin-right: 8px; }
+.emoji-trigger .emoji-trigger-text { min-width: 0; font-size: 14px; line-height: 20px; }
+.emoji-trigger .emoji-trigger-caret { margin-left: 8px; color: var(--muted); }
+.emoji-reset {
+  flex: none;
+  margin-left: 8px;
+  padding: 4px;
+  border-radius: 4px;
+  color: var(--link);
+  font-size: 13px;
+  white-space: nowrap;
+}
+.emoji-reset:hover:not(:disabled) { text-decoration: underline; }
+
+/* ---------------------------------------------------------------------------
+   Picker: a second modal <dialog> stacked on the parent form dialog, like ColorField's picker.
+   Transparent backdrop because the parent dialog already dims the page.
+   --------------------------------------------------------------------------- */
+.emoji-picker {
+  position: fixed;
+  margin: 0;
+  width: 328px;
+  height: 420px;
+  max-width: calc(100vw - 16px);
+  max-height: calc(100vh - 16px);
+  padding: 10px;
+  overflow: hidden;
+  border: 1px solid var(--line);
+  border-radius: 12px;
+  background: var(--surface);
+  box-shadow: var(--shadow);
+}
+.emoji-picker[open] { display: flex; flex-direction: column; }
+.emoji-picker::backdrop { background: transparent; }
+
+.emoji-picker-head { display: flex; flex: none; align-items: center; margin-bottom: 8px; }
+.emoji-picker-search-wrap { position: relative; display: flex; flex: 1; min-width: 0; }
+.emoji-picker-search-wrap .icon {
+  position: absolute;
+  left: 9px;
+  top: 8px;
+  color: var(--muted);
+  pointer-events: none;
+}
+/* Overrides the generic `dialog input` box (height 36, margin-top 4, font 14). */
+.emoji-picker .emoji-picker-search {
+  display: block;
+  flex: 1;
+  width: 100%;
+  min-width: 0;
+  height: 32px;
+  margin: 0;
+  padding: 0 8px 0 30px;
+  border: 1px solid var(--line);
+  border-radius: 6px;
+  background: var(--surface);
+  color: var(--text);
+  font-size: 13px;
+}
+.emoji-picker .emoji-picker-search::placeholder { color: var(--secondary); }
+.emoji-picker-button {
+  flex: none;
+  height: 32px;
+  margin-left: 6px;
+  padding: 0 10px;
+  border: 1px solid var(--line);
+  border-radius: 6px;
+  color: var(--muted);
+  font-size: 13px;
+  white-space: nowrap;
+}
+.emoji-picker-button:hover:not(:disabled) { background: var(--hover); color: var(--text); }
+
+.emoji-picker-scroll { flex: 1 1 auto; min-height: 0; overflow-y: auto; overscroll-behavior: contain; }
+.emoji-category + .emoji-category { margin-top: 6px; }
+.emoji-category-title {
+  position: sticky;
+  top: 0;
+  z-index: 1;
+  padding: 4px 2px;
+  background: var(--surface);
+  color: var(--muted);
+  font-size: 12px;
+  line-height: 18px;
+}
+/* Nine 32px columns (30px cell + 1px margin each side), matching the Qt grid's 9 x 30 + 2 spacing. */
+.emoji-picker-grid { display: grid; grid-template-columns: repeat(9, 32px); justify-content: center; }
+.emoji-cell {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  width: 30px;
+  height: 30px;
+  margin: 1px;
+  padding: 0;
+  border: 1px solid transparent;
+  border-radius: 6px;
+}
+.emoji-cell:hover { background: var(--hover); }
+.emoji-cell:active { background: var(--selected); }
+.emoji-cell[aria-pressed='true'] { background: var(--tint); border-color: var(--accent); }
+.emoji-cell:focus { outline-offset: -1px; }
+.emoji-picker .emoji-empty { padding: 28px 0; text-align: center; color: var(--secondary); font-size: 13px; }
