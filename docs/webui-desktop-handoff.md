@@ -357,6 +357,12 @@ Qt 常驻进程 kylinlist (C++14 / Qt 5.12.8)
 - **验证结果**：Web 单元 **141/141**、CSS 兼容、类型检查、生产构建与 dist 合约通过；真实 Chrome 78 门禁 **546/546**（新增图标墨迹宽度/标签对齐与子任务色条位置断言，CSP/异常/失败请求均为 0）；真实 Qt + 本机 Chrome 综合联动通过。合成截图在忽略的 `.tools/evidence/final-two-fixes/`，确认了图标观感、标签对齐、父子同一条色条。
 - **发布**：本改动与当前工作区一并提交到 `main`，随后打 `v1.3.0` 标签推送以触发正式发版；未读取真实用户数据或真实自启，未打印 token。
 
+### 6.13 离线用户级安装器发布修复（1.3.0）
+
+- **问题**：`v1.3.0` 标签流水线在 Linux amd64/arm64 的“无 root 用户级安装、升级、卸载”步骤失败。Windows x64 与两套 Linux 构建、CTest、系统 Qt 包和旧基线 bundle 构建均已通过；失败只发生在离线用户级安装器执行 `--check-ui` 时，Qt 平台插件加载失败并提示缺少 `libQt5XcbQpa.so.5`。
+- **根因**：安装器 ELF 的 `DT_RPATH` 只直接覆盖自身链接的 Qt 库；Qt 构建产出的 `libqxcb.so` 带 `DT_RUNPATH=$ORIGIN/../../lib`，是按 Qt 原始前缀布局计算的，移到 `lib/kylinlist/plugins/platforms` 后找不到同目录的 `libQt5XcbQpa.so.5`。系统版与服务启动依赖 wrapper 的 `LD_LIBRARY_PATH`，不会暴露该问题；直接双击的离线安装器没有这层环境。
+- **修复**：`packaging/user-installer/build.sh` 在链接安装器时用 `--no-as-needed` 显式预载随包的 `libQt5XcbQpa.so.5`，并校验 `readelf -d` 的 `DT_NEEDED` 与无 `LD_LIBRARY_PATH` 时 `ldd` 只解析到包内库。这样安装器不依赖终端环境或 wrapper 即可加载 xcb 平台插件；修复后需重新跑 Windows/Linux 全量 CI 并重打同一 `v1.3.0` 标签。
+
 ---
 
 ## 7. 还要做什么（缺口、风险与建议顺序）

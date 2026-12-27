@@ -54,12 +54,16 @@ done
 # A file manager launches this ELF directly, not a shell script or a .desktop
 # file that needs a trust flag. DT_RPATH (not RUNPATH) covers transitive Qt
 # dependencies too. Neither the builder prefix nor LD_LIBRARY_PATH is needed.
+# libqxcb.so has RUNPATH $ORIGIN/../../lib, which assumes Qt's own prefix
+# layout; preload the bundled XcbQpa directly so the plugin's DT_NEEDED
+# resolves inside our flattened lib/kylinlist layout as well.
 installer="$prefix/安装麒麟清单"
 g++ -std=c++14 -O2 -fPIC -s -Wall -Wextra -DQT_NO_DEBUG \
     "-DSETUP_VERSION=\"$version\"" "-DSETUP_ARCH=\"$arch\"" \
     -I"$headers" -I"$headers/QtCore" -I"$headers/QtGui" -I"$headers/QtWidgets" \
     "$here/installer.cpp" -o "$installer" -L"$libs" -Wl,-rpath-link,"$libs" \
-    '-Wl,--disable-new-dtags,-rpath,$ORIGIN/lib/kylinlist' -lQt5Widgets -lQt5Gui -lQt5Core
+    '-Wl,--disable-new-dtags,-rpath,$ORIGIN/lib/kylinlist' \
+    -lQt5Widgets -lQt5Gui -lQt5Core -Wl,--no-as-needed -lQt5XcbQpa -Wl,--as-needed
 printf '[Paths]\nPlugins = lib/kylinlist/plugins\nLibraries = lib/kylinlist\n' > "$prefix/qt.conf"
 install -m 0644 -- "$here/transaction.sh" "$prefix/bin/kylinlist-setup.sh"
 install -m 0644 -- "$here/payload.sh" "$prefix/bin/payload.sh"
@@ -72,9 +76,11 @@ for elf in "$installer" "$prefix/lib/kylinlist/kylinlist"; do
     header="$(LC_ALL=C readelf -h "$elf")"
     [[ $header == *"$machine"* ]] || die "Wrong ELF architecture: $elf"
 done
+installer_needed="$(LC_ALL=C readelf -d "$installer")"
+[[ $installer_needed == *'[libQt5XcbQpa.so.5]'* ]] || die 'Installer does not preload bundled Qt5XcbQpa'
 resolved="$(env -u LD_LIBRARY_PATH LC_ALL=C ldd "$installer")"
 [[ $resolved != *'not found'* ]] || die "Missing installer dependencies: $resolved"
-for qt in Core Gui Widgets; do
+for qt in Core Gui Widgets XcbQpa; do
     [[ $resolved == *"libQt5$qt.so.5 => $prefix/lib/kylinlist/"* ]] || die "Qt5$qt did not resolve inside the bundle"
 done
 payload_manifest "$prefix" > "$prefix/.kylinlist-files"
