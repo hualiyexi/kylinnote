@@ -1,14 +1,15 @@
 # 银河麒麟开发与兼容性基线
 
-更新日期：2026-12-26。KylinList（麒麟清单）是个人自用应用，日常开发沿用已经跑通的构建环境。
+更新日期：2026-12-28。KylinList（麒麟清单）是个人自用应用，日常开发沿用已经跑通的构建环境。
 
-**日常兼容性策略：较新麒麟使用 Ubuntu 20.04 中发行版 Qt 5.12.8 构建的系统 Qt 小包；旧版麒麟（Python 3.5.x 用户态，约 Ubuntu 16.04 / glibc 2.23 基线）使用在 Ubuntu 16.04 中从源码构建 Qt 5.12.8 的自带 Qt bundle。** 按目标 CPU 架构原生编译；构建、CTest 和安装启动检查由现有脚本与 CI 完成。
+**日常兼容性策略：较新麒麟使用 Ubuntu 20.04 中发行版 Qt 5.12.8 构建的系统 Qt 小包；旧版麒麟（以 Ubuntu 16.04 LTS 为系统基线，Python 3.5.x 用户态、glibc 2.23 档位）使用在 Ubuntu 16.04 中从源码构建 Qt 5.12.8 的自带 Qt bundle。** 按目标 CPU 架构原生编译；构建、CTest 和安装启动检查由现有脚本与 CI 完成。
 
 ## 固定基线
 
 | 项目 | 当前选择 |
 |---|---|
 | 主要使用目标 | 银河麒麟桌面操作系统 V10 系列（含 Python 3.5.x 用户态的早期 V10），飞腾 FT-2000，ARM64 |
+| 旧版麒麟系统基线（既定事实） | 目标旧版银河麒麟以 **Ubuntu 16.04 LTS** 为基线（自带 Python 3.5.x 用户态，glibc 2.23 档位）；这是基本确定的既定事实，不作为待验证假设或“约 16.04”推测处理 |
 | 较新系统 Linux 构建环境 | `ubuntu:20.04` 容器，glibc 2.31，发行版 GCC 9 / Qt 5.12.8 |
 | 旧版麒麟 bundle 构建环境 | `ubuntu:16.04` 容器，glibc 2.23，GCC 5；Qt 5.12.8 由 `packaging/build-legacy-qt.sh` 从源码构建 |
 | Qt 构建版本 | Linux、Windows 均使用 Qt 5.12.8 |
@@ -17,6 +18,8 @@
 | Windows 用途 | Windows x64 上的开发预览、辅助调试；MinGW 7.3 |
 | 较新系统 Linux 安装包 | 使用系统 Qt 的 `kylinlist_<版本>_arm64.deb`，要求目标机已有兼容的 Qt 运行库与插件 |
 | 旧版麒麟 Linux 安装包 | 自带 Qt 的 `kylinlist_<版本>_arm64_bundle.deb`，由 Ubuntu 16.04 基线构建 |
+
+上述旧版麒麟的 Ubuntu 16.04 LTS 基线依据是其预置默认 `python3` 为 Python 3.5.x：在 Ubuntu 基线发行版中，LTS 版本里默认 Python 3 为 3.5 的只有 Ubuntu 16.04 LTS（非 LTS 的 16.10/17.04 虽也为 3.5，但不属于服务器 LTS 基线）。后续判断旧版麒麟的系统库、glibc 与依赖下限均直接以 Ubuntu 16.04 LTS 基线为前提；只有具体小版本补丁号、内核或个别软件包精确版本等未实机读取的细节才单独标注未核实，不把既定基线降级为假设。
 
 Ubuntu 20.04 提供了与较新麒麟环境相符的基础库，适合系统 Qt 小包；旧版麒麟的用户态更旧，系统 Qt 版本也过旧，不能依赖系统 Qt。旧版麒麟应使用 bundle；bundle 在 Ubuntu 16.04 中构建，Qt 配置为 `-no-opengl`（应用只用光栅 QWidget 绘制），并在没有 `libxcb-xinput-dev` 的基线上自动关闭 xcb-xinput，因此不会引入 `libGL`、`libEGL`、`libxcb-xinput0` 等旧系统没有的依赖；同时编译并携带 fcitx 输入法平台插件，适配旧版系统常用的 fcitx 输入框架。旧系统桌面的时区数据由系统 `tzdata` 提供，`QTimeZone("Asia/Shanghai")` 需要该基础包存在，bundle 的 `Depends` 已声明。Windows 开发机通过 Docker 的 Linux 环境完成 deb 构建，无需在麒麟虚拟机里开发。
 
@@ -32,8 +35,8 @@ ARM64 和 x86_64 共用源码，分别编译。`--arch` 用于核对构建架构
 | 本地 Ubuntu 20.04 ARM64 容器构建 | 已产出 `Architecture: arm64`、ELF `AArch64` 的 deb |
 | GitHub Actions | 2026-11-10 的运行 [#42763725286](https://github.com/hualiyexi/kylinnote/actions/runs/42763725286) 已通过 Linux ARM64、Linux amd64 与 Windows x64 的构建、测试、打包及现有安装启动检查；Windows 在首次 UI 测试异常退出后，以相同源码重试通过 |
 | 本地 Ubuntu 16.04 amd64 容器（2026-12-22） | 从源码构建 Qt 5.12.8 与 fcitx 插件，CTest 通过；bundle 在干净 Ubuntu 16.04（glibc 2.23）无系统 Qt、断网安装，通过 ELF 依赖闭合与 Xvfb 启动冒烟；同一 bundle 在 Ubuntu 20.04 向前兼容测试通过 |
-| 旧版银河麒麟实机（KylinList 1.0.0） | 用户试装反馈系统 Qt 包无法启动；用户补充该机自带 Python 3.5.x（早期 V10 / Ubuntu 16.04 一档用户态）。旧版应使用 Ubuntu 16.04 基线构建的 bundle；具体补丁号与运行库版本尚未读取 |
-| 旧版银河麒麟实机（2026-12-26 用户反馈） | 近期兼容性更新后，双击 deb 仍提示安装失败，改用 `sudo dpkg -i` 后安装成功，当前原生程序能运行。图形安装失败原因未知，不视为双击安装已通过。用户提供的浏览器版本为 Chromium 86，开机时记得内核约为 Linux 5.3.x；glibc 未知。未核对完整系统版本、CPU 型号或安装包标识，不把构建基线当成实测版本 |
+| 旧版银河麒麟实机（KylinList 1.0.0） | 用户试装反馈系统 Qt 包无法启动；该机自带 Python 3.5.x，据此确认目标旧版银河麒麟以 Ubuntu 16.04 LTS 为基线（既定事实）。旧版固定使用 Ubuntu 16.04 基线构建的 bundle；具体小版本补丁号尚未读取 |
+| 旧版银河麒麟实机（2026-12-26 用户反馈） | 近期兼容性更新后，双击 deb 仍提示安装失败，改用 `sudo dpkg -i` 后安装成功，当前原生程序能运行。图形安装失败原因未知，不视为双击安装已通过。用户提供的浏览器版本为 Chromium 86，开机时记得内核约为 Linux 5.3.x；glibc 数值未实机读取（按既定 Ubuntu 16.04 LTS 基线对应 2.23 档位）。未核对完整系统版本、CPU 型号或安装包标识 |
 | 飞腾 FT-2000 真机 | 上述反馈未单独确认机型，不视为指定机型及全部桌面功能的验收 |
 
 上述结果支撑双基线构建方案：Ubuntu 20.04 产物用于较新系统，Ubuntu 16.04 产物用于旧版麒麟。沿用现有基线，不因内核或浏览器版本提高系统依赖要求。

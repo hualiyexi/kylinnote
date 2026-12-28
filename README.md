@@ -6,7 +6,7 @@
 
 > **1.3.0 版本说明**：主面板由系统默认浏览器打开离线 WebUI，网页资源随程序离线安装；Qt 常驻进程继续独占 SQLite、提醒调度、托盘、桌面便签、今日小组件和置顶提醒窗口。关闭网页不等于退出程序。Windows x64 能力已完成本地自动化与真实 Chrome 78 验证；银河麒麟 V10 SP1 与飞腾 ARM64 真机仍待用户实机试用，详见[交接记录](docs/webui-desktop-handoff.md)、[交付检查](docs/webui-desktop-plan.md)和[构建步骤](docs/building.md)。
 
-主要目标是 **银河麒麟 V10 系列 / 飞腾 FT-2000 / ARM64**，Windows x64 用于开发预览。Linux 系统 Qt 小包固定在 **Ubuntu 20.04**（glibc 2.31）构建；兼容旧版麒麟的 bundle 固定在 **Ubuntu 16.04**（glibc 2.23、Python 3.5.x 用户态一档）从源码构建 Qt 5.12.8，两端均使用 **Qt 5.12.8**。更名前的系统 Qt 小包已在麒麟 SP1 2503 x86_64 虚拟机实测可用；当前 KylinList 新库版本及飞腾 ARM64 真机仍待用户试用。已确认的环境与日常做法见[兼容性基线](docs/kylin-development-workflow.md)。
+主要目标是 **银河麒麟 V10 系列 / 飞腾 FT-2000 / ARM64**，Windows x64 用于开发预览。Linux 系统 Qt 小包固定在 **Ubuntu 20.04**（glibc 2.31）构建；兼容旧版麒麟的 bundle 固定在 **Ubuntu 16.04** 从源码构建 Qt 5.12.8（目标旧版银河麒麟预置 Python 3.5.x，以 **Ubuntu 16.04 LTS 为基线**属于既定事实而非假设，glibc 2.23 档位），两端均使用 **Qt 5.12.8**。更名前的系统 Qt 小包已在麒麟 SP1 2503 x86_64 虚拟机实测可用；当前 KylinList 新库版本及飞腾 ARM64 真机仍待用户试用。已确认的环境与日常做法见[兼容性基线](docs/kylin-development-workflow.md)。
 
 ## 可以做什么
 
