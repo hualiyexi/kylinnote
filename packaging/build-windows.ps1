@@ -136,8 +136,8 @@ try {
             }
             $TestLog = Join-Path $BuildDir 'Testing/Temporary/LastTest.log'
             if (Test-Path -LiteralPath $TestLog) {
-                Write-Host '=== LastTest.log (tail 120) ==='
-                Get-Content -LiteralPath $TestLog -Tail 120
+                Write-Host '=== LastTest.log ==='
+                Get-Content -LiteralPath $TestLog
             }
             throw
         } finally {
