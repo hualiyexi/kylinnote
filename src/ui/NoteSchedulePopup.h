@@ -1,5 +1,5 @@
-#ifndef KYLINLIST_NOTESCHEDULEPOPUP_H
-#define KYLINLIST_NOTESCHEDULEPOPUP_H
+#ifndef KYLINMEMO_NOTESCHEDULEPOPUP_H
+#define KYLINMEMO_NOTESCHEDULEPOPUP_H
 
 #include "DatePickerPopup.h"
 
@@ -47,4 +47,4 @@ bool editNoteSchedule(QWidget* anchor, TaskStore* store, const QString& taskId);
 
 } // namespace kl
 
-#endif // KYLINLIST_NOTESCHEDULEPOPUP_H
+#endif // KYLINMEMO_NOTESCHEDULEPOPUP_H

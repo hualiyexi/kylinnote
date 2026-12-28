@@ -1,6 +1,6 @@
 import { computed, ref, shallowRef } from 'vue'
 import { defineStore } from 'pinia'
-import { ApiError, createApi, type AppSettings, type Attachment, type Changes, type CreateSchedule, type DisplayPreferences, type Folder, type Section, type Snapshot, type Task, type TaskList, type DropIntent, type ViewPreference, type ViewMode, type ViewGroup, type ViewOrder } from './api.ts'
+import { ApiError, createApi, type AppSettings, type Attachment, type AvatarChoice, type Changes, type CreateSchedule, type DisplayPreferences, type Folder, type Section, type Snapshot, type Task, type TaskList, type DropIntent, type ViewPreference, type ViewMode, type ViewGroup, type ViewOrder } from './api.ts'
 import { localTime, matches, matchesSearch, scopeDate, shortDate, taskGroups, viewCounts, viewNames, emptySearchFilters, type Order, type Scope } from './views.ts'
 import { builtinSpec, matchesFilter, type FilterSpec, type SavedFilter } from './filters.ts'
 import { sameTags } from './tags.ts'
@@ -683,6 +683,7 @@ export const useTasks = defineStore('tasks', () => {
     showCompleted.value = saved.showCompleted
     showBody.value = saved.showDetails
     calendarWeeks.value = saved.calendarWeeks
+    profile.applyAvatarChoice(saved.avatarChoice)
   }
 
   function workspaceWidths(changes?: Parameters<typeof api.workspaceWidths>[0]) {
@@ -718,7 +719,20 @@ export const useTasks = defineStore('tasks', () => {
     return true
   }
 
-  return { ...profile, data, ready, loading, expired, loadError, commandError, saveError, writing, today,
+  async function changeAvatarChoice(choice: AvatarChoice) {
+    const saved = await profile.selectAvatarChoice(choice)
+    if (!saved) return false
+    applySettings(saved)
+    return true
+  }
+
+  async function changeAvatar(file: File | null) {
+    const ok = await profile.changeAvatar(file)
+    if (ok && settings.value) settings.value = { ...settings.value, avatarChoice: 'custom' }
+    return ok
+  }
+
+  return { ...profile, changeAvatar, changeAvatarChoice, data, ready, loading, expired, loadError, commandError, saveError, writing, today,
     scope, query, searchFilters, showCompleted, calendarWeeks, calendarListIds, calendarTags, calendarFilterId, showBody, draft, detailInputs, conflict, composing, settings, undo, notice, lists, folders, sections, tasks, list, folder, creationList, heading,
     counts, visible, calendarTasks, calendarViewTasks, calendarFilterCounts, calendarTagCounts, selectedCalendarSpec, groups, order, group, viewMode, setViewMode, setOrder, setGroup, dropVersion, current, dirty, hasInputDraft, isActive, searchListTargets, start, refresh, flush, reloadDraft, select, navigate,
     toggleCalendarList, toggleCalendarTag, selectCalendarFilter,

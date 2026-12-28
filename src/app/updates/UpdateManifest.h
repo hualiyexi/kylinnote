@@ -1,5 +1,5 @@
-#ifndef KYLINLIST_UPDATE_MANIFEST_H
-#define KYLINLIST_UPDATE_MANIFEST_H
+#ifndef KYLINMEMO_UPDATE_MANIFEST_H
+#define KYLINMEMO_UPDATE_MANIFEST_H
 
 #include <QByteArray>
 #include <QString>
@@ -10,11 +10,11 @@ namespace updates {
 
 // 更新清单协议 v1（纯 HTTP 内网发布；SHA-256 仅用于下载完整性）。
 // artifact.path 相对于“服务器基础地址 + /updates/”，
-// 例如 files/1.2.0/linux-arm64-system-qt/kylinlist_1.2.0_arm64.deb。
+// 例如 files/1.2.0/linux-arm64-system-qt/kylinmemo_1.2.0_arm64.deb。
 struct UpdateArtifact {
     QString platform;       // linux / windows
     QString arch;           // arm64 / amd64
-    QString variant;        // system-qt / bundled-qt / setup / portable
+    QString variant;        // system-qt / setup / portable
     QString packageVersion; // 协议要求与清单 version 相同
     QString path;
     QString sha256;         // 64 位小写 hex
@@ -72,4 +72,4 @@ QVector<ReleaseNote> releaseNotesForUpgrade(const UpdateManifest &manifest,
 } // namespace updates
 } // namespace kl
 
-#endif // KYLINLIST_UPDATE_MANIFEST_H
+#endif // KYLINMEMO_UPDATE_MANIFEST_H

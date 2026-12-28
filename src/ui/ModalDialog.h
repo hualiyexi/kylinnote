@@ -1,5 +1,5 @@
-#ifndef KYLINLIST_MODALDIALOG_H
-#define KYLINLIST_MODALDIALOG_H
+#ifndef KYLINMEMO_MODALDIALOG_H
+#define KYLINMEMO_MODALDIALOG_H
 
 #include <QDialog>
 
@@ -70,4 +70,4 @@ private:
 
 } // namespace kl
 
-#endif // KYLINLIST_MODALDIALOG_H
+#endif // KYLINMEMO_MODALDIALOG_H

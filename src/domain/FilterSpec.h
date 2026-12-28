@@ -1,5 +1,5 @@
-#ifndef KYLINLIST_FILTERSPEC_H
-#define KYLINLIST_FILTERSPEC_H
+#ifndef KYLINMEMO_FILTERSPEC_H
+#define KYLINMEMO_FILTERSPEC_H
 
 #include <QJsonObject>
 #include <QString>
@@ -22,4 +22,4 @@ bool normalizeJson(const QString &json, QString *normalizedJson, QString *error)
 } // namespace filterspec
 } // namespace kl
 
-#endif // KYLINLIST_FILTERSPEC_H
+#endif // KYLINMEMO_FILTERSPEC_H

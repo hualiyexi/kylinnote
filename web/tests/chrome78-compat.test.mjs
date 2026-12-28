@@ -41,11 +41,11 @@ test('vite.config.ts enforces chrome78 target, single ESM, no inline assets and 
   assert.notEqual(config.build.rollupOptions?.output?.format, 'system')
 
   const pluginNames = config.plugins.map(p => p.name)
-  assert.ok(pluginNames.includes('kylinlist-chrome78-entry'), 'chrome78 entry plugin must be registered')
+  assert.ok(pluginNames.includes('kylinmemo-chrome78-entry'), 'chrome78 entry plugin must be registered')
   assert.ok(!pluginNames.some(name => /legacy/i.test(name)), 'no legacy/SystemJS plugin allowed')
 
   // Simulate transformIndexHtml pre-hook on the repository index.html.
-  const entryPlugin = config.plugins.find(p => p.name === 'kylinlist-chrome78-entry')
+  const entryPlugin = config.plugins.find(p => p.name === 'kylinmemo-chrome78-entry')
   const hook = typeof entryPlugin.transformIndexHtml === 'function'
     ? entryPlugin.transformIndexHtml
     : entryPlugin.transformIndexHtml.handler

@@ -1,5 +1,5 @@
-#ifndef KYLINLIST_DBUSADAPTER_H
-#define KYLINLIST_DBUSADAPTER_H
+#ifndef KYLINMEMO_DBUSADAPTER_H
+#define KYLINMEMO_DBUSADAPTER_H
 
 #include <QObject>
 
@@ -11,7 +11,7 @@ class NoteManager;
 class DbusAdapter : public QObject
 {
     Q_OBJECT
-    Q_CLASSINFO("D-Bus Interface", "org.kylin.KylinList")
+    Q_CLASSINFO("D-Bus Interface", "org.kylin.KylinMemo")
 
 public:
     explicit DbusAdapter(NoteManager *manager, QObject *parent = nullptr);
@@ -37,4 +37,4 @@ private:
 
 } // namespace kl
 
-#endif // KYLINLIST_DBUSADAPTER_H
+#endif // KYLINMEMO_DBUSADAPTER_H

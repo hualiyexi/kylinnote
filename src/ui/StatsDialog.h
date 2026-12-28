@@ -1,5 +1,5 @@
-#ifndef KYLINLIST_STATS_DIALOG_H
-#define KYLINLIST_STATS_DIALOG_H
+#ifndef KYLINMEMO_STATS_DIALOG_H
+#define KYLINMEMO_STATS_DIALOG_H
 
 #include <QDialog>
 #include <QPointer>
@@ -34,4 +34,4 @@ private:
 
 } // namespace kl
 
-#endif // KYLINLIST_STATS_DIALOG_H
+#endif // KYLINMEMO_STATS_DIALOG_H

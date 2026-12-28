@@ -1,6 +1,6 @@
 #!/usr/bin/env node
 /**
- * Chrome 78 CSS compatibility gate for KylinList WebUI.
+ * Chrome 78 CSS compatibility gate for KylinMemo WebUI.
  *
  * Ported from fojian-ai/scripts/check-css-compat.mjs with parser hardening:
  * - Scans .css/.scss/.sass/.less/.styl files and <style> blocks in .vue SFCs,

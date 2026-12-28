@@ -1,3 +1,4 @@
+#include "QtCompat.h"
 #include "InstallIdentity.h"
 
 #include <QCoreApplication>
@@ -17,8 +18,7 @@ namespace {
 bool variantAllowed(const QString &platform, const QString &variant)
 {
     if (platform == QStringLiteral("linux"))
-        return variant == QStringLiteral("system-qt") || variant == QStringLiteral("bundled-qt")
-            || variant == QStringLiteral("user-bundle");
+        return variant == QStringLiteral("system-qt") || variant == QStringLiteral("user-bundle");
     if (platform == QStringLiteral("windows"))
         return variant == QStringLiteral("setup") || variant == QStringLiteral("portable");
     return false;
@@ -28,7 +28,7 @@ bool variantAllowed(const QString &platform, const QString &variant)
 
 bool InstallIdentity::isValid() const
 {
-    return product == QStringLiteral("kylinlist")
+    return product == QStringLiteral("kylinmemo")
         && (platform == QStringLiteral("linux") || platform == QStringLiteral("windows"))
         && !version.isEmpty()
         && (arch == QStringLiteral("arm64") || arch == QStringLiteral("amd64"))
@@ -69,7 +69,7 @@ QString currentBuildVariantChoices()
 {
     return currentBuildPlatform() == QStringLiteral("windows")
         ? QStringLiteral("setup, portable")
-        : QStringLiteral("system-qt, bundled-qt, user-bundle");
+        : QStringLiteral("system-qt, user-bundle");
 }
 
 InstallIdentity parseInstallInfoJson(const QByteArray &json, QString *error)
@@ -89,8 +89,8 @@ InstallIdentity parseInstallInfoJson(const QByteArray &json, QString *error)
     identity.version = object.value(QStringLiteral("version")).toString().trimmed();
     identity.arch = object.value(QStringLiteral("arch")).toString().toLower();
     identity.variant = object.value(QStringLiteral("variant")).toString().toLower();
-    if (identity.product != QStringLiteral("kylinlist"))
-        return fail(QStringLiteral("安装身份产品名不是 kylinlist"));
+    if (identity.product != QStringLiteral("kylinmemo"))
+        return fail(QStringLiteral("安装身份产品名不是 kylinmemo"));
     if (identity.platform != currentBuildPlatform())
         return fail(QStringLiteral("安装身份平台 %1 与当前程序 %2 不符")
                         .arg(identity.platform, currentBuildPlatform()));
@@ -100,7 +100,7 @@ InstallIdentity parseInstallInfoJson(const QByteArray &json, QString *error)
     if (!variantAllowed(identity.platform, identity.variant))
         return fail(QStringLiteral("安装身份形式 %1 不受支持（允许：%2）")
                         .arg(identity.variant, currentBuildVariantChoices()));
-    const QString buildVersion = QStringLiteral(KYLINLIST_VERSION);
+    const QString buildVersion = QStringLiteral(KYLINMEMO_VERSION);
     if (identity.version != buildVersion)
         return fail(QStringLiteral("安装身份版本 %1 与程序版本 %2 不符")
                         .arg(identity.version, buildVersion));
@@ -114,7 +114,7 @@ InstallIdentity readInstallIdentityForExecutable(const QString &executablePath, 
         if (error) *error = message;
         return InstallIdentity();
     };
-    QString path = qEnvironmentVariable("KYLINLIST_UPDATE_INSTALL_INFO_PATH");
+    QString path = kl::envString("KYLINMEMO_UPDATE_INSTALL_INFO_PATH");
     QString expectedVariant;
 #ifdef Q_OS_WIN
     if (path.isEmpty())
@@ -123,23 +123,24 @@ InstallIdentity readInstallIdentityForExecutable(const QString &executablePath, 
     // 先解析 current 等稳定入口，锁定正在运行的版本；安装版不接受开发测试覆盖。
     const QString executable = QFileInfo(executablePath).canonicalFilePath();
     if (executable.isEmpty()) return fail(QStringLiteral("无法确定当前程序的安装位置"));
-    const QString bundleSuffix = QStringLiteral("/lib/kylinlist/kylinlist");
-    const QString binSuffix = QStringLiteral("/bin/kylinlist");
-    const bool bundle = executable.endsWith(bundleSuffix);
-    if (bundle || executable.endsWith(binSuffix)) {
-        const QString prefix = executable.chopped(bundle ? bundleSuffix.size() : binSuffix.size());
+    const QString userBundleSuffix = QStringLiteral("/lib/kylinmemo/kylinmemo");
+    const QString binSuffix = QStringLiteral("/bin/kylinmemo");
+    const bool userBundle = executable.endsWith(userBundleSuffix);
+    if (userBundle || executable.endsWith(binSuffix)) {
+        const int suffixSize = userBundle ? userBundleSuffix.size() : binSuffix.size();
+        const QString prefix = executable.left(executable.size() - suffixSize);
         const bool system = prefix == QStringLiteral("/usr") || prefix == QStringLiteral("/usr/local");
-        if (system)
-            expectedVariant = bundle ? QStringLiteral("bundled-qt") : QStringLiteral("system-qt");
-        else if (bundle)
+        if (system && !userBundle)
+            expectedVariant = QStringLiteral("system-qt");
+        else if (userBundle && !system)
             expectedVariant = QStringLiteral("user-bundle");
         if (!expectedVariant.isEmpty())
-            path = prefix + QStringLiteral("/share/kylinlist/install-info.json");
+            path = prefix + QStringLiteral("/share/kylinmemo/install-info.json");
     }
 #endif
     if (path.isEmpty())
         return fail(QStringLiteral("未找到安装身份文件 install-info.json"
-                                   "（开发环境可设置 KYLINLIST_UPDATE_INSTALL_INFO_PATH 指向测试身份）"));
+                                   "（开发环境可设置 KYLINMEMO_UPDATE_INSTALL_INFO_PATH 指向测试身份）"));
     const QFileInfo info(path);
     if (!info.isFile()) return fail(QStringLiteral("未找到安装身份文件 %1").arg(path));
     if (!expectedVariant.isEmpty() && info.canonicalFilePath() != path)

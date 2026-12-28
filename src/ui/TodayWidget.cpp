@@ -1,3 +1,4 @@
+#include "UiCompat.h"
 #include "TodayWidget.h"
 
 #include <QAction>
@@ -214,7 +215,7 @@ QImage blurredShadowTemplate(const QColor& color) {
 }
 
 QRect availableGeometryAt(const QPoint& globalPoint) {
-    QScreen* screen = QGuiApplication::screenAt(globalPoint);
+    QScreen* screen = kl::screenAt(globalPoint);
     if (!screen) screen = QGuiApplication::primaryScreen();
     return screen ? screen->availableGeometry() : QRect();
 }
@@ -300,7 +301,7 @@ public:
     }
 
     QSize sizeHint() const override {
-        const int label = text().isEmpty() ? 0 : kGap + fontMetrics().horizontalAdvance(text());
+        const int label = text().isEmpty() ? 0 : kGap + kl::textWidth(fontMetrics(), text());
         return QSize(qMin(m_heading ? 260 : 142, 2 * inset() + iconSize().width()
                           + label + kGap + kArrow), m_heading ? 30 : 28);
     }
@@ -364,7 +365,7 @@ public:
         if (index.column() == 1) {
             QStyleOptionViewItem opt(option);
             initStyleOption(&opt, index);
-            size.setWidth(qMax(size.width(), QFontMetrics(opt.font).horizontalAdvance(opt.text)
+            size.setWidth(qMax(size.width(), kl::textWidth(QFontMetrics(opt.font), opt.text)
                                                   + 2 * kDateInset));
         }
         return size;

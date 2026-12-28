@@ -46,6 +46,15 @@ QString buildStyleSheet(Theme theme) {
 
     const QString menuFontSize = QStringLiteral("%1pt")
         .arg(QString::number(pointSize(TypeScale::Menu), 'f', 2));
+    // Qt 5.5's QStyleSheetStyle places entity-menu text near row.left()+25
+    // for a 18px left padding instead of the Qt 5.12 geometry (+38) that
+    // PopupMenu's 30px icon cover expects, clipping the first glyphs. Keep
+    // the modern padding unchanged and compensate only on legacy Qt.
+#if QT_VERSION >= QT_VERSION_CHECK(5, 12, 0)
+    const int entityMenuLeftPadding = 18;
+#else
+    const int entityMenuLeftPadding = 33;
+#endif
 
     return QStringLiteral(
         "QMenu{font-size:%27;}"
@@ -102,7 +111,7 @@ QString buildStyleSheet(Theme theme) {
         "QMenu::item:selected{background:%22;color:%1;}"
         "QMenu::item:disabled{color:%23;}"
         "QMenu::separator{height:1px;background:%19;margin:5px 10px;}"
-        "QMenu[entityMenu=\"true\"]::item{margin:0 4px;padding:7px 12px 7px 18px;min-height:18px;border-radius:8px;}"
+        "QMenu[entityMenu=\"true\"]::item{margin:0 4px;padding:7px 12px 7px %28px;min-height:18px;border-radius:8px;}"
         "QMenu[entityMenu=\"true\"]::separator{height:1px;background:%19;margin:4px 0;}"
         "QMenu[entityMenu=\"true\"]::right-arrow{width:12px;height:12px;}"
         "QStatusBar{background:%18;border-top:1px solid %19;color:%4;}"
@@ -152,6 +161,7 @@ QString buildStyleSheet(Theme theme) {
         .arg(scrollbarHover)// %25
         .arg(tooltipText)   // %26
         .arg(menuFontSize)  // %27
+        .arg(entityMenuLeftPadding) // %28
         + QStringLiteral(
             "QWidget#TaskDetailHost,QWidget#TaskDetailForm,QScrollArea#DetailScroll,"
             "QScrollArea#DetailScroll>QWidget{background:%1;}"

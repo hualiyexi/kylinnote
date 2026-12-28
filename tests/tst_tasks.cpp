@@ -1,3 +1,4 @@
+#include "QtCompat.h"
 #include "app/ReminderScheduler.h"
 #include "app/TaskStore.h"
 #include "db/Database.h"
@@ -465,15 +466,15 @@ private slots:
 
 private:
     bool open();
-    QString dbPath() const { return m_directory->filePath(QStringLiteral("kylinlist.db")); }
-    QString backupPath() const { return m_directory->filePath(QStringLiteral("备份.klb")); }
+    QString dbPath() const { return QDir(m_directory->path()).filePath(QStringLiteral("kylinmemo.db")); }
+    QString backupPath() const { return QDir(m_directory->path()).filePath(QStringLiteral("备份.klb")); }
     QString attachmentPath(const QString &relative) const
     {
-        return QDir(m_directory->filePath(QStringLiteral("attachments"))).filePath(relative);
+        return QDir(QDir(m_directory->path()).filePath(QStringLiteral("attachments"))).filePath(relative);
     }
     int attachmentFileCount() const
     {
-        return QDir(m_directory->filePath(QStringLiteral("attachments"))).entryList(QDir::Files).size();
+        return QDir(QDir(m_directory->path()).filePath(QStringLiteral("attachments"))).entryList(QDir::Files).size();
     }
     std::unique_ptr<QTemporaryDir> m_directory;
 };
@@ -481,11 +482,11 @@ private:
 void TaskTests::init()
 {
     Database::instance().close(); m_directory.reset(new QTemporaryDir); QVERIFY(m_directory->isValid());
-    qputenv("KYLINLIST_DATA_DIR", m_directory->path().toUtf8());
+    qputenv("KYLINMEMO_DATA_DIR", m_directory->path().toUtf8());
 }
 void TaskTests::cleanup()
 {
-    Database::instance().close(); qunsetenv("KYLINLIST_DATA_DIR"); m_directory.reset();
+    Database::instance().close(); qunsetenv("KYLINMEMO_DATA_DIR"); m_directory.reset();
 }
 bool TaskTests::open()
 {
@@ -495,7 +496,7 @@ bool TaskTests::open()
 
 void TaskTests::freshSchemaNeverMigratesLegacy()
 {
-    const QString legacy = m_directory->filePath(QStringLiteral("notes.db"));
+    const QString legacy = QDir(m_directory->path()).filePath(QStringLiteral("notes.db"));
     QVERIFY(seed(legacy, {QStringLiteral("CREATE TABLE notes(id INTEGER PRIMARY KEY,title TEXT,content TEXT)"),
                           QStringLiteral("PRAGMA user_version=3"),
                           QStringLiteral("INSERT INTO notes VALUES(7,'旧数据','<b>不迁移</b>')")}));
@@ -617,21 +618,21 @@ void TaskTests::freshSchemaNeverMigratesLegacy()
 
 void TaskTests::rejectsWrongIdentityAndFutureVersion()
 {
-    const QString old = m_directory->filePath(QStringLiteral("old.db"));
+    const QString old = QDir(m_directory->path()).filePath(QStringLiteral("old.db"));
     QVERIFY(seed(old, {QStringLiteral("CREATE TABLE notes(id INTEGER PRIMARY KEY,title TEXT)"),
                        QStringLiteral("PRAGMA user_version=3"), QStringLiteral("INSERT INTO notes VALUES(1,'保留')")}));
     QString error;
     QVERIFY(!Database::instance().openAt(old, &error)); QVERIFY(!error.isEmpty()); QVERIFY(!Database::instance().isOpen());
     QCOMPARE(inspect(old, QStringLiteral("PRAGMA user_version")).toInt(), 3);
     QCOMPARE(inspect(old, QStringLiteral("SELECT title FROM notes")).toString(), QStringLiteral("保留"));
-    const QString v4 = m_directory->filePath(QStringLiteral("v4.db"));
+    const QString v4 = QDir(m_directory->path()).filePath(QStringLiteral("v4.db"));
     QVERIFY(seed(v4, {QStringLiteral("CREATE TABLE tasks(id TEXT PRIMARY KEY)"), QStringLiteral("PRAGMA user_version=4"),
                       QStringLiteral("PRAGMA application_id=%1").arg(Database::applicationId()),
                       QStringLiteral("INSERT INTO tasks VALUES('legacy')")}));
     QVERIFY(!Database::instance().openAt(v4, &error)); QVERIFY(error.contains(QStringLiteral("v5")));
     QCOMPARE(inspect(v4, QStringLiteral("PRAGMA user_version")).toInt(), 4);
     QCOMPARE(inspect(v4, QStringLiteral("SELECT id FROM tasks")).toString(), QStringLiteral("legacy"));
-    const QString future = m_directory->filePath(QStringLiteral("future.db"));
+    const QString future = QDir(m_directory->path()).filePath(QStringLiteral("future.db"));
     QVERIFY(seed(future, {QStringLiteral("CREATE TABLE future_data(id TEXT)"), QStringLiteral("PRAGMA user_version=12"),
                           QStringLiteral("PRAGMA application_id=%1").arg(Database::applicationId()),
                           QStringLiteral("INSERT INTO future_data VALUES('keep')")}));
@@ -639,7 +640,7 @@ void TaskTests::rejectsWrongIdentityAndFutureVersion()
     QVERIFY(error.contains(QStringLiteral("v11")));
     QCOMPARE(inspect(future, QStringLiteral("PRAGMA user_version")).toInt(), 12);
     // 旧 build/1.0.x 占用的 v10 明确拒绝且不改写，不走主线升级也不当未来版本放行。
-    const QString legacyTen = m_directory->filePath(QStringLiteral("legacy-v10.db"));
+    const QString legacyTen = QDir(m_directory->path()).filePath(QStringLiteral("legacy-v10.db"));
     QVERIFY(seed(legacyTen, {QStringLiteral("CREATE TABLE ten_data(id TEXT)"), QStringLiteral("PRAGMA user_version=10"),
                              QStringLiteral("PRAGMA application_id=%1").arg(Database::applicationId()),
                              QStringLiteral("INSERT INTO ten_data VALUES('keep10')")}));
@@ -658,7 +659,7 @@ void TaskTests::migratesV5ToV8Atomically()
     const QString folder = newUuid(), list = newUuid(), section = newUuid();
     const QString active = newUuid(), done = newUuid(), trashed = newUuid(), note = newUuid(), reminderId = newUuid();
     const qint64 now = 1770000000000LL, deletedAt = 1770000001000LL, completedAt = 1770000002000LL;
-    const QString v5 = m_directory->filePath(QStringLiteral("v5.db"));
+    const QString v5 = QDir(m_directory->path()).filePath(QStringLiteral("v5.db"));
     QStringList statements = v5SchemaStatements(inboxId, QString::number(now));
     statements.append(QStringLiteral("INSERT INTO folders(id,name,created_at_utc_ms,updated_at_utc_ms) VALUES('%1','v5 文件夹',%2,%2)").arg(folder).arg(now));
     statements.append(QStringLiteral("INSERT INTO lists(id,folder_id,kind,name,is_inbox,sort_order,created_at_utc_ms,updated_at_utc_ms) "
@@ -705,7 +706,7 @@ void TaskTests::migratesV5ToV8Atomically()
     Database::instance().close();
 
     // 迁移失败整体回滚：构造一个 lists 已带 color 列的畸形 v5，第一条 ALTER 成功、第二条失败。
-    const QString broken = m_directory->filePath(QStringLiteral("broken-v5.db"));
+    const QString broken = QDir(m_directory->path()).filePath(QStringLiteral("broken-v5.db"));
     const QString brokenLists = QStringLiteral(
         "CREATE TABLE lists("
         "id TEXT PRIMARY KEY,folder_id TEXT,kind TEXT NOT NULL DEFAULT 'task' CHECK(kind IN ('task','note')),"
@@ -737,7 +738,7 @@ void TaskTests::migratesV6ToV8Atomically()
     const QString inboxId = newUuid();
     const QString folder = newUuid(), list = newUuid();
     const qint64 now = 1770000000000LL;
-    const QString v6 = m_directory->filePath(QStringLiteral("v6.db"));
+    const QString v6 = QDir(m_directory->path()).filePath(QStringLiteral("v6.db"));
     QStringList statements = v5SchemaStatements(inboxId, QString::number(now));
     statements.removeAll(QStringLiteral("PRAGMA user_version=5"));
     statements.append(QStringLiteral("ALTER TABLE lists ADD COLUMN icon TEXT NOT NULL DEFAULT '' CHECK(length(icon)<=16)"));
@@ -766,7 +767,7 @@ void TaskTests::migratesV6ToV8Atomically()
     Database::instance().close();
 
     // 迁移失败整体回滚：畸形 v6（folders 已带 icon 列），ALTER 重复列失败。
-    const QString broken = m_directory->filePath(QStringLiteral("broken-v6.db"));
+    const QString broken = QDir(m_directory->path()).filePath(QStringLiteral("broken-v6.db"));
     QStringList rebuilt;
     rebuilt.append(QStringLiteral("CREATE TABLE folders(id TEXT PRIMARY KEY,name TEXT NOT NULL,icon TEXT NOT NULL DEFAULT '')"));
     rebuilt.append(QStringLiteral("CREATE TABLE local_meta(key TEXT PRIMARY KEY,value TEXT NOT NULL)"));
@@ -787,7 +788,7 @@ void TaskTests::migratesV7ToV8Atomically()
     const QString inboxId = newUuid();
     const QString allDay = newUuid(), note = newUuid();
     const qint64 now = 1770000000000LL;
-    const QString v7 = m_directory->filePath(QStringLiteral("v7.db"));
+    const QString v7 = QDir(m_directory->path()).filePath(QStringLiteral("v7.db"));
     QStringList statements = v7SchemaStatements(inboxId, QString::number(now));
     statements.append(QStringLiteral("INSERT INTO entities(id,kind,title,list_id,all_day_date,created_at_utc_ms,updated_at_utc_ms) "
                                      "VALUES('%1','task','v7 单日全天','%2','2026-01-31',%3,%3)").arg(allDay, inboxId).arg(now));
@@ -828,7 +829,7 @@ void TaskTests::migratesV7ToV8Atomically()
     Database::instance().close();
 
     // 迁移失败整体回滚：畸形 v7（entities 已带 all_day_end_date 列），ALTER 重复列失败。
-    const QString broken = m_directory->filePath(QStringLiteral("broken-v7.db"));
+    const QString broken = QDir(m_directory->path()).filePath(QStringLiteral("broken-v7.db"));
     QStringList rebuilt;
     rebuilt.append(QStringLiteral("CREATE TABLE entities(id TEXT PRIMARY KEY,all_day_end_date TEXT)"));
     rebuilt.append(QStringLiteral("CREATE TABLE local_meta(key TEXT PRIMARY KEY,value TEXT NOT NULL)"));
@@ -1080,7 +1081,7 @@ void TaskTests::convertKindPreservesFieldsAndAssociations()
     ChecklistItem item; item.text = QStringLiteral("保留清单项"); item.done = true; task.checklist.append(item);
     task.reminderAt = utc(2026, 8, 30, 9); QVERIFY2(store.saveTask(task), qPrintable(store.lastError()));
     QVERIFY(store.saveDesktopState(id, store.entity(id).color, store.entity(id).geometry, store.entity(id).zOrder, store.entity(id).layer, true));
-    const QString source = m_directory->filePath(QStringLiteral("转换附件.txt"));
+    const QString source = QDir(m_directory->path()).filePath(QStringLiteral("转换附件.txt"));
     QVERIFY(writeBytes(source, QByteArray("convert-attachment"))); QVERIFY(!store.importAttachment(id, source).id.isEmpty());
     QVERIFY2(store.setCompleted(id, true), qPrintable(store.lastError()));
 
@@ -1381,7 +1382,7 @@ void TaskTests::journalScalarBusinessAndLocalOnlyEvents()
     added = addedSince(before, id); QCOMPARE(added.size(), 1); QCOMPARE(added.first().type, QStringLiteral("kind_changed"));
     QVERIFY(store.convertKind(id, EntityKind::Task));
 
-    QTemporaryDir files; QVERIFY(files.isValid()); const QString path = files.filePath(QStringLiteral("event.txt"));
+    QTemporaryDir files; QVERIFY(files.isValid()); const QString path = QDir(files.path()).filePath(QStringLiteral("event.txt"));
     QVERIFY(writeBytes(path, QByteArray("attachment")));
     before = idsOf(store.events(id)); const Attachment attachment = store.importAttachment(id, path); QVERIFY(!attachment.id.isEmpty());
     added = addedSince(before, id); QCOMPARE(added.size(), 1); QCOMPARE(added.first().type, QStringLiteral("attachment_added"));
@@ -1601,7 +1602,7 @@ void TaskTests::recurrenceUndoPreservesAssociatedData()
     };
     const QString attachmentSourceTask = createCompleted(QStringLiteral("附件保护撤销"));
     const QString withAttachment = nextFor(attachmentSourceTask); QVERIFY(!withAttachment.isEmpty());
-    const QString file = m_directory->filePath(QStringLiteral("next.txt")); QVERIFY(writeBytes(file, QByteArray("must-survive")));
+    const QString file = QDir(m_directory->path()).filePath(QStringLiteral("next.txt")); QVERIFY(writeBytes(file, QByteArray("must-survive")));
     const Attachment attachment = store.importAttachment(withAttachment, file); QVERIFY(!attachment.id.isEmpty());
     const int taskCount = store.entities().size();
     const qint64 nextRevision = scalar(QStringLiteral("SELECT revision FROM entities WHERE id='%1'").arg(withAttachment)).toLongLong();
@@ -1638,7 +1639,7 @@ void TaskTests::staleStoreCannotUndoAssociatedOccurrence()
     const QString withAttachment = nextFor(a, attachmentSource); QVERIFY(!withAttachment.isEmpty());
     QVERIFY(a.load()); QVERIFY(b.load()); // 双方在关联写入前都持有同一代快照
     const qint64 oldRevision = scalar(QStringLiteral("SELECT revision FROM entities WHERE id='%1'").arg(withAttachment)).toLongLong();
-    const QString file = m_directory->filePath(QStringLiteral("stale.txt")); QVERIFY(writeBytes(file, QByteArray("still-present")));
+    const QString file = QDir(m_directory->path()).filePath(QStringLiteral("stale.txt")); QVERIFY(writeBytes(file, QByteArray("still-present")));
     const Attachment attachment = b.importAttachment(withAttachment, file); QVERIFY2(!attachment.id.isEmpty(), qPrintable(b.lastError()));
     QVERIFY(scalar(QStringLiteral("SELECT revision FROM entities WHERE id='%1'").arg(withAttachment)).toLongLong() > oldRevision);
     QVERIFY(!a.setCompleted(attachmentSource, false)); // A 的快照没有附件，必须由 next revision CAS 拒绝
@@ -1678,7 +1679,7 @@ void TaskTests::cloneCompletedRecurringTask()
     value.tags = QStringList{QStringLiteral("克隆标签")}; value.recurrence = QStringLiteral("daily"); value.reminderAt = value.dueAt.addSecs(-300);
     ChecklistItem item; item.text = QStringLiteral("保留勾选状态"); item.done = true; value.checklist.append(item);
     QVERIFY(store.saveTask(value));
-    const QString file = m_directory->filePath(QStringLiteral("clone.txt")); QVERIFY(writeBytes(file, QByteArray("not-copied")));
+    const QString file = QDir(m_directory->path()).filePath(QStringLiteral("clone.txt")); QVERIFY(writeBytes(file, QByteArray("not-copied")));
     QVERIFY(!store.importAttachment(source, file).id.isEmpty());
     QVERIFY(store.saveDesktopState(source, NoteColor::Blue, QRect(1, 2, 300, 200), 4, NoteLayer::OnTop, true));
     QVERIFY(store.setCompleted(source, true)); QCOMPARE(store.entities().size(), 2);
@@ -1758,14 +1759,14 @@ void TaskTests::attachmentsShaStateAndTransactions()
 {
     QVERIFY(open()); TaskStore store(Database::instance().connection()); QVERIFY(store.load());
     const QString id = store.createTask(QStringLiteral("附件"));
-    const QByteArray text("# 你好 KylinList\n"); const QString source = m_directory->filePath(QStringLiteral("说明.md"));
+    const QByteArray text("# 你好 KylinMemo\n"); const QString source = QDir(m_directory->path()).filePath(QStringLiteral("说明.md"));
     QVERIFY(writeBytes(source, text)); const Attachment doc = store.importAttachment(id, source);
     QVERIFY2(!doc.id.isEmpty(), qPrintable(store.lastError())); QVERIFY(isUuid(doc.id)); QCOMPARE(doc.entityId, id);
     QCOMPARE(doc.sha256, AttachmentStore::sha256(text)); QCOMPARE(doc.localState, AttachmentFileState::Available);
     QCOMPARE(readBytes(attachmentPath(doc.relativePath)), text); QVERIFY(QFile::exists(source));
     QCOMPARE(store.attachmentFilePath(doc), attachmentPath(doc.relativePath));
-    const QString copy = m_directory->filePath(QStringLiteral("副本.md")); QVERIFY(store.copyAttachmentTo(doc.id, copy)); QCOMPARE(readBytes(copy), text);
-    const QString imageSource = m_directory->filePath(QStringLiteral("伪装.txt")); QVERIFY(writeBytes(imageSource, pngBytes()));
+    const QString copy = QDir(m_directory->path()).filePath(QStringLiteral("副本.md")); QVERIFY(store.copyAttachmentTo(doc.id, copy)); QCOMPARE(readBytes(copy), text);
+    const QString imageSource = QDir(m_directory->path()).filePath(QStringLiteral("伪装.txt")); QVERIFY(writeBytes(imageSource, pngBytes()));
     const Attachment image = store.importAttachment(id, imageSource); QVERIFY(image.isImage); QCOMPARE(image.mime, QStringLiteral("image/png"));
     QCOMPARE(scalar(QStringLiteral("SELECT COUNT(*) FROM attachments WHERE entity_id='%1'").arg(id)).toInt(), 2);
     QVERIFY(writeBytes(attachmentPath(doc.relativePath), QByteArray("tampered")));
@@ -2400,7 +2401,7 @@ void TaskTests::entityCodecAndBackupRoundTrip()
     second.oldValue = QStringLiteral("before"); second.newValue = QStringLiteral(""); second.occurredAt = created.addSecs(180);
     const QVector<EntityEvent> events{first, second};
     const QJsonObject root = backupcodec::toJson(snapshot, events);
-    QCOMPARE(root.value(QStringLiteral("format")).toString(), QStringLiteral("KylinList.Entities"));
+    QCOMPARE(root.value(QStringLiteral("format")).toString(), QStringLiteral("KylinMemo.Entities"));
     QCOMPARE(root.value(QStringLiteral("version")).toInt(), backupcodec::kVersion);
     QCOMPARE(root.value(QStringLiteral("defaultTimezone")).toString(), QStringLiteral("UTC"));
     QCOMPARE(root.value(QStringLiteral("entities")).toArray().size(), 1);
@@ -2443,7 +2444,7 @@ void TaskTests::entityCodecAndBackupRoundTrip()
     QCOMPARE(restoredEvents.first().newValue.toString(), note.body);
     QCOMPARE(restoredEvents.at(1).oldValue.toString(), QStringLiteral("before"));
     QVERIFY(restoredEvents.at(1).newValue.isValid()); QCOMPARE(restoredEvents.at(1).newValue.toString(), QString());
-    QJsonObject old = root; old.insert(QStringLiteral("format"), QStringLiteral("KylinList.Tasks")); old.insert(QStringLiteral("version"), 1);
+    QJsonObject old = root; old.insert(QStringLiteral("format"), QStringLiteral("KylinMemo.Tasks")); old.insert(QStringLiteral("version"), 1);
     EntitySnapshot rejected; QVERIFY(!backupcodec::fromJson(old, &rejected, &restoredEvents, &restoredTimezone, &error));
     old = root; old.remove(QStringLiteral("events")); QVERIFY(!backupcodec::fromJson(old, &rejected, &restoredEvents, &restoredTimezone, &error));
     old = root; old.remove(QStringLiteral("defaultTimezone")); QVERIFY(!backupcodec::fromJson(old, &rejected, &restoredEvents, &restoredTimezone, &error));
@@ -4485,7 +4486,7 @@ void TaskTests::treeDropVersionSnapshotCounterAndConcurrency()
 
 void TaskTests::migratesV9ToV11PinnedOrderAndDesktopColors()
 {
-    const QString v11SeedPath = m_directory->filePath(QStringLiteral("seed-v11-source.db"));
+    const QString v11SeedPath = QDir(m_directory->path()).filePath(QStringLiteral("seed-v11-source.db"));
     QString error;
     QVERIFY2(Database::instance().openAt(v11SeedPath, &error), qPrintable(error));
     QString taskId, noteId, deviceNoteId = newUuid(), deviceId = newUuid(), inboxId;
@@ -4577,13 +4578,13 @@ void TaskTests::migratesV9ToV11PinnedOrderAndDesktopColors()
         s.append(QStringLiteral("PRAGMA foreign_keys=ON"));
         return s;
     };
-    const QString v9Path = m_directory->filePath(QStringLiteral("pure-v9.db"));
+    const QString v9Path = QDir(m_directory->path()).filePath(QStringLiteral("pure-v9.db"));
     QVERIFY(seed(v9Path, makeV9Statements()));
     QCOMPARE(inspect(v9Path, QStringLiteral("PRAGMA user_version")).toInt(), 9);
     QCOMPARE(columnMatchCount(tableInfoAt(v9Path, QStringLiteral("entities")), QStringList() << QStringLiteral("pinned_order")), 0);
 
     // 失败回滚：预占 desktop_notes_v11 临时表名，迁移中途失败必须保留 v9 原表、列与版本。
-    const QString brokenPath = m_directory->filePath(QStringLiteral("broken-v9.db"));
+    const QString brokenPath = QDir(m_directory->path()).filePath(QStringLiteral("broken-v9.db"));
     QStringList brokenSql = makeV9Statements();
     brokenSql << QStringLiteral("CREATE TABLE desktop_notes_v11(id TEXT PRIMARY KEY,sentinel TEXT)")
               << QStringLiteral("INSERT INTO desktop_notes_v11 VALUES('keep','sentinel')");
@@ -4711,7 +4712,7 @@ void TaskTests::backupRoundTripAndLegacyRejection()
     task = store.entity(id); // 保存后取得数据库分配的清单 UUID 供覆盖恢复比较
     QVERIFY(store.saveDesktopState(id, store.entity(id).color, store.entity(id).geometry, store.entity(id).zOrder, store.entity(id).layer, true));
     const TaskReminder extra = store.addReminder(id, utc(2026, 5, 1, 8, 30)); QVERIFY(!extra.id.isEmpty());
-    const QByteArray content("backup-attachment"); const QString source = m_directory->filePath(QStringLiteral("资料.txt")); QVERIFY(writeBytes(source, content));
+    const QByteArray content("backup-attachment"); const QString source = QDir(m_directory->path()).filePath(QStringLiteral("资料.txt")); QVERIFY(writeBytes(source, content));
     const Attachment attachment = store.importAttachment(id, source); QVERIFY(!attachment.id.isEmpty());
     const QString doomed = store.createTask(QStringLiteral("永久删除后的孤儿事件")); QVERIFY(store.trashTask(doomed)); QVERIFY(store.deletePermanently(doomed));
     const QString viewId = newUuid();
@@ -4744,7 +4745,7 @@ void TaskTests::backupRoundTripAndLegacyRejection()
     const QByteArray bytes = readBytes(backupPath()); QVERIFY(attachmentcodec::isBackupContainer(bytes));
     QCOMPARE(QString::fromLatin1(bytes.left(4)), QStringLiteral("KLB1"));
     QVector<attachmentcodec::BackupFrame> frames; const QJsonObject root = readMetadata(backupPath(), &frames);
-    QCOMPARE(root.value(QStringLiteral("format")).toString(), QStringLiteral("KylinList.Entities"));
+    QCOMPARE(root.value(QStringLiteral("format")).toString(), QStringLiteral("KylinMemo.Entities"));
     QCOMPARE(root.value(QStringLiteral("version")).toInt(), backupcodec::kVersion); QCOMPARE(frames.size(), 1);
     QCOMPARE(root.value(QStringLiteral("defaultTimezone")).toString(), QStringLiteral("Asia/Shanghai"));
     QCOMPARE(root.value(QStringLiteral("events")).toArray().size(), expectedEvents.size());
@@ -4830,11 +4831,11 @@ void TaskTests::backupRoundTripAndLegacyRejection()
     QVERIFY(store.importBackup(backupPath())); QCOMPARE(store.entities().size(), 2); // 重复覆盖不增长、不重写 UUID
     for (const QString &table : businessTables) QCOMPARE(queryRows(QStringLiteral("SELECT * FROM %1 ORDER BY id").arg(table)), beforeTables.value(table));
 
-    const QString legacy = m_directory->filePath(QStringLiteral("legacy.klb"));
+    const QString legacy = QDir(m_directory->path()).filePath(QStringLiteral("legacy.klb"));
     QVERIFY(writeBytes(legacy, QJsonDocument(root).toJson())); QVERIFY(!store.importBackup(legacy)); QCOMPARE(store.entities().size(), 2);
     QByteArray oldMagic = bytes; oldMagic.replace(0, 4, QByteArray("KNBK", 4)); QVERIFY(writeBytes(legacy, oldMagic));
     QVERIFY(!store.importBackup(legacy)); QCOMPARE(store.entities().size(), 2);
-    QJsonObject oldMetadata = root; oldMetadata.insert(QStringLiteral("format"), QStringLiteral("KylinList.Tasks")); oldMetadata.insert(QStringLiteral("version"), 1);
+    QJsonObject oldMetadata = root; oldMetadata.insert(QStringLiteral("format"), QStringLiteral("KylinMemo.Tasks")); oldMetadata.insert(QStringLiteral("version"), 1);
     QVERIFY(writeContainer(legacy, oldMetadata, frames)); QVERIFY(!store.importBackup(legacy)); QCOMPARE(store.entities().size(), 2);
     oldMetadata = root; QJsonArray oldTasks = oldMetadata.value(QStringLiteral("entities")).toArray();
     QJsonObject oldTask = oldTasks.first().toObject(); oldTask.remove(QStringLiteral("kind"));
@@ -4877,7 +4878,7 @@ void TaskTests::backupRoundTripAndLegacyRejection()
 void TaskTests::backupValidationAndSqlRollbackAreAtomic()
 {
     QVERIFY(open()); TaskStore store(Database::instance().connection()); QVERIFY(store.load());
-    const QString id = store.createTask(QStringLiteral("原任务")); const QString source = m_directory->filePath(QStringLiteral("a.txt"));
+    const QString id = store.createTask(QStringLiteral("原任务")); const QString source = QDir(m_directory->path()).filePath(QStringLiteral("a.txt"));
     const QByteArray originalBytes("attachment"); QVERIFY(writeBytes(source, originalBytes));
     const Attachment original = store.importAttachment(id, source); QVERIFY(!original.id.isEmpty());
     QVERIFY(store.exportBackup(backupPath())); QVector<attachmentcodec::BackupFrame> frames; const QJsonObject valid = readMetadata(backupPath(), &frames);
@@ -4885,7 +4886,7 @@ void TaskTests::backupValidationAndSqlRollbackAreAtomic()
     QVERIFY(writeBytes(attachmentPath(original.relativePath), QByteArray("Xttachment")));
     QVERIFY(!store.exportBackup(backupPath())); QCOMPARE(readBytes(backupPath()), validContainer); // QSaveFile 失败不破坏既有备份
     QVERIFY(writeBytes(attachmentPath(original.relativePath), originalBytes));
-    const QString invalid = m_directory->filePath(QStringLiteral("invalid.klb"));
+    const QString invalid = QDir(m_directory->path()).filePath(QStringLiteral("invalid.klb"));
     QJsonArray attachments = valid.value(QStringLiteral("attachments")).toArray(); QJsonObject badAttachment = attachments.first().toObject();
     badAttachment.insert(QStringLiteral("sha256"), QString(64, QLatin1Char('0'))); attachments.replace(0, badAttachment);
     QJsonObject bad = valid; bad.insert(QStringLiteral("attachments"), attachments); QVERIFY(writeContainer(invalid, bad, frames));
@@ -4906,7 +4907,7 @@ void TaskTests::backupValidationAndSqlRollbackAreAtomic()
     QCOMPARE(readBytes(attachmentPath(original.relativePath)), originalBytes);
     QCOMPARE(reset.count(), 0); QVERIFY(execute(QStringLiteral("DROP TRIGGER reject_import")));
 
-    const QString localSource = m_directory->filePath(QStringLiteral("local-only.txt")); QVERIFY(writeBytes(localSource, QByteArray("local-only")));
+    const QString localSource = QDir(m_directory->path()).filePath(QStringLiteral("local-only.txt")); QVERIFY(writeBytes(localSource, QByteArray("local-only")));
     const Attachment localOnly = store.importAttachment(id, localSource); QVERIFY(!localOnly.id.isEmpty());
     QCOMPARE(attachmentFileCount(), 2);
     const QString replacementId = newUuid();
@@ -4951,7 +4952,7 @@ void TaskTests::backupContainerLimitsAndStreaming()
     QVERIFY(!attachmentcodec::readBackupContainer(&buffer, &metadata, &infos, &error)); // 仅头部即拒绝，不分配 256 MiB
 
     const QString frameId = newUuid(); const QVector<attachmentcodec::BackupFrame> frames{{frameId, QByteArray("streamed")}};
-    QVERIFY(writeContainer(backupPath(), QJsonObject{{QStringLiteral("format"), QStringLiteral("KylinList.Entities")}}, frames));
+    QVERIFY(writeContainer(backupPath(), QJsonObject{{QStringLiteral("format"), QStringLiteral("KylinMemo.Entities")}}, frames));
     QFile file(backupPath()); QVERIFY(file.open(QIODevice::ReadOnly));
     QVERIFY2(attachmentcodec::readBackupContainer(&file, &metadata, &infos, &error), qPrintable(error));
     QCOMPARE(infos.size(), 1); QCOMPARE(infos.first().id, frameId); QCOMPARE(infos.first().size, qint64(8));
@@ -4998,12 +4999,12 @@ void TaskTests::backupDeliveryFailureRestoresEverything()
     QVERIFY(open()); TaskStore store(Database::instance().connection()); QVERIFY(store.load());
     const QString id = store.createTask(QStringLiteral("delivery 回滚原任务"));
     const TaskReminder past = store.addReminder(id, QDateTime::currentDateTimeUtc().addSecs(-60)); QVERIFY(!past.id.isEmpty());
-    const QString source = m_directory->filePath(QStringLiteral("delivery-original.txt"));
+    const QString source = QDir(m_directory->path()).filePath(QStringLiteral("delivery-original.txt"));
     QVERIFY(writeBytes(source, QByteArray("delivery-original")));
     const Attachment original = store.importAttachment(id, source); QVERIFY(!original.id.isEmpty());
     QVERIFY(store.exportBackup(backupPath()));
     const QString sentinel = store.createTask(QStringLiteral("失败后必须保留的哨兵")); QVERIFY(!sentinel.isEmpty());
-    const QString localSource = m_directory->filePath(QStringLiteral("delivery-local.txt")); QVERIFY(writeBytes(localSource, QByteArray("delivery-local")));
+    const QString localSource = QDir(m_directory->path()).filePath(QStringLiteral("delivery-local.txt")); QVERIFY(writeBytes(localSource, QByteArray("delivery-local")));
     const Attachment localOnly = store.importAttachment(id, localSource); QVERIFY(!localOnly.id.isEmpty());
     const QStringList tables{QStringLiteral("folders"),QStringLiteral("lists"),QStringLiteral("sections"),QStringLiteral("entities"),
         QStringLiteral("checklist_items"),QStringLiteral("tags"),QStringLiteral("entity_tags"),QStringLiteral("reminders"),
@@ -5086,7 +5087,7 @@ void TaskTests::migratesV8ToV9AndRebuildsSeries()
     const QString inboxId = newUuid();
     const qint64 now = 1770000000000LL;
     const QString seriesId = newUuid(), linkedTask = newUuid();
-    const QString v8 = m_directory->filePath(QStringLiteral("v8.db"));
+    const QString v8 = QDir(m_directory->path()).filePath(QStringLiteral("v8.db"));
     QStringList statements = v7SchemaStatements(inboxId, QString::number(now));
     statements.removeAll(QStringLiteral("PRAGMA user_version=7"));
     statements.append(QStringLiteral("ALTER TABLE entities ADD COLUMN all_day_end_date TEXT"));
@@ -5152,7 +5153,7 @@ void TaskTests::migratesV8ToV9AndRebuildsSeries()
     }
     Database::instance().close();
 
-    const QString broken = m_directory->filePath(QStringLiteral("broken-v8.db"));
+    const QString broken = QDir(m_directory->path()).filePath(QStringLiteral("broken-v8.db"));
     QStringList malformed = v7SchemaStatements(inboxId, QString::number(now));
     malformed.removeAll(QStringLiteral("PRAGMA user_version=7"));
     malformed.append(QStringLiteral("ALTER TABLE entities ADD COLUMN all_day_end_date TEXT"));
@@ -5402,18 +5403,18 @@ void TaskTests::migratesV7AndV8PreserveVersionedData()
         Database::instance().close();
     };
 
-    const QString v7Path = m_directory->filePath(QStringLiteral("representative-v7.db"));
+    const QString v7Path = QDir(m_directory->path()).filePath(QStringLiteral("representative-v7.db"));
     const QString v7Inbox = newUuid();
     QVERIFY(seed(v7Path, fixture(v7Inbox, false)));
     verifyMigrated(v7Path, v7Inbox, false);
 
-    const QString v8Path = m_directory->filePath(QStringLiteral("representative-v8.db"));
+    const QString v8Path = QDir(m_directory->path()).filePath(QStringLiteral("representative-v8.db"));
     const QString v8Inbox = newUuid();
     QVERIFY(seed(v8Path, fixture(v8Inbox, true)));
     verifyMigrated(v8Path, v8Inbox, true);
 
     // 重建中途失败（同名临时表已存在）必须整体回滚，旧 recurrence_series 与版本原样保留。
-    const QString brokenPath = m_directory->filePath(QStringLiteral("broken-rebuild-v8.db"));
+    const QString brokenPath = QDir(m_directory->path()).filePath(QStringLiteral("broken-rebuild-v8.db"));
     const QString brokenInbox = newUuid();
     QStringList broken = v7SchemaStatements(brokenInbox, QString::number(now));
     broken.removeAll(QStringLiteral("PRAGMA user_version=7"));
@@ -5439,7 +5440,7 @@ void TaskTests::migratesV7AndV8PreserveVersionedData()
              QStringLiteral("sentinel"));
 
     // 外键检查失败也回滚已复制的临时表与所有新列，不能留下半升级库。
-    const QString fkPath = m_directory->filePath(QStringLiteral("broken-fk-v8.db"));
+    const QString fkPath = QDir(m_directory->path()).filePath(QStringLiteral("broken-fk-v8.db"));
     const QString fkInbox = newUuid();
     QStringList foreignBad = v7SchemaStatements(fkInbox, QString::number(now));
     foreignBad.removeAll(QStringLiteral("PRAGMA user_version=7"));
@@ -6043,7 +6044,7 @@ void TaskTests::cloneListActiveTopologyAndData()
     QVERIFY(store.markReminderDelivered(sourcePast.id, sourcePast.triggerAt, baseNow.addSecs(5)));
 
     QByteArray attachmentBytes("clone-attachment-original-bytes");
-    const QString attachmentSource = m_directory->filePath(QStringLiteral("原件.txt"));
+    const QString attachmentSource = QDir(m_directory->path()).filePath(QStringLiteral("原件.txt"));
     QVERIFY(writeBytes(attachmentSource, attachmentBytes));
     const Attachment sourceAttachment = store.importAttachment(parent, attachmentSource);
     QVERIFY(isUuid(sourceAttachment.id));
@@ -6366,7 +6367,7 @@ void TaskTests::cloneListAttachmentAtomicity()
     QVERIFY(isUuid(item));
     const TaskReminder reminder = store.addReminder(task, utcNow().addSecs(3600));
     QVERIFY(isUuid(reminder.id));
-    const QString file = m_directory->filePath(QStringLiteral("原子附件.bin"));
+    const QString file = QDir(m_directory->path()).filePath(QStringLiteral("原子附件.bin"));
     const QByteArray bytes("atomic-clone-attachment");
     QVERIFY(writeBytes(file, bytes));
     Attachment attachment = store.importAttachment(task, file);
@@ -6540,7 +6541,7 @@ void TaskTests::viewDefCrudCasTombstoneOutboxAndBackup()
 
 int main(int argc, char **argv)
 {
-    if (qEnvironmentVariableIsEmpty("QT_QPA_PLATFORM")) qputenv("QT_QPA_PLATFORM", QByteArrayLiteral("offscreen"));
+    if (kl::envIsEmpty("QT_QPA_PLATFORM")) qputenv("QT_QPA_PLATFORM", QByteArrayLiteral("offscreen"));
     QGuiApplication application(argc, argv); TaskTests tests; return QTest::qExec(&tests, argc, argv);
 }
 

@@ -1,5 +1,5 @@
-#ifndef KYLINLIST_TASKDROP_H
-#define KYLINLIST_TASKDROP_H
+#ifndef KYLINMEMO_TASKDROP_H
+#define KYLINMEMO_TASKDROP_H
 
 #include <QDate>
 #include <QString>
@@ -34,4 +34,4 @@ inline QDate dateForSection(const QString &key, const QDate &today)
 } // namespace TaskDrop
 } // namespace kl
 
-#endif // KYLINLIST_TASKDROP_H
+#endif // KYLINMEMO_TASKDROP_H

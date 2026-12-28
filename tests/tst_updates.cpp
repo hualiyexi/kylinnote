@@ -18,7 +18,6 @@
 #include <QLockFile>
 #include <QProcess>
 #ifdef Q_OS_LINUX
-#include <QScopeGuard>
 #include <QTextCodec>
 #endif
 
@@ -120,7 +119,7 @@ QString sha256Hex(const QByteArray &data)
 updates::InstallIdentity makeIdentity(const QString &version)
 {
     updates::InstallIdentity identity;
-    identity.product = QStringLiteral("kylinlist");
+    identity.product = QStringLiteral("kylinmemo");
     identity.platform = updates::currentBuildPlatform();
     identity.arch = updates::currentBuildArch();
     identity.variant = identity.platform == QStringLiteral("linux")
@@ -132,9 +131,9 @@ updates::InstallIdentity makeIdentity(const QString &version)
 QByteArray installInfoJson(const QString &variant)
 {
     return QStringLiteral(
-        "{\"product\":\"kylinlist\",\"platform\":\"%1\",\"version\":\"%2\","
+        "{\"product\":\"kylinmemo\",\"platform\":\"%1\",\"version\":\"%2\","
         "\"arch\":\"%3\",\"variant\":\"%4\"}")
-        .arg(updates::currentBuildPlatform(), QStringLiteral(KYLINLIST_VERSION),
+        .arg(updates::currentBuildPlatform(), QStringLiteral(KYLINMEMO_VERSION),
              updates::currentBuildArch(), variant)
         .toUtf8();
 }
@@ -175,7 +174,7 @@ QByteArray buildManifestJson(const QString &version, const QString &relativePath
 
 QString manifestRoute(const QString &prefix = QString())
 {
-    return prefix + QStringLiteral("/updates/v1/stable/manifest.json");
+    return prefix + QStringLiteral("/updates/v2/stable/manifest.json");
 }
 
 // 带可选 history 的清单：historyValue 为原样 JSON 值（null QString 表示完全省略该键）。
@@ -231,11 +230,11 @@ class UpdatesTest : public QObject {
 private slots:
     void initTestCase();
     void init() { m_dir.reset(new QTemporaryDir); QVERIFY(m_dir->isValid());
-        qputenv("KYLINLIST_DATA_DIR", m_dir->path().toUtf8()); }
-    void cleanup() { qputenv("KYLINLIST_UPDATE_INSTALL_INFO_PATH", "");
-        qputenv("KYLINLIST_UPDATE_FAKE_INSTALLER", "");
-        qputenv("KYLINLIST_UPDATE_HELPER_PATH", "");
-        qputenv("KYLINLIST_UPDATE_HANDSHAKE_TIMEOUT_MS", ""); m_dir.reset(); }
+        qputenv("KYLINMEMO_DATA_DIR", m_dir->path().toUtf8()); }
+    void cleanup() { qputenv("KYLINMEMO_UPDATE_INSTALL_INFO_PATH", "");
+        qputenv("KYLINMEMO_UPDATE_FAKE_INSTALLER", "");
+        qputenv("KYLINMEMO_UPDATE_HELPER_PATH", "");
+        qputenv("KYLINMEMO_UPDATE_HANDSHAKE_TIMEOUT_MS", ""); m_dir.reset(); }
 
     void versionParsing_data();
     void versionParsing();
@@ -555,7 +554,7 @@ void UpdatesTest::artifactPathValidation()
     QVERIFY(!updates::isValidArtifactPath(QStringLiteral("files/1.3.0/a/b/c"), QStringLiteral("1.2.0")));
 }
 
-// 与 packaging/generate-update-manifest.py 的完整六件套输出保持同一形状：
+// 与 packaging/generate-update-manifest.py 的完整 CI release 输出保持同一形状：
 // 生成器与客户端之间的协议契约在这里锁定，任一侧改动都会让本用例失败。
 void UpdatesTest::fullReleaseManifestParses()
 {
@@ -565,48 +564,60 @@ void UpdatesTest::fullReleaseManifestParses()
         "  \"channel\": \"stable\",\n"
         "  \"version\": \"1.2.0\",\n"
         "  \"publishedAt\": \"2026-11-13T16:51:33Z\",\n"
-        "  \"notes\": \"KylinList 1.2.0。\",\n"
+        "  \"notes\": \"KylinMemo 1.2.0。\",\n"
         "  \"artifacts\": [\n"
         "    {\"platform\": \"linux\", \"arch\": \"arm64\", \"variant\": \"system-qt\", \"packageVersion\": \"1.2.0\","
-        " \"path\": \"files/1.2.0/linux-arm64-system-qt/kylinlist_1.2.0_arm64.deb\", \"size\": 555660,"
+        " \"path\": \"files/1.2.0/linux-arm64-system-qt/kylinmemo_1.2.0_arm64.deb\", \"size\": 555660,"
         " \"sha256\": \"c6dec06e712acf6ffae779e11445a8416c5d7e0b82f7c84e83ae9c3c1da2c1a3\"},\n"
-        "    {\"platform\": \"linux\", \"arch\": \"arm64\", \"variant\": \"bundled-qt\", \"packageVersion\": \"1.2.0\","
-        " \"path\": \"files/1.2.0/linux-arm64-bundled-qt/kylinlist_1.2.0_arm64_bundle.deb\", \"size\": 17544488,"
-        " \"sha256\": \"37778c0d7cce93baa8a4e0139b9962eb438d9a852158ca4c3e2990018a1f735f\"},\n"
         "    {\"platform\": \"linux\", \"arch\": \"amd64\", \"variant\": \"system-qt\", \"packageVersion\": \"1.2.0\","
-        " \"path\": \"files/1.2.0/linux-amd64-system-qt/kylinlist_1.2.0_amd64.deb\", \"size\": 627968,"
+        " \"path\": \"files/1.2.0/linux-amd64-system-qt/kylinmemo_1.2.0_amd64.deb\", \"size\": 627968,"
         " \"sha256\": \"5ac55e0194d98014bfc4041d64588697b8767c65951432bfa6cd79a66bb53610\"},\n"
-        "    {\"platform\": \"linux\", \"arch\": \"amd64\", \"variant\": \"bundled-qt\", \"packageVersion\": \"1.2.0\","
-        " \"path\": \"files/1.2.0/linux-amd64-bundled-qt/kylinlist_1.2.0_amd64_bundle.deb\", \"size\": 18643592,"
-        " \"sha256\": \"254ec427ea34bc80b6275d14e74f699046fac7518becf9b9717c268860319dce\"},\n"
         "    {\"platform\": \"windows\", \"arch\": \"amd64\", \"variant\": \"setup\", \"packageVersion\": \"1.2.0\","
-        " \"path\": \"files/1.2.0/windows-amd64-setup/KylinList-1.2.0-Windows-x64-Setup.exe\", \"size\": 13423401,"
+        " \"path\": \"files/1.2.0/windows-amd64-setup/KylinMemo-1.2.0-Windows-x64-Setup.exe\", \"size\": 13423401,"
         " \"sha256\": \"709e46d72391670740d281068c9ee8606dbf1db78ef62e285b36253b21834a2b\"},\n"
         "    {\"platform\": \"windows\", \"arch\": \"amd64\", \"variant\": \"portable\", \"packageVersion\": \"1.2.0\","
-        " \"path\": \"files/1.2.0/windows-amd64-portable/KylinList-1.2.0-Windows-x64.zip\", \"size\": 16747842,"
+        " \"path\": \"files/1.2.0/windows-amd64-portable/KylinMemo-1.2.0-Windows-x64.zip\", \"size\": 16747842,"
         " \"sha256\": \"8608e8c6c0dc05d25b37941a76ea41a9b31577c35562c91d43718036312052b0\"}\n"
+        "  ],\n"
+        "  \"userBundles\": [\n"
+        "    {\"platform\": \"linux\", \"arch\": \"arm64\", \"variant\": \"user-bundle\", \"packageVersion\": \"1.2.0\","
+        " \"path\": \"files/1.2.0/linux-arm64-user-bundle/kylinmemo_1.2.0_arm64_user-bundle.tar.gz\", \"size\": 524288,"
+        " \"sha256\": \"1111111111111111111111111111111111111111111111111111111111111111\"},\n"
+        "    {\"platform\": \"linux\", \"arch\": \"amd64\", \"variant\": \"user-bundle\", \"packageVersion\": \"1.2.0\","
+        " \"path\": \"files/1.2.0/linux-amd64-user-bundle/kylinmemo_1.2.0_amd64_user-bundle.tar.gz\", \"size\": 524289,"
+        " \"sha256\": \"2222222222222222222222222222222222222222222222222222222222222222\"}\n"
         "  ]\n"
         "}");
     QString error;
     const updates::UpdateManifest manifest = updates::parseManifest(json, &error);
     QVERIFY2(error.isEmpty(), qPrintable(error));
-    QCOMPARE(manifest.artifacts.size(), 6);
+    QCOMPARE(manifest.artifacts.size(), 4);
+    QCOMPARE(manifest.userBundles.size(), 2);
     // 每种安装形式各自独立命中，不会串包。
     const QVector<QPair<QString, QString>> targets = {
-        {QStringLiteral("system-qt"), QStringLiteral("kylinlist_1.2.0_arm64.deb")},
-        {QStringLiteral("bundled-qt"), QStringLiteral("kylinlist_1.2.0_arm64_bundle.deb")},
+        {QStringLiteral("system-qt"), QStringLiteral("kylinmemo_1.2.0_arm64.deb")},
+        {QStringLiteral("setup"), QStringLiteral("KylinMemo-1.2.0-Windows-x64-Setup.exe")},
+        {QStringLiteral("user-bundle"), QStringLiteral("kylinmemo_1.2.0_arm64_user-bundle.tar.gz")},
     };
     for (const auto &target : targets) {
         const updates::UpdateArtifact *artifact =
-            manifest.findArtifact(QStringLiteral("linux"), QStringLiteral("arm64"), target.first);
+            manifest.findArtifact(target.first == QStringLiteral("setup")
+                                      ? QStringLiteral("windows") : QStringLiteral("linux"),
+                                  target.first == QStringLiteral("setup")
+                                      ? QStringLiteral("amd64") : QStringLiteral("arm64"),
+                                  target.first);
         QVERIFY(artifact);
         QVERIFY(artifact->path.endsWith(target.second));
     }
     QVERIFY(!manifest.findArtifact(QStringLiteral("linux"), QStringLiteral("arm64"),
-                                   QStringLiteral("user-bundle")));
-    // 本机认识用户安装身份不代表 v1 清单可以混入用户安装包。
+                                   QStringLiteral("bundled-qt")));
+    // 已退休的 bundled-qt 混入 artifacts，或 v1 清单把 user-bundle 混入 artifacts，都必须整体拒绝。
     QByteArray unsupported = json;
-    unsupported.replace("bundled-qt", "user-bundle");
+    unsupported.replace("\"variant\": \"system-qt\"", "\"variant\": \"bundled-qt\"");
+    QVERIFY(updates::parseManifest(unsupported, &error).artifacts.isEmpty());
+    QVERIFY(!error.isEmpty());
+    unsupported = json;
+    unsupported.replace("\"variant\": \"system-qt\"", "\"variant\": \"user-bundle\"");
     QVERIFY(updates::parseManifest(unsupported, &error).artifacts.isEmpty());
     QVERIFY(!error.isEmpty());
 }
@@ -628,7 +639,7 @@ void UpdatesTest::manifestTargetSelection()
 
 void UpdatesTest::identityParsing()
 {
-    const QString buildVersion = QStringLiteral(KYLINLIST_VERSION);
+    const QString buildVersion = QStringLiteral(KYLINMEMO_VERSION);
     auto jsonFor = [](const QString &product, const QString &platform, const QString &version,
                       const QString &arch, const QString &variant) {
         return QStringLiteral("{\"product\":\"%1\",\"platform\":\"%2\",\"version\":\"%3\","
@@ -641,27 +652,32 @@ void UpdatesTest::identityParsing()
         ? QStringLiteral("system-qt") : QStringLiteral("setup");
     QString error;
     updates::InstallIdentity identity = updates::parseInstallInfoJson(
-        jsonFor(QStringLiteral("kylinlist"), updates::currentBuildPlatform(), buildVersion,
+        jsonFor(QStringLiteral("kylinmemo"), updates::currentBuildPlatform(), buildVersion,
                 arch, variant), &error);
     QVERIFY2(identity.isValid(), qPrintable(error));
     QVERIFY(!updates::parseInstallInfoJson(
         jsonFor(QStringLiteral("other"), updates::currentBuildPlatform(), buildVersion,
                 arch, variant), &error).isValid());
     QVERIFY(!updates::parseInstallInfoJson(
-        jsonFor(QStringLiteral("kylinlist"), updates::currentBuildPlatform(),
+        jsonFor(QStringLiteral("kylinmemo"), updates::currentBuildPlatform(),
                 QStringLiteral("9.9.9"), arch, variant), &error).isValid());
     QVERIFY(!updates::parseInstallInfoJson(
-        jsonFor(QStringLiteral("kylinlist"), updates::currentBuildPlatform(), buildVersion,
+        jsonFor(QStringLiteral("kylinmemo"), updates::currentBuildPlatform(), buildVersion,
                 arch == QStringLiteral("arm64") ? QStringLiteral("amd64")
                                                 : QStringLiteral("arm64"),
                 variant), &error).isValid());
     QVERIFY(!updates::parseInstallInfoJson(
-        jsonFor(QStringLiteral("kylinlist"), updates::currentBuildPlatform(), buildVersion,
+        jsonFor(QStringLiteral("kylinmemo"), updates::currentBuildPlatform(), buildVersion,
                 arch, QStringLiteral("bundle")), &error).isValid());
     QVERIFY(!updates::parseInstallInfoJson(QByteArrayLiteral("{"), &error).isValid());
     const bool linuxBuild = updates::currentBuildPlatform() == QStringLiteral("linux");
-    const QString otherVariant = linuxBuild ? QStringLiteral("bundled-qt") : QStringLiteral("portable");
-    QVERIFY(updates::parseInstallInfoJson(installInfoJson(otherVariant), &error).isValid());
+    if (linuxBuild) {
+        QVERIFY(!updates::parseInstallInfoJson(
+            installInfoJson(QStringLiteral("bundled-qt")), &error).isValid());
+    } else {
+        QVERIFY(updates::parseInstallInfoJson(
+            installInfoJson(QStringLiteral("portable")), &error).isValid());
+    }
     const QString userVariant = QStringLiteral("user-bundle");
     QCOMPARE(updates::parseInstallInfoJson(installInfoJson(userVariant), &error).isValid(), linuxBuild);
     QCOMPARE(updates::currentBuildVariantChoices().contains(userVariant), linuxBuild);
@@ -669,7 +685,7 @@ void UpdatesTest::identityParsing()
 
 void UpdatesTest::identityReadFromOverride()
 {
-    qputenv("KYLINLIST_UPDATE_INSTALL_INFO_PATH",
+    qputenv("KYLINMEMO_UPDATE_INSTALL_INFO_PATH",
             (m_dir->path() + QStringLiteral("/missing.json")).toUtf8());
     QString error;
     QVERIFY(!updates::readInstallIdentity(&error).isValid());
@@ -683,7 +699,7 @@ void UpdatesTest::identityReadFromOverride()
     QVERIFY(file.open(QIODevice::WriteOnly));
     file.write(json);
     file.close();
-    qputenv("KYLINLIST_UPDATE_INSTALL_INFO_PATH", path.toUtf8());
+    qputenv("KYLINMEMO_UPDATE_INSTALL_INFO_PATH", path.toUtf8());
     QVERIFY2(updates::readInstallIdentity(&error).isValid(), qPrintable(error));
 }
 
@@ -692,8 +708,8 @@ void UpdatesTest::identityUserBundlePrefix()
 #ifdef Q_OS_LINUX
     const QString prefix = m_dir->path() + QStringLiteral("/versions/1");
     const QString current = m_dir->path() + QStringLiteral("/current");
-    const QString lib = prefix + QStringLiteral("/lib/kylinlist");
-    const QString share = prefix + QStringLiteral("/share/kylinlist");
+    const QString lib = prefix + QStringLiteral("/lib/kylinmemo");
+    const QString share = prefix + QStringLiteral("/share/kylinmemo");
     const QString info = share + QStringLiteral("/install-info.json");
     QVERIFY(QDir().mkpath(lib));
     QVERIFY(QDir().mkpath(share));
@@ -702,17 +718,17 @@ void UpdatesTest::identityUserBundlePrefix()
         QFile file(path);
         return file.open(QIODevice::WriteOnly) && file.write(bytes) == bytes.size();
     };
-    QVERIFY(write(lib + QStringLiteral("/kylinlist"), QByteArrayLiteral("stub")));
+    QVERIFY(write(lib + QStringLiteral("/kylinmemo"), QByteArrayLiteral("stub")));
     QString error;
     const auto read = [&]() {
         return updates::readInstallIdentityForExecutable(
-            current + QStringLiteral("/lib/kylinlist/kylinlist"), &error);
+            current + QStringLiteral("/lib/kylinmemo/kylinmemo"), &error);
     };
 
-    // 即使程序旁和测试覆盖路径有同版本 deb 身份，也不能在缺失或损坏时回退。
+    // 即使测试覆盖路径有同版本有效 deb 身份（但安装形式不同），也不能跨安装回退。
     const QString decoy = lib + QStringLiteral("/install-info.json");
-    QVERIFY(write(decoy, installInfoJson(QStringLiteral("bundled-qt"))));
-    qputenv("KYLINLIST_UPDATE_INSTALL_INFO_PATH", decoy.toUtf8());
+    QVERIFY(write(decoy, installInfoJson(QStringLiteral("system-qt"))));
+    qputenv("KYLINMEMO_UPDATE_INSTALL_INFO_PATH", decoy.toUtf8());
     QVERIFY(!read().isValid());
     QVERIFY(!error.isEmpty());
     QVERIFY(write(info, QByteArrayLiteral("{")));
@@ -722,7 +738,7 @@ void UpdatesTest::identityUserBundlePrefix()
     QVERIFY(write(info, installInfoJson(QStringLiteral("bundled-qt"))));
     QVERIFY(!read().isValid());
 
-    qputenv("KYLINLIST_UPDATE_INSTALL_INFO_PATH", "");
+    qputenv("KYLINMEMO_UPDATE_INSTALL_INFO_PATH", "");
     const QByteArray user = installInfoJson(QStringLiteral("user-bundle"));
     QVERIFY(write(info, user));
     const auto identity = read();
@@ -744,7 +760,7 @@ void UpdatesTest::serviceUserBundleSelectsUserBundles()
 {
     // 用户级身份在 Linux 上有效；本测试用 127.0.0.1 本地夹具与内存身份在所有平台验证协议选择。
     updates::InstallIdentity identity;
-    identity.product = QStringLiteral("kylinlist");
+    identity.product = QStringLiteral("kylinmemo");
     identity.platform = QStringLiteral("linux");
     identity.version = QStringLiteral("1.0.0");
     identity.arch = updates::currentBuildArch();
@@ -756,9 +772,9 @@ void UpdatesTest::serviceUserBundleSelectsUserBundles()
     const QString arch = identity.arch;
     const QString otherArch = arch == QStringLiteral("arm64") ? QStringLiteral("amd64")
                                                              : QStringLiteral("arm64");
-    const QString ubPath = QStringLiteral("files/2.0.0/linux-%1-user-bundle/kylinlist_2.0.0_%1_user-bundle.tar.gz").arg(arch);
-    const QString ubOtherPath = QStringLiteral("files/2.0.0/linux-%1-user-bundle/kylinlist_2.0.0_%1_user-bundle.tar.gz").arg(otherArch);
-    const QString debPath = QStringLiteral("files/2.0.0/linux-%1-system-qt/kylinlist_2.0.0_%1.deb").arg(arch);
+    const QString ubPath = QStringLiteral("files/2.0.0/linux-%1-user-bundle/kylinmemo_2.0.0_%1_user-bundle.tar.gz").arg(arch);
+    const QString ubOtherPath = QStringLiteral("files/2.0.0/linux-%1-user-bundle/kylinmemo_2.0.0_%1_user-bundle.tar.gz").arg(otherArch);
+    const QString debPath = QStringLiteral("files/2.0.0/linux-%1-system-qt/kylinmemo_2.0.0_%1.deb").arg(arch);
 
     QJsonObject root;
     root.insert(QStringLiteral("schemaVersion"), 1);
@@ -856,7 +872,7 @@ void UpdatesTest::postponeDecision()
     QCOMPARE(updates::updatePromptPostponed(now.addDays(1), now), true); // 暂缓未到期
     QCOMPARE(updates::updatePromptPostponed(now, now), false);           // 恰好到期：不再暂缓
     QCOMPARE(updates::updatePromptPostponed(now.addSecs(-1), now), false);
-    QCOMPARE(updates::UpdatePostponeDays, 7);
+    QCOMPARE(static_cast<int>(updates::UpdatePostponeDays), 7);
 }
 
 void UpdatesTest::verifyInstallerFileChecks()
@@ -1328,7 +1344,7 @@ void UpdatesTest::installerHandOffFake()
     script.write("#!/bin/sh\nprintf '%s' \"$1\" > \"$(dirname \"$0\")/update-marker.txt\"\n");
     script.close();
 #endif
-    qputenv("KYLINLIST_UPDATE_FAKE_INSTALLER", scriptPath.toUtf8());
+    qputenv("KYLINMEMO_UPDATE_FAKE_INSTALLER", scriptPath.toUtf8());
     QString error;
     QVERIFY2(updates::handOffToInstaller(packagePath, &error), qPrintable(error));
     const QString markerPath = QFileInfo(scriptPath).absolutePath() + QStringLiteral("/update-marker.txt");
@@ -1409,7 +1425,7 @@ updates::UpdateJob makeTestJob(const QString &dataDir, const QString &kind,
     job.packageSha256 = sha256Hex(packageBytes);
     job.oldPid = oldPid;
     job.dataDir = QDir::cleanPath(QDir(dataDir).absolutePath());
-    job.lockFilePath = QDir::cleanPath(QDir(job.dataDir).filePath(QStringLiteral(".kylinlist.lock")));
+    job.lockFilePath = QDir::cleanPath(QDir(job.dataDir).filePath(QStringLiteral(".kylinmemo.lock")));
     job.installDir = QDir::cleanPath(QDir(job.dataDir).filePath(QStringLiteral("install-target")));
     job.helperWorkDir = updates::expectedHelperWorkDir(job.dataDir, job.jobId);
     job.relaunch = false;
@@ -1571,7 +1587,7 @@ struct CoordinatorEnv {
             events << QStringLiteral("prepareJob");
             if (!job) return false;
             job->dataDir = dataDir;
-            job->lockFilePath = QDir(dataDir).filePath(QStringLiteral(".kylinlist.lock"));
+            job->lockFilePath = QDir(dataDir).filePath(QStringLiteral(".kylinmemo.lock"));
             job->installDir = QDir(rootDir).filePath(QStringLiteral("install-target"));
             job->relaunch = false;
             return true;
@@ -1656,9 +1672,9 @@ void UpdatesTest::userBundleManifestRules()
 {
     const QByteArray ubBytes = QByteArray("\x1f\x8b", 2) + QByteArray(32, 'a');
     const QByteArray debBytes = QByteArray("!<arch>\n", 8) + QByteArray(32, 'b');
-    const QString armUbPath = QStringLiteral("files/2.0.0/linux-arm64-user-bundle/kylinlist_2.0.0_arm64_user-bundle.tar.gz");
-    const QString amdUbPath = QStringLiteral("files/2.0.0/linux-amd64-user-bundle/kylinlist_2.0.0_amd64_user-bundle.tar.gz");
-    const QString debPath = QStringLiteral("files/2.0.0/linux-arm64-system-qt/kylinlist_2.0.0_arm64.deb");
+    const QString armUbPath = QStringLiteral("files/2.0.0/linux-arm64-user-bundle/kylinmemo_2.0.0_arm64_user-bundle.tar.gz");
+    const QString amdUbPath = QStringLiteral("files/2.0.0/linux-amd64-user-bundle/kylinmemo_2.0.0_amd64_user-bundle.tar.gz");
+    const QString debPath = QStringLiteral("files/2.0.0/linux-arm64-system-qt/kylinmemo_2.0.0_arm64.deb");
     const QJsonArray artifacts{
         makeManifestItem(QStringLiteral("linux"), QStringLiteral("arm64"),
                          QStringLiteral("system-qt"), QStringLiteral("2.0.0"), debPath, debBytes)
@@ -1845,18 +1861,17 @@ void UpdatesTest::tarListingValidationRules()
 {
     const QString version = QStringLiteral("1.4.0");
     const QString arch = QStringLiteral("arm64");
-    const QString top = QStringLiteral("kylinlist_1.4.0_arm64_user-bundle");
+    const QString top = QStringLiteral("kylinmemo_1.4.0_arm64_user-bundle");
     const QStringList files = {
-        QStringLiteral("bin/kylinlist"),
-        QStringLiteral("lib/kylinlist/kylinlist"),
-        QStringLiteral("lib/kylinlist/kylinlist-updater"),
-        QStringLiteral("bin/kylinlist-setup.sh"),
+        QStringLiteral("bin/kylinmemo"),
+        QStringLiteral("lib/kylinmemo/kylinmemo"),
+        QStringLiteral("lib/kylinmemo/kylinmemo-updater"),
+        QStringLiteral("bin/kylinmemo-setup.sh"),
         QStringLiteral("bin/payload.sh"),
-        QStringLiteral("qt.conf"),
-        QStringLiteral(".kylinlist-files"),
-        QStringLiteral("share/kylinlist/install-info.json"),
-        QStringLiteral("share/kylinlist/web/index.html"),
-        QStringLiteral("安装麒麟清单")
+        QStringLiteral(".kylinmemo-files"),
+        QStringLiteral("share/kylinmemo/install-info.json"),
+        QStringLiteral("share/kylinmemo/web/index.html"),
+        QStringLiteral("安装麒麟备忘录")
     };
     QStringList lines{top + QLatin1Char('/')};
     for (const QString &f : files) lines.append(top + QLatin1Char('/') + f);
@@ -1869,10 +1884,10 @@ void UpdatesTest::tarListingValidationRules()
     QVERIFY(!updates::validateUserBundleTarListing(good + "/etc/passwd\n", version, arch));
     QVERIFY(!updates::validateUserBundleTarListing(good + (top + QStringLiteral("\\evil\n")).toUtf8(),
                                                    version, arch));
-    QVERIFY(!updates::validateUserBundleTarListing(good + QByteArray("evil-top/kylinlist\n"), version, arch));
+    QVERIFY(!updates::validateUserBundleTarListing(good + QByteArray("evil-top/kylinmemo\n"), version, arch));
     QVERIFY(!updates::validateUserBundleTarListing(
-        good + (top + QStringLiteral("/bin/kylinlist\n")).toUtf8(), version, arch));
-    QVERIFY(!updates::validateUserBundleTarListing(good + QByteArray("kylinlist_1.4.1_arm64_user-bundle/x\n"),
+        good + (top + QStringLiteral("/bin/kylinmemo\n")).toUtf8(), version, arch));
+    QVERIFY(!updates::validateUserBundleTarListing(good + QByteArray("kylinmemo_1.4.1_arm64_user-bundle/x\n"),
                                                    version, arch));
     QVERIFY(!updates::validateUserBundleTarListing(good + (top + QStringLiteral("/bad\tname\n")).toUtf8(),
                                                    version, arch));
@@ -1884,11 +1899,11 @@ void UpdatesTest::tarListingValidationRules()
     QVERIFY(!updates::validateUserBundleTarListing(withNul, version, arch));
 
     QStringList withoutHelper = lines;
-    withoutHelper.removeOne(top + QStringLiteral("/lib/kylinlist/kylinlist-updater"));
+    withoutHelper.removeOne(top + QStringLiteral("/lib/kylinmemo/kylinmemo-updater"));
     QVERIFY(!updates::validateUserBundleTarListing(
         (withoutHelper.join(QLatin1Char('\n')) + QLatin1Char('\n')).toUtf8(), version, arch));
     QStringList withoutManifest = lines;
-    withoutManifest.removeAll(top + QStringLiteral("/.kylinlist-files"));
+    withoutManifest.removeAll(top + QStringLiteral("/.kylinmemo-files"));
     QVERIFY(!updates::validateUserBundleTarListing(
         (withoutManifest.join(QLatin1Char('\n')) + QLatin1Char('\n')).toUtf8(), version, arch));
 
@@ -1898,10 +1913,14 @@ void UpdatesTest::tarListingValidationRules()
         // 旧版容器的 Qt 可能按 ASCII 写文件名；夹具必须先生成真正的 UTF-8 成员。
         auto *previousCodec = QTextCodec::codecForLocale();
         QTextCodec::setCodecForLocale(QTextCodec::codecForName("UTF-8"));
-        const auto restoreCodec = qScopeGuard([previousCodec]() { QTextCodec::setCodecForLocale(previousCodec); });
-        const QTemporaryDir srcRoot(m_dir->filePath(QStringLiteral("tar-src-XXXXXX")));
+        struct CodecRestore {
+            QTextCodec *previous;
+            explicit CodecRestore(QTextCodec *codec) : previous(codec) {}
+            ~CodecRestore() { QTextCodec::setCodecForLocale(previous); }
+        } restoreCodec(previousCodec);
+        const QTemporaryDir srcRoot(QDir(m_dir->path()).filePath(QStringLiteral("tar-src-XXXXXX")));
         QVERIFY(srcRoot.isValid());
-        const QString srcTop = srcRoot.filePath(top);
+        const QString srcTop = QDir(srcRoot.path()).filePath(top);
         for (const QString &f : files) {
             const QByteArray content = QByteArray("data-for-") + f.toUtf8();
             QVERIFY(!writeFileBytes(srcTop + QLatin1Char('/') + f, content).isEmpty());
@@ -2722,7 +2741,7 @@ void UpdatesTest::realHelperWaitsForLockAndRunsFakeInstaller()
 
     const QString script = createFakeInstallerScript(m_dir->path(), 0, true);
     const QString marker = fakeMarkerPath(script);
-    qputenv("KYLINLIST_UPDATE_FAKE_INSTALLER", script.toUtf8());
+    qputenv("KYLINMEMO_UPDATE_FAKE_INSTALLER", script.toUtf8());
 
     QString jobFile, error;
     QVERIFY2(updates::writeUpdateJobFiles(job, &jobFile, &error), qPrintable(error));
@@ -2771,7 +2790,7 @@ void UpdatesTest::realHelperTimesOutWhenOldProcessAlive()
     job.waitExitTimeoutMs = 600;
 
     const QString script = createFakeInstallerScript(m_dir->path(), 0, true);
-    qputenv("KYLINLIST_UPDATE_FAKE_INSTALLER", script.toUtf8());
+    qputenv("KYLINMEMO_UPDATE_FAKE_INSTALLER", script.toUtf8());
 
     QString jobFile, error;
     QVERIFY(updates::writeUpdateJobFiles(job, &jobFile, &error));
@@ -2819,7 +2838,7 @@ void UpdatesTest::realHelperReportsFakeInstallerFailure()
 
     updates::UpdateJob job = makeTestJob(dataDir, QStringLiteral("setup"), pkgFileName, pkg, deadPid);
     const QString script = createFakeInstallerScript(m_dir->path(), 9, false);
-    qputenv("KYLINLIST_UPDATE_FAKE_INSTALLER", script.toUtf8());
+    qputenv("KYLINMEMO_UPDATE_FAKE_INSTALLER", script.toUtf8());
 
     QString jobFile, error;
     QVERIFY(updates::writeUpdateJobFiles(job, &jobFile, &error));
@@ -2874,7 +2893,7 @@ void UpdatesTest::realHelperHoldsSingleInstanceLockDuringInstall()
     const QDir fixtureDir(QFileInfo(script).absolutePath());
     const QString readyPath = fixtureDir.filePath(QStringLiteral("fake-ready.txt"));
     const QString releasePath = fixtureDir.filePath(QStringLiteral("fake-release.txt"));
-    qputenv("KYLINLIST_UPDATE_FAKE_INSTALLER", script.toUtf8());
+    qputenv("KYLINMEMO_UPDATE_FAKE_INSTALLER", script.toUtf8());
 
     QString jobFile, error;
     QVERIFY2(updates::writeUpdateJobFiles(job, &jobFile, &error), qPrintable(error));

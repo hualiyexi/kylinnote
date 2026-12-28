@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 # -*- coding: utf-8 -*-
-"""KylinList 统计服务全量 unittest。
+"""KylinMemo 统计服务全量 unittest。
 
 只使用临时目录与合成数据；HTTP 测试绑定 127.0.0.1 随机端口。
 运行：python -I test_stats.py  或  python -I -m unittest -v test_stats
@@ -59,7 +59,7 @@ def dl(request_id, version="1.0.0", ip="10.20.30.40", method="GET", status=200,
         "ip": ip,
         "method": method,
         "uri": uri if uri is not None
-        else "/updates/files/%s/windows-amd64-setup/KylinList_%s_x64.exe" % (version, version),
+        else "/updates/files/%s/windows-amd64-setup/KylinMemo_%s_x64.exe" % (version, version),
         "status": status,
         "bytes_sent": 4096,
     }
@@ -219,7 +219,7 @@ class TestPatterns(unittest.TestCase):
             "/updates/files/10.20.30/linux-amd64-system-qt/pkg.zip": "10.20.30",
             "/updates/files/0.0.0/linux-arm64-system-qt/a.deb": "0.0.0",
             "/updates/files/2.0.0/linux-arm64-bundled-qt/c.deb": "2.0.0",
-            "/updates/files/1.3.0/linux-arm64-user-bundle/kylinlist_1.3.0_arm64_user-bundle.tar.gz": "1.3.0",
+            "/updates/files/1.3.0/linux-arm64-user-bundle/kylinmemo_1.3.0_arm64_user-bundle.tar.gz": "1.3.0",
         }
         for path, version in cases.items():
             match = DOWNLOAD_PATH_RE.match(path)

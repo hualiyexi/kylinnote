@@ -1,3 +1,4 @@
+#include "UiCompat.h"
 #include "FormatToolbar.h"
 
 #include <QAction>
@@ -173,7 +174,7 @@ QRect popupBounds(MarkdownEditor* editor) {
     QWidget* pane = detailPane(editor);
     QRect bounds = visibleGlobalRect(pane);
     if (bounds.isEmpty()) return QRect();
-    QScreen* screen = QGuiApplication::screenAt(bounds.center());
+    QScreen* screen = kl::screenAt(bounds.center());
     if (!screen) screen = QGuiApplication::primaryScreen();
     if (screen) bounds = bounds.intersected(screen->availableGeometry());
     bounds.adjust(kPaneInset, kPaneInset, -kPaneInset, -kPaneInset);

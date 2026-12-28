@@ -1,5 +1,5 @@
-#ifndef KYLINLIST_ENTITY_H
-#define KYLINLIST_ENTITY_H
+#ifndef KYLINMEMO_ENTITY_H
+#define KYLINMEMO_ENTITY_H
 
 #include "../Common.h"
 #include "Recurrence.h"
@@ -366,4 +366,4 @@ inline QDate nextRecurrenceDate(const QDate &current, const QString &rule, int a
 
 } // namespace kl
 
-#endif // KYLINLIST_ENTITY_H
+#endif // KYLINMEMO_ENTITY_H

@@ -1,3 +1,4 @@
+#include "UiCompat.h"
 #include "ReminderPopup.h"
 #include <QAction>
 #include <QCursor>
@@ -268,7 +269,7 @@ QToolButton#ReminderDismissButton:focus { border-color: %6; }
 }
 
 void ReminderPopup::positionOnScreen() {
-    QScreen* screen = QGuiApplication::screenAt(QCursor::pos());
+    QScreen* screen = kl::screenAt(QCursor::pos());
     if (!screen) screen = QGuiApplication::primaryScreen();
     if (!screen) return;
     const QRect area = screen->availableGeometry();

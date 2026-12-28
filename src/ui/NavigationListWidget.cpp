@@ -20,7 +20,7 @@ NavigationListWidget::NavigationListWidget(QWidget* parent) : QListWidget(parent
 
 QString NavigationListWidget::mimeType()
 {
-    return QStringLiteral("application/x-kylinlist-list-id");
+    return QStringLiteral("application/x-kylinmemo-list-id");
 }
 
 void NavigationListWidget::startDrag(Qt::DropActions supportedActions)

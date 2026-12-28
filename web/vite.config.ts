@@ -14,7 +14,7 @@ const APP_ENTRY = '/src/main.ts'
 // is handled by build.target = 'chrome78' (esbuild) and missing built-ins by core-js.
 function chrome78Entry(): Plugin {
   return {
-    name: 'kylinlist-chrome78-entry',
+    name: 'kylinmemo-chrome78-entry',
     transformIndexHtml: {
       order: 'pre',
       handler(html) {

@@ -1,3 +1,4 @@
+#include "UiCompat.h"
 #include "DetailPopups.h"
 #include "ListAppearance.h"
 #include "../app/TextStatistics.h"
@@ -75,7 +76,7 @@ void DetailPopup::popupAt(QWidget* anchor, bool above, bool alignRight) {
                               : top.x() - shadowMargin,
                     above ? top.y() - height() + shadowMargin - 4
                           : bottom.y() - shadowMargin + 4);
-    QScreen* screen = QGuiApplication::screenAt(top);
+    QScreen* screen = kl::screenAt(top);
     if (!screen) screen = QGuiApplication::primaryScreen();
     if (screen) {
         const QRect available = screen->availableGeometry();

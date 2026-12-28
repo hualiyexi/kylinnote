@@ -1,3 +1,4 @@
+#include "UiCompat.h"
 #include "EmojiPickerPopup.h"
 
 #include <QAction>
@@ -9,7 +10,7 @@
 #include <QPalette>
 #include <QPainter>
 #include <QPushButton>
-#include <QRandomGenerator>
+#include "SecureRandom.h"
 #include <QScreen>
 #include <QScrollArea>
 #include <QScrollBar>
@@ -709,7 +710,9 @@ void EmojiPickerPopup::pickRandom()
         if (cell.matches(m_filter)) visible.append(&cell);
     }
     if (visible.isEmpty()) return;
-    const Cell* picked = visible.at(QRandomGenerator::global()->bounded(visible.size()));
+    const int index = kl::secureRandomBounded(visible.size());
+    if (index < 0) return;
+    const Cell* picked = visible.at(index);
     chooseEmoji(picked->emoji);
 }
 
@@ -754,7 +757,7 @@ void EmojiPickerPopup::applyTheme()
     }
     m_searchAction->setIcon(AppIcons::icon(IconId::Search, ds::ColorToken::TextSecondary));
     QPalette palette = m_search->palette();
-    palette.setColor(QPalette::PlaceholderText, token(ds::ColorToken::TextTertiary));
+    kl::setPlaceholderTextColor(palette, token(ds::ColorToken::TextTertiary));
     m_search->setPalette(palette);
     m_card->update();
 }
@@ -767,7 +770,7 @@ void EmojiPickerPopup::popupAt(QWidget* anchor, bool above)
     QPoint position(top.x() - kShadowMargin,
                     above ? top.y() - height() + kShadowMargin - 4
                           : bottom.y() - kShadowMargin + 4);
-    QScreen* screen = QGuiApplication::screenAt(top);
+    QScreen* screen = kl::screenAt(top);
     if (!screen) screen = QGuiApplication::primaryScreen();
     if (screen) {
         const QRect available = screen->availableGeometry();

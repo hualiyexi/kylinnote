@@ -1,12 +1,15 @@
+#include "UiCompat.h"
+#include "QtCompat.h"
 #include <QtTest/QtTest>
 
 #include "Common.h"
-#include "app/KylinListApp.h"
+#include "app/KylinMemoApp.h"
 #include "app/NoteManager.h"
 #include "app/ReminderScheduler.h"
 #include "app/Settings.h"
 #include "app/TaskStore.h"
 #include "app/TrayController.h"
+#include "app/TrayIconPreference.h"
 #include "db/Database.h"
 #include "localweb/LocalWebServer.h"
 #include "ui/Markdown.h"
@@ -20,6 +23,7 @@
 #include "ui/design/TypeSystem.h"
 
 #include <QAbstractButton>
+#include <QBuffer>
 #include <QAction>
 #include <QApplication>
 #include <QCheckBox>
@@ -74,7 +78,7 @@ QList<ReminderPopup *> visibleReminders()
 // Capture only the synthetic widgets, not the Windows desktop or other apps.
 bool captureNative(QWidget *owner, const QString &name, QWidget *popup = nullptr)
 {
-    const QString dir = qEnvironmentVariable("KYLINLIST_SCREENSHOT_DIR");
+    const QString dir = kl::envString("KYLINMEMO_SCREENSHOT_DIR");
     if (dir.isEmpty() || QApplication::platformName() != QLatin1String("windows")) return true;
     const QRect surface(owner->mapToGlobal(QPoint()), owner->size());
     const QRect floating = popup ? QRect(popup->mapToGlobal(QPoint()), popup->size()) : QRect();
@@ -116,7 +120,7 @@ QList<TodayWidget *> topLevelTodayWidgets()
     return widgets;
 }
 
-QAction *trayDesktopWidgetAction(KylinListApp &app)
+QAction *trayDesktopWidgetAction(KylinMemoApp &app)
 {
     auto *tray = app.findChild<TrayController *>();
     if (!tray) return nullptr;
@@ -129,7 +133,7 @@ QAction *trayDesktopWidgetAction(KylinListApp &app)
 }
 
 // 托盘右键菜单的真正入口：QSystemTrayIcon::setContextMenu() 挂载的菜单。
-QMenu *trayContextMenu(KylinListApp &app)
+QMenu *trayContextMenu(KylinMemoApp &app)
 {
     auto *tray = app.findChild<TrayController *>();
     auto *icon = tray ? tray->findChild<QSystemTrayIcon *>() : nullptr;
@@ -168,7 +172,7 @@ QRect inkBox(const QImage &image, const QRect &band, const QColor &background)
     QRect box;
     for (int y = top; y <= bottom; ++y) {
         for (int x = left; x <= right; ++x) {
-            const QColor color = image.pixelColor(x, y);
+            const QColor color = kl::pixelColor(image, x, y);
             if (color.alpha() < 255 || qAbs(color.lightness() - backgroundLightness) <= 40) continue;
             const QRect pixel(qFloor(x / dpr), qFloor(y / dpr), 1, 1);
             box = box.isNull() ? pixel : box.united(pixel);
@@ -188,7 +192,7 @@ QRect colorBox(const QImage &image, const QRect &band, const QColor &color)
     QRect box;
     for (int y = top; y <= bottom; ++y) {
         for (int x = left; x <= right; ++x) {
-            if (image.pixelColor(x, y) != color) continue;
+            if (kl::pixelColor(image, x, y) != color) continue;
             const QRect pixel(qFloor(x / dpr), qFloor(y / dpr), 1, 1);
             box = box.isNull() ? pixel : box.united(pixel);
         }
@@ -199,7 +203,7 @@ QRect colorBox(const QImage &image, const QRect &band, const QColor &color)
 QColor pixelAt(const QImage &image, const QPoint &logical)
 {
     const qreal dpr = image.devicePixelRatio();
-    return image.pixelColor(qRound(logical.x() * dpr), qRound(logical.y() * dpr));
+    return kl::pixelColor(image, qRound(logical.x() * dpr), qRound(logical.y() * dpr));
 }
 } // namespace
 
@@ -211,12 +215,12 @@ private slots:
     {
         QTemporaryDir dir;
         QVERIFY(dir.isValid());
-        QVERIFY(qputenv("KYLINLIST_DATA_DIR", dir.path().toUtf8()));
-        QVERIFY(databasePath() == dir.filePath("kylinlist.db"));
-        QSettings::setPath(QSettings::IniFormat, QSettings::UserScope, dir.filePath("settings"));
-        QSettings::setPath(QSettings::IniFormat, QSettings::SystemScope, dir.filePath("system"));
+        QVERIFY(qputenv("KYLINMEMO_DATA_DIR", dir.path().toUtf8()));
+        QVERIFY(databasePath() == QDir(dir.path()).filePath("kylinmemo.db"));
+        QSettings::setPath(QSettings::IniFormat, QSettings::UserScope, QDir(dir.path()).filePath("settings"));
+        QSettings::setPath(QSettings::IniFormat, QSettings::SystemScope, QDir(dir.path()).filePath("system"));
         {
-            QSettings theme(QSettings::IniFormat, QSettings::UserScope, QStringLiteral("kylinlist"), QStringLiteral("kylinlist"));
+            QSettings theme(QSettings::IniFormat, QSettings::UserScope, QStringLiteral("kylinmemo"), QStringLiteral("kylinmemo"));
             theme.setValue(QStringLiteral("appearance/theme"), QStringLiteral("light"));
         }
         ThemeManager::instance().applyBootstrap(*qApp);
@@ -225,10 +229,10 @@ private slots:
         qApp->setQuitOnLastWindowClosed(false);
 
         {
-        KylinListApp app;
+        KylinMemoApp app;
         QString error;
         QVERIFY2(app.init(&error, true, true), qPrintable(error));
-        QVERIFY(Database::instance().path() == dir.filePath("kylinlist.db"));
+        QVERIFY(Database::instance().path() == QDir(dir.path()).filePath("kylinmemo.db"));
         auto *server = app.findChild<LocalWebServer *>();
         auto *notes = app.findChild<NoteManager *>();
         auto *scheduler = app.findChild<ReminderScheduler *>();
@@ -249,8 +253,11 @@ private slots:
             QUrl url = QUrl::fromEncoded(origin);
             url.setPath(path);
             QNetworkRequest req(url);
+#if QT_VERSION >= QT_VERSION_CHECK(5, 9, 0)
             req.setAttribute(QNetworkRequest::RedirectPolicyAttribute, QNetworkRequest::ManualRedirectPolicy);
+#endif
             req.setRawHeader("Authorization", "Bearer " + token);
+            QBuffer bodyBuffer;
             QNetworkReply *reply;
             if (method == "GET") {
                 reply = http.get(req);
@@ -259,7 +266,11 @@ private slots:
                 req.setHeader(QNetworkRequest::ContentTypeHeader, QStringLiteral("application/json"));
                 const auto data = QJsonDocument(body).toJson(QJsonDocument::Compact);
                 if (method == "PATCH") {
-                    reply = http.sendCustomRequest(req, method, data);
+                    // Qt 5.5 only has the QIODevice* overload; keep the buffer
+                    // alive until the synchronous wait below has finished.
+                    bodyBuffer.setData(data);
+                    bodyBuffer.open(QIODevice::ReadOnly);
+                    reply = http.sendCustomRequest(req, method, &bodyBuffer);
                 } else {
                     reply = method == "POST" ? http.post(req, data) : http.put(req, data);
                 }
@@ -281,8 +292,20 @@ private slots:
         const auto preferences = isolatedSettings.body.value("settings").toObject();
         QVERIFY(!preferences.value("autostart").toBool(true));
         QVERIFY(!preferences.value("autostartWritable").toBool(true));
+        QCOMPARE(preferences.value("avatarChoice").toString(), QStringLiteral("custom"));
         QCOMPARE(request("PUT", QStringLiteral("/api/v1/settings"), {{"autostart", true}}).status, 409);
         QCOMPARE(request("PUT", QStringLiteral("/api/v1/settings"), {{"autostart", 1}}).status, 400);
+        for (const auto &invalidAvatar : {QJsonObject{{"avatarChoice", 1}}, QJsonObject{{"avatarChoice", "red"}},
+                                          QJsonObject{{"avatarChoice", "CUSTOM"}},
+                                          QJsonObject{{"avatarChoice", "white"}, {"extra", 1}}}) {
+            QCOMPARE(request("PUT", QStringLiteral("/api/v1/settings"), invalidAvatar).status, 400);
+            QCOMPARE(Settings::instance().avatarChoice(), QStringLiteral("custom"));
+        }
+        QVERIFY(!Settings::instance().setAvatarChoice(QStringLiteral("red")));
+        const auto chosenAvatar = request("PUT", QStringLiteral("/api/v1/settings"), {{"avatarChoice", "white"}});
+        QCOMPARE(chosenAvatar.status, 200);
+        QCOMPARE(chosenAvatar.body.value("settings").toObject().value("avatarChoice").toString(), QStringLiteral("white"));
+        QCOMPARE(Settings::instance().avatarChoice(), QStringLiteral("white"));
         const auto display = request("PUT", QStringLiteral("/api/v1/settings"),
             {{"showCompleted", true}, {"showDetails", true}, {"sidebarHidden", true}, {"calendarWeeks", 6}});
         QCOMPARE(display.status, 200);
@@ -571,7 +594,7 @@ private slots:
             DatePickerPopup schedulePopup(nullptr, DatePickerPopup::Mode::Schedule);
             QVERIFY(schedulePopup.scheduleMode());
             schedulePopup.setScheduleSingleAllDay(QDate(2032, 2, 28));
-            QScreen *screen = QGuiApplication::screenAt(QPoint(140, 15));
+            QScreen *screen = kl::screenAt(QPoint(140, 15));
             if (!screen) screen = QGuiApplication::primaryScreen();
             QVERIFY(screen);
             const QRect area = screen->availableGeometry();
@@ -654,7 +677,7 @@ private slots:
                     &schedulePopup,
                     QPoint(mainScroll->viewport()->width() / 2,
                            mainScroll->viewport()->height() - 16));
-                const QColor blankColor = rendered.pixelColor(blankPoint);
+                const QColor blankColor = kl::pixelColor(rendered, blankPoint);
                 QVERIFY2(blankColor.red() >= 250 && blankColor.green() >= 250
                              && blankColor.blue() >= 250,
                          qPrintable(QStringLiteral("scroll content background %1,%2,%3")
@@ -1084,9 +1107,9 @@ private slots:
         // task ID and revision survived. A failed restore keeps the session.
         auto *store = app.findChild<TaskStore *>();
         QVERIFY(store);
-        const auto backup = dir.filePath("snapshot.klb");
+        const auto backup = QDir(dir.path()).filePath("snapshot.klb");
         QVERIFY(store->exportBackup(backup));
-        QVERIFY(!app.importBackup(dir.filePath("missing.klb")));
+        QVERIFY(!app.importBackup(QDir(dir.path()).filePath("missing.klb")));
         QCOMPARE(request("GET", tasks, {}).status, 200);
         QVERIFY(app.importBackup(backup));
         QCOMPARE(request("POST", tasks, {{"title", "stale"}}).status, 401);
@@ -1116,7 +1139,7 @@ private slots:
                 QStringLiteral("打开待办面板"), QStringLiteral("新建任务"), QStringLiteral("新建桌面便签"),
                 QStringLiteral("显示桌面便签"), QStringLiteral("隐藏桌面便签"), QStringLiteral("桌面小组件"),
                 QStringLiteral("使用统计…"), QStringLiteral("导出备份…"), QStringLiteral("覆盖恢复…"),
-                QStringLiteral("检查更新…"), QStringLiteral("退出")};
+                QStringLiteral("检查更新…"), QStringLiteral("托盘图标"), QStringLiteral("退出")};
             QCOMPARE(texts, expectedTexts);
             QCOMPARE(separators.size(), 3);
             // 每个命令都有可解析的内置图标；原生 QAction 图标留空，图标由菜单自绘到固定图标列。
@@ -1274,6 +1297,65 @@ private slots:
             closeMenu();
         }
 
+        // 原生托盘黑白单色图标子菜单：立即 setIcon、持久化稳定 ID、键盘可达，
+        // 且窗口图标 TrayController::trayIcon() 与白标优先级不受影响。
+        {
+            QMenu *menu = trayContextMenu(app);
+            QVERIFY(menu);
+            auto *trayObj = app.findChild<TrayController *>();
+            auto *icon = trayObj ? trayObj->findChild<QSystemTrayIcon *>() : nullptr;
+            QVERIFY(icon);
+            auto *trayIconMenu = menu->findChild<QMenu *>(QStringLiteral("TrayIconMenu"));
+            QVERIFY(trayIconMenu);
+            auto *defAction = trayIconMenu->findChild<QAction *>(QStringLiteral("TrayIconDefault"));
+            auto *blackAction = trayIconMenu->findChild<QAction *>(QStringLiteral("TrayIconBlack"));
+            auto *whiteAction = trayIconMenu->findChild<QAction *>(QStringLiteral("TrayIconWhite"));
+            QVERIFY(defAction && blackAction && whiteAction);
+            QVERIFY(defAction->isCheckable() && blackAction->isCheckable() && whiteAction->isCheckable());
+            QCOMPARE(TrayIconPreference::variant(), TrayIconPreference::Variant::Default);
+            QVERIFY(defAction->isChecked());
+
+            const QIcon windowIconBefore = TrayController::trayIcon();
+            const qint64 windowKeyBefore = windowIconBefore.cacheKey();
+
+            blackAction->trigger();
+            QCOMPARE(TrayIconPreference::variant(), TrayIconPreference::Variant::Black);
+            QVERIFY(blackAction->isChecked() && !whiteAction->isChecked() && !defAction->isChecked());
+            QVERIFY(!icon->icon().isNull());
+            const qint64 blackKey = icon->icon().cacheKey();
+            QCOMPARE(blackKey,
+                     TrayIconPreference::iconForVariant(TrayIconPreference::Variant::Black).cacheKey());
+            QCOMPARE(TrayController::trayIcon().cacheKey(), windowKeyBefore);
+            QVERIFY(blackKey != windowKeyBefore);
+
+            whiteAction->trigger();
+            QCOMPARE(TrayIconPreference::variant(), TrayIconPreference::Variant::White);
+            QVERIFY(whiteAction->isChecked() && !blackAction->isChecked());
+            const qint64 whiteKey = icon->icon().cacheKey();
+            QCOMPARE(whiteKey,
+                     TrayIconPreference::iconForVariant(TrayIconPreference::Variant::White).cacheKey());
+            QVERIFY(whiteKey != blackKey);
+            QVERIFY(whiteKey != windowKeyBefore);
+
+            defAction->trigger();
+            QCOMPARE(TrayIconPreference::variant(), TrayIconPreference::Variant::Default);
+            QCOMPARE(icon->icon().cacheKey(), windowKeyBefore);
+
+            // 键盘：方向键从默认项移到黑色项，回车触发即改托盘图标。
+            trayIconMenu->popup(QPoint(80, 80));
+            QTRY_VERIFY(trayIconMenu->isVisible());
+            trayIconMenu->setActiveAction(defAction);
+            QTest::keyClick(trayIconMenu, Qt::Key_Down);
+            QCOMPARE(trayIconMenu->activeAction(), blackAction);
+            QTest::keyClick(trayIconMenu, Qt::Key_Return);
+            QCOMPARE(TrayIconPreference::variant(), TrayIconPreference::Variant::Black);
+            QCOMPARE(icon->icon().cacheKey(), blackKey);
+            trayIconMenu->close();
+            defAction->trigger();
+            QCOMPARE(TrayIconPreference::variant(), TrayIconPreference::Variant::Default);
+            QCOMPARE(icon->icon().cacheKey(), windowKeyBefore);
+        }
+
         // 托盘入口改名为「桌面小组件」，重复打开复用单例并记住最近展示状态。
         QAction *widgetEntry = trayDesktopWidgetAction(app);
         QVERIFY(widgetEntry);
@@ -1346,7 +1428,7 @@ private slots:
         focusSentinel.activateWindow();
         QCoreApplication::processEvents();
         {
-            KylinListApp app;
+            KylinMemoApp app;
             QString error;
             QVERIFY2(app.init(&error, true, true), qPrintable(error));
             QCOMPARE(topLevelTodayWidgets().size(), 1);
@@ -1410,7 +1492,7 @@ private slots:
         }
         QVERIFY(!Settings::instance().desktopWidgetOpen());
         {
-            KylinListApp app;
+            KylinMemoApp app;
             QString error;
             QVERIFY2(app.init(&error, true, true), qPrintable(error));
             QCOMPARE(topLevelTodayWidgets().size(), 0);

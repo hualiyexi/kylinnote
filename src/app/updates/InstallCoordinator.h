@@ -1,5 +1,5 @@
-#ifndef KYLINLIST_INSTALL_COORDINATOR_H
-#define KYLINLIST_INSTALL_COORDINATOR_H
+#ifndef KYLINMEMO_INSTALL_COORDINATOR_H
+#define KYLINMEMO_INSTALL_COORDINATOR_H
 
 #include <QHash>
 #include <QJsonObject>
@@ -149,4 +149,4 @@ private:
 } // namespace updates
 } // namespace kl
 
-#endif // KYLINLIST_INSTALL_COORDINATOR_H
+#endif // KYLINMEMO_INSTALL_COORDINATOR_H

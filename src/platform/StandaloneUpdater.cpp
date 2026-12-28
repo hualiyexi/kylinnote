@@ -1,3 +1,4 @@
+#include "QtCompat.h"
 #include "StandaloneUpdater.h"
 
 #include <QCoreApplication>
@@ -61,14 +62,14 @@ QString cleanMessageText(const QString &raw, int maxChars = 360)
 QString relaunchPathFor(const UpdateJob &job)
 {
     if (job.kind == QStringLiteral("user-bundle"))
-        return QDir(job.installDir).filePath(QStringLiteral("current/bin/kylinlist"));
-    return QDir(job.installDir).filePath(QStringLiteral("kylinlist.exe"));
+        return QDir(job.installDir).filePath(QStringLiteral("current/bin/kylinmemo"));
+    return QDir(job.installDir).filePath(QStringLiteral("kylinmemo.exe"));
 }
 
 QString installInfoPathFor(const UpdateJob &job)
 {
     if (job.kind == QStringLiteral("user-bundle"))
-        return QDir(job.installDir).filePath(QStringLiteral("current/share/kylinlist/install-info.json"));
+        return QDir(job.installDir).filePath(QStringLiteral("current/share/kylinmemo/install-info.json"));
     return QDir(job.installDir).filePath(QStringLiteral("install-info.json"));
 }
 
@@ -90,7 +91,7 @@ bool verifyInstalledInfo(const QString &path, const UpdateJob &job, QString *err
         return false;
     }
     const QJsonObject obj = doc.object();
-    if (obj.value(QStringLiteral("product")).toString() != QStringLiteral("kylinlist")
+    if (obj.value(QStringLiteral("product")).toString() != QStringLiteral("kylinmemo")
         || obj.value(QStringLiteral("platform")).toString() != job.platform
         || obj.value(QStringLiteral("variant")).toString() != job.variant
         || obj.value(QStringLiteral("arch")).toString() != job.arch
@@ -115,8 +116,8 @@ bool relaunchApp(const UpdateJob &job)
         "LD_LIBRARY_PATH", "LD_PRELOAD", "LD_AUDIT",
         "QT_PLUGIN_PATH", "QT_QPA_PLATFORM_PLUGIN_PATH", "QT_QPA_PLATFORM",
         "QML2_IMPORT_PATH", "BASH_ENV", "ENV", "TAR_OPTIONS",
-        "KYLINLIST_DATA_DIR", "KYLINLIST_UPDATE_INSTALL_INFO_PATH",
-        "KYLINLIST_UPDATE_FAKE_INSTALLER", "KYLINLIST_UPDATE_HELPER_PATH"
+        "KYLINMEMO_DATA_DIR", "KYLINMEMO_UPDATE_INSTALL_INFO_PATH",
+        "KYLINMEMO_UPDATE_FAKE_INSTALLER", "KYLINMEMO_UPDATE_HELPER_PATH"
     };
     for (const char *key : keys) {
         args << QStringLiteral("-u") << QString::fromLatin1(key);
@@ -143,7 +144,7 @@ int runLinuxUserBundle(const UpdateJob &job, QString *stage, QString *message)
         *message = QStringLiteral("无法创建用户安装暂存父目录");
         return 11;
     }
-    QTemporaryDir extractTemp(QDir(parentOpt).filePath(QStringLiteral(".kylinlist-helper-extract-XXXXXX")));
+    QTemporaryDir extractTemp(QDir(parentOpt).filePath(QStringLiteral(".kylinmemo-helper-extract-XXXXXX")));
     if (!extractTemp.isValid()) {
         *stage = QStringLiteral("stage-dir");
         *message = QStringLiteral("无法在用户目录创建安装解包暂存目录");
@@ -180,7 +181,7 @@ int runLinuxUserBundle(const UpdateJob &job, QString *stage, QString *message)
         return 14;
     }
 
-    const QString topDir = QStringLiteral("kylinlist_%1_%2_user-bundle")
+    const QString topDir = QStringLiteral("kylinmemo_%1_%2_user-bundle")
                               .arg(job.targetVersion, job.arch);
     const QString payloadDir = QDir(extractTemp.path()).filePath(topDir);
     const QFileInfo payloadInfo(payloadDir);
@@ -195,8 +196,8 @@ int runLinuxUserBundle(const UpdateJob &job, QString *stage, QString *message)
         "set -eu\n"
         "source \"$1/bin/payload.sh\"\n"
         "check_payload \"$1\"\n"
-        "identity \"$2\" \"$3\" user-bundle | cmp -s - \"$1/share/kylinlist/install-info.json\"\n"
-        "[[ -f \"$1/lib/kylinlist/kylinlist-updater\" && -x \"$1/lib/kylinlist/kylinlist-updater\" ]]\n");
+        "identity \"$2\" \"$3\" user-bundle | cmp -s - \"$1/share/kylinmemo/install-info.json\"\n"
+        "[[ -f \"$1/lib/kylinmemo/kylinmemo-updater\" && -x \"$1/lib/kylinmemo/kylinmemo-updater\" ]]\n");
     const ChildRunResult check = runChildProcess(
         QStringLiteral("/bin/bash"),
         {QStringLiteral("-p"), QStringLiteral("-c"), checkScript,
@@ -219,7 +220,7 @@ int runLinuxUserBundle(const UpdateJob &job, QString *stage, QString *message)
     }
 
     // 3) 复用包内 transaction.sh（内部再做暂存复制、35s 隔离启动自检与 current 原子切换）。
-    const QString transactionScript = QDir(payloadDir).filePath(QStringLiteral("bin/kylinlist-setup.sh"));
+    const QString transactionScript = QDir(payloadDir).filePath(QStringLiteral("bin/kylinmemo-setup.sh"));
     const ChildRunResult tx = runChildProcess(
         QStringLiteral("/bin/bash"), {QStringLiteral("-p"), transactionScript, QStringLiteral("install")},
         cleanEnv, QDir::homePath(), job.installTimeoutMs,
@@ -542,10 +543,10 @@ int runStandaloneUpdaterJob(const QString &jobFilePath)
     }
 
     // 测试钩子：仅显式设置环境变量时执行假安装脚本（验证等待/锁/结果/重启流程，不动真实系统）。
-    const QString fakeInstaller = qEnvironmentVariable("KYLINLIST_UPDATE_FAKE_INSTALLER");
+    const QString fakeInstaller = kl::envString("KYLINMEMO_UPDATE_FAKE_INSTALLER");
     if (!fakeInstaller.isEmpty()) {
         QProcessEnvironment env = QProcessEnvironment::systemEnvironment();
-        env.remove(QStringLiteral("KYLINLIST_UPDATE_FAKE_INSTALLER"));
+        env.remove(QStringLiteral("KYLINMEMO_UPDATE_FAKE_INSTALLER"));
         QString program;
         QStringList args;
 #ifdef Q_OS_WIN

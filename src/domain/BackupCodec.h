@@ -1,5 +1,5 @@
-#ifndef KYLINLIST_BACKUPCODEC_H
-#define KYLINLIST_BACKUPCODEC_H
+#ifndef KYLINMEMO_BACKUPCODEC_H
+#define KYLINMEMO_BACKUPCODEC_H
 
 #include "../db/TaskRepository.h"
 #include "AttachmentCodec.h"
@@ -21,7 +21,7 @@ namespace backupcodec {
 const int kVersion = 6;
 const int kMinimumVersion = 2;
 const qint64 kMaximumRevision = 9007199254740991LL;
-inline QString formatName() { return QStringLiteral("KylinList.Entities"); }
+inline QString formatName() { return QStringLiteral("KylinMemo.Entities"); }
 inline bool readFolderIcon(const QJsonObject &object, QString *icon, QString *error)
 {
     icon->clear();
@@ -287,7 +287,7 @@ inline bool fromJson(const QJsonObject &root, EntitySnapshot *out, QVector<Entit
     if (root.value(QStringLiteral("format")).toString() != formatName()
         || !entitycodec::readInteger(root.value(QStringLiteral("version")), kMinimumVersion, kVersion, &version)
         || !entitycodec::validTimeZone(defaultTimezone))
-        return entitycodec::fail(error, QStringLiteral("不是受支持的 KylinList.Entities v2/v3/v4/v5/v6 备份；旧格式不迁移"));
+        return entitycodec::fail(error, QStringLiteral("不是受支持的 KylinMemo.Entities v2/v3/v4/v5/v6 备份；旧格式不迁移"));
     const char *const arrays[] = {"folders","lists","sections","recurrenceSeries","entities","recurrenceLinks",
         "attachments","events","checklistItems","tags","entityTags","reminders","viewDefs"};
     for (const char *key : arrays) if (!root.value(QLatin1String(key)).isArray())
@@ -538,4 +538,4 @@ inline bool fromJson(const QJsonObject &root, EntitySnapshot *out, QVector<Entit
 } // namespace backupcodec
 } // namespace kl
 
-#endif // KYLINLIST_BACKUPCODEC_H
+#endif // KYLINMEMO_BACKUPCODEC_H

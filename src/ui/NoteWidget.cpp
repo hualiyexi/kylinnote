@@ -1,3 +1,4 @@
+#include "UiCompat.h"
 #include "NoteWidget.h"
 
 #include <QAbstractButton>
@@ -576,7 +577,7 @@ void NoteWidget::updateScheduleElision() {
                           m_schedule->iconSize().width() + 4;
     const int available = m_schedule->width() - 8 - iconWidth;
     QString display = m_scheduleCompactSummary;
-    if (available > 0 && m_schedule->fontMetrics().horizontalAdvance(display) > available)
+    if (available > 0 && kl::textWidth(m_schedule->fontMetrics(), display) > available)
         display = m_schedule->fontMetrics().elidedText(display, Qt::ElideRight, qMax(0, available));
     if (m_schedule->text() != display)
         m_schedule->setText(display);
@@ -1285,7 +1286,7 @@ void NoteWidget::showColorMenu() {
         const QPoint right = anchor->mapToGlobal(QPoint(anchor->width(), anchor->height() + 4));
         pos.setX(right.x() - width);
     }
-    if (QScreen* screen = QGuiApplication::screenAt(pos)) {
+    if (QScreen* screen = kl::screenAt(pos)) {
         const QRect available = screen->availableGeometry();
         pos.setX(qBound(available.left(), pos.x(),
                         qMax(available.left(), available.right() - width + 1)));
@@ -1357,7 +1358,7 @@ void NoteWidget::showMoreMenu() {
     QPoint pos = m_moreButton->mapToGlobal(QPoint(0, m_moreButton->height() + 4));
     const int width = m_moreMenu->sizeHint().width();
     pos.setX(pos.x() + m_moreButton->width() - width);
-    if (QScreen* screen = QGuiApplication::screenAt(pos)) {
+    if (QScreen* screen = kl::screenAt(pos)) {
         const QRect available = screen->availableGeometry();
         pos.setX(qBound(available.left(), pos.x(),
                         qMax(available.left(), available.right() - width + 1)));

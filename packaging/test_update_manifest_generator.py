@@ -48,13 +48,13 @@ class ParseProjectVersionTest(unittest.TestCase):
     CMAKE_SAMPLE = (
         "cmake_minimum_required(VERSION 3.16)\n"
         "\n"
-        "project(kylinlist\n"
+        "project(kylinmemo\n"
         "        VERSION 1.2.0\n"
-        '        DESCRIPTION "KylinList local tasks"\n'
+        '        DESCRIPTION "KylinMemo local tasks"\n'
         "        LANGUAGES C CXX)\n"
         "\n"
         "if(WIN32)\n"
-        "  set(KYLINLIST_TEST_ENV \"QT_QPA_PLATFORM=offscreen\")\n"
+        "  set(KYLINMEMO_TEST_ENV \"QT_QPA_PLATFORM=offscreen\")\n"
         "endif()\n"
     )
 
@@ -68,35 +68,41 @@ class ParseProjectVersionTest(unittest.TestCase):
 
     def test_rejects_non_strict_project_version(self):
         for version in ("1.02.0", "1.2", "1.2.3-rc1"):
-            text = "project(kylinlist\n        VERSION {0}\n)\n".format(version)
+            text = "project(kylinmemo\n        VERSION {0}\n)\n".format(version)
             self.assertIsNone(generator.parse_project_version(text), version)
 
     def test_missing_version(self):
-        self.assertIsNone(generator.parse_project_version("project(kylinlist)\n"))
+        self.assertIsNone(generator.parse_project_version("project(kylinmemo)\n"))
 
 
 class NamingTest(unittest.TestCase):
     def test_linux_deb_filenames(self):
         self.assertEqual(
             generator.linux_deb_filename("1.2.0", "arm64", ""),
-            "kylinlist_1.2.0_arm64.deb")
+            "kylinmemo_1.2.0_arm64.deb")
         self.assertEqual(
-            generator.linux_deb_filename("1.2.0", "amd64", "_bundle"),
-            "kylinlist_1.2.0_amd64_bundle.deb")
+            generator.linux_deb_filename("1.2.0", "amd64", ""),
+            "kylinmemo_1.2.0_amd64.deb")
+
+    def test_linux_layout_has_only_system_qt_arches(self):
+        self.assertEqual(generator.LINUX_LAYOUT, (
+            ("arm64", "system-qt", ""),
+            ("amd64", "system-qt", ""),
+        ))
 
     def test_user_bundle_filenames(self):
         self.assertEqual(
             generator.user_bundle_filename("1.2.0", "arm64"),
-            "kylinlist_1.2.0_arm64_user-bundle.tar.gz")
+            "kylinmemo_1.2.0_arm64_user-bundle.tar.gz")
         self.assertEqual(
             generator.user_bundle_filename("1.2.0", "amd64"),
-            "kylinlist_1.2.0_amd64_user-bundle.tar.gz")
+            "kylinmemo_1.2.0_amd64_user-bundle.tar.gz")
 
     def test_windows_expected_files(self):
         self.assertEqual(
             generator.windows_expected_files("1.2.0"),
-            {"setup": "KylinList-1.2.0-Windows-x64-Setup.exe",
-             "portable": "KylinList-1.2.0-Windows-x64.zip"})
+            {"setup": "KylinMemo-1.2.0-Windows-x64-Setup.exe",
+             "portable": "KylinMemo-1.2.0-Windows-x64.zip"})
 
     def test_target_directory(self):
         self.assertEqual(
@@ -109,19 +115,26 @@ class NamingTest(unittest.TestCase):
     def test_artifact_relative_path(self):
         self.assertEqual(
             generator.artifact_relative_path(
-                "1.2.0", "linux", "arm64", "system-qt", "kylinlist_1.2.0_arm64.deb"),
-            "files/1.2.0/linux-arm64-system-qt/kylinlist_1.2.0_arm64.deb")
+                "1.2.0", "linux", "arm64", "system-qt", "kylinmemo_1.2.0_arm64.deb"),
+            "files/1.2.0/linux-arm64-system-qt/kylinmemo_1.2.0_arm64.deb")
 
     def test_expected_dist_names_full_and_partial(self):
         full = generator.expected_dist_names("1.2.0", True)
-        self.assertEqual(len(full), 9)
+        self.assertEqual(len(full), 7)
         self.assertIn(generator.WINDOWS_SIDECAR_NAME, full)
-        self.assertIn("KylinList-1.2.0-Windows-x64-Setup.exe", full)
+        self.assertIn("KylinMemo-1.2.0-Windows-x64-Setup.exe", full)
+        self.assertIn("KylinMemo-1.2.0-Windows-x64.zip", full)
+        self.assertIn("kylinmemo_1.2.0_arm64.deb", full)
+        self.assertIn("kylinmemo_1.2.0_amd64.deb", full)
+        self.assertFalse(any("_bundle.deb" in name for name in full))
         for arch in ("arm64", "amd64"):
             name = generator.user_bundle_filename("1.2.0", arch)
             self.assertIn(name, full)
         partial = generator.expected_dist_names("1.2.0", False)
-        self.assertEqual(len(partial), 4)
+        self.assertEqual(partial, [
+            "kylinmemo_1.2.0_arm64.deb",
+            "kylinmemo_1.2.0_amd64.deb",
+        ])
         self.assertTrue(all(name.endswith(".deb") for name in partial))
 
 
@@ -129,7 +142,7 @@ class HashAndSizeTest(unittest.TestCase):
     def test_known_content(self):
         with tempfile.TemporaryDirectory() as raw:
             path = Path(raw) / "artifact.bin"
-            payload = b"KylinList update artifact bytes"
+            payload = b"KylinMemo update artifact bytes"
             path.write_bytes(payload)
             sha256, size = generator.file_sha256_and_size(path)
             self.assertEqual(sha256, hashlib.sha256(payload).hexdigest())
@@ -165,7 +178,7 @@ class TimestampAndManifestTest(unittest.TestCase):
         entry = {
             "platform": "linux", "arch": "arm64", "variant": "system-qt",
             "packageVersion": "1.2.0",
-            "path": "files/1.2.0/linux-arm64-system-qt/kylinlist_1.2.0_arm64.deb",
+            "path": "files/1.2.0/linux-arm64-system-qt/kylinmemo_1.2.0_arm64.deb",
             "size": 591548, "sha256": "a" * 64,
         }
         manifest = generator.build_manifest(
@@ -193,14 +206,14 @@ class TimestampAndManifestTest(unittest.TestCase):
         entry = {
             "platform": "linux", "arch": "arm64", "variant": "system-qt",
             "packageVersion": "1.2.0",
-            "path": "files/1.2.0/linux-arm64-system-qt/kylinlist_1.2.0_arm64.deb",
+            "path": "files/1.2.0/linux-arm64-system-qt/kylinmemo_1.2.0_arm64.deb",
             "size": 591548, "sha256": "a" * 64,
         }
         bundle = {
             "platform": "linux", "arch": "arm64", "variant": "user-bundle",
             "packageVersion": "1.2.0",
             "path": "files/1.2.0/linux-arm64-user-bundle/"
-                    "kylinlist_1.2.0_arm64_user-bundle.tar.gz",
+                    "kylinmemo_1.2.0_arm64_user-bundle.tar.gz",
             "size": 4096, "sha256": "b" * 64,
         }
         manifest = generator.build_manifest(
@@ -218,7 +231,7 @@ class TimestampAndManifestTest(unittest.TestCase):
         self.assertNotIn("userBundles", no_bundles)
 
     def test_default_notes(self):
-        self.assertEqual(generator.load_notes(None, "1.2.0"), "KylinList 1.2.0。")
+        self.assertEqual(generator.load_notes(None, "1.2.0"), "KylinMemo 1.2.0。")
 
     def test_notes_file_overrides(self):
         with tempfile.TemporaryDirectory() as raw:
@@ -239,10 +252,10 @@ class CiEnvironmentTest(unittest.TestCase):
     def ci_env(**overrides):
         env = {
             "GITHUB_ACTIONS": "true",
-            "GITHUB_REPOSITORY": "hualiyexi/kylinnote",
+            "GITHUB_REPOSITORY": "example/kylinmemo",
             "GITHUB_WORKFLOW": "Build and package",
             "GITHUB_WORKFLOW_REF":
-                "hualiyexi/kylinnote/.github/workflows/build.yml@refs/tags/v1.2.0",
+                "example/kylinmemo/.github/workflows/build.yml@refs/tags/v1.2.0",
             "GITHUB_RUN_ID": "43470023611",
             "GITHUB_REF": "refs/tags/v1.2.0",
             "GITHUB_EVENT_NAME": "push",
@@ -262,11 +275,11 @@ class CiEnvironmentTest(unittest.TestCase):
         info = generator.build_ci_info(self.ci_env())
         self.assertEqual(list(info), list(generator.CI_INFO_FIELDS))
         self.assertEqual(info, {
-            "repository": "hualiyexi/kylinnote",
+            "repository": "example/kylinmemo",
             "workflow": "Build and package",
             "workflowPath": ".github/workflows/build.yml",
             "runId": "43470023611",
-            "runUrl": "https://github.com/hualiyexi/kylinnote/actions/runs/43470023611",
+            "runUrl": "https://github.com/example/kylinmemo/actions/runs/43470023611",
             "ref": "refs/tags/v1.2.0",
             "eventName": "push",
             "headSha": "0123456789abcdef0123456789abcdef01234567",
@@ -276,7 +289,7 @@ class CiEnvironmentTest(unittest.TestCase):
 
     def test_build_ci_info_decodes_percent_encoded_workflow_path(self):
         env = self.ci_env(
-            GITHUB_WORKFLOW_REF="hualiyexi/kylinnote/.github/workflows/"
+            GITHUB_WORKFLOW_REF="example/kylinmemo/.github/workflows/"
                                 "build%20and%20package.yml@refs/heads/main",
             GITHUB_WORKFLOW="build and package")
         self.assertEqual(
@@ -297,7 +310,7 @@ class CiEnvironmentTest(unittest.TestCase):
             generator.build_ci_info(env)
 
     def test_build_ci_info_rejects_bad_repository_shape(self):
-        for value in ("hualiyexi", "hualiyexi/kylinnote/fork", "hualiyexi /kylinnote"):
+        for value in ("example", "example/kylinmemo/fork", "example /kylinmemo"):
             with self.assertRaises(generator.UpdateError):
                 generator.build_ci_info(self.ci_env(GITHUB_REPOSITORY=value))
 
@@ -320,23 +333,23 @@ class CiEnvironmentTest(unittest.TestCase):
         with self.assertRaises(generator.UpdateError):
             generator.parse_workflow_path(
                 "someone/else/.github/workflows/build.yml@refs/heads/main",
-                "hualiyexi/kylinnote")
+                "example/kylinmemo")
 
     def test_parse_workflow_path_rejects_unsafe_paths(self):
         bad_refs = (
-            "hualiyexi/kylinnote/evil.yml@refs/heads/main",
-            "hualiyexi/kylinnote/.github/workflows/../../evil.yml@refs/heads/main",
-            "hualiyexi/kylinnote/.github/workflows/build.json@refs/heads/main",
-            "hualiyexi/kylinnote/.github/workflows/build.yml",
+            "example/kylinmemo/evil.yml@refs/heads/main",
+            "example/kylinmemo/.github/workflows/../../evil.yml@refs/heads/main",
+            "example/kylinmemo/.github/workflows/build.json@refs/heads/main",
+            "example/kylinmemo/.github/workflows/build.yml",
         )
         for workflow_ref in bad_refs:
             with self.assertRaises(generator.UpdateError, msg=workflow_ref):
-                generator.parse_workflow_path(workflow_ref, "hualiyexi/kylinnote")
+                generator.parse_workflow_path(workflow_ref, "example/kylinmemo")
 
     def test_ci_run_url_format(self):
         self.assertEqual(
-            generator.ci_run_url("hualiyexi/kylinnote", "43470023611"),
-            "https://github.com/hualiyexi/kylinnote/actions/runs/43470023611")
+            generator.ci_run_url("example/kylinmemo", "43470023611"),
+            "https://github.com/example/kylinmemo/actions/runs/43470023611")
 
     def test_ensure_git_sha_matches_ci_rules(self):
         ci_info = generator.build_ci_info(self.ci_env())
@@ -356,13 +369,13 @@ class DistFileCheckTest(unittest.TestCase):
     def test_require_dist_files_reports_all_missing(self):
         with tempfile.TemporaryDirectory() as raw:
             dist = Path(raw)
-            (dist / "kylinlist_1.2.0_arm64.deb").write_bytes(b"deb")
+            (dist / "kylinmemo_1.2.0_arm64.deb").write_bytes(b"deb")
             with self.assertRaises(generator.UpdateError) as caught:
                 generator.require_dist_files(dist, [
-                    "kylinlist_1.2.0_arm64.deb", "kylinlist_1.2.0_amd64.deb",
+                    "kylinmemo_1.2.0_arm64.deb", "kylinmemo_1.2.0_amd64.deb",
                     "windows-update-artifacts.json"])
             message = str(caught.exception)
-            self.assertIn("kylinlist_1.2.0_amd64.deb", message)
+            self.assertIn("kylinmemo_1.2.0_amd64.deb", message)
             self.assertIn("windows-update-artifacts.json", message)
 
     def test_passes_when_present(self):
@@ -396,20 +409,20 @@ class WriteReleaseTest(unittest.TestCase):
             sha256 = hashlib.sha256(payload).hexdigest()
             entry = {
                 "platform": "linux", "arch": "arm64", "variant": "system-qt",
-                "packageVersion": "1.2.0", "filename": "kylinlist_1.2.0_arm64.deb",
+                "packageVersion": "1.2.0", "filename": "kylinmemo_1.2.0_arm64.deb",
                 "sha256": sha256, "size": len(payload),
             }
             (dist / entry["filename"]).write_bytes(payload)
             output = base / "release"
             manifest, manifest_path = generator.write_release(
-                dist, output, "1.2.0", "b" * 40, "KylinList 1.2.0。", [entry], False)
+                dist, output, "1.2.0", "b" * 40, "KylinMemo 1.2.0。", [entry], False)
             self.assertEqual(
-                manifest_path, output / "updates" / "v1" / "stable" / "manifest.json")
+                manifest_path, output / "updates" / "v2" / "stable" / "manifest.json")
             copied = (output / "updates" / "files" / "1.2.0" /
-                      "linux-arm64-system-qt" / "kylinlist_1.2.0_arm64.deb")
+                      "linux-arm64-system-qt" / "kylinmemo_1.2.0_arm64.deb")
             self.assertTrue(copied.is_file())
             self.assertEqual(copied.read_bytes(), payload)
-            self.assertEqual(manifest["artifacts"][0]["path"], "files/1.2.0/linux-arm64-system-qt/kylinlist_1.2.0_arm64.deb")
+            self.assertEqual(manifest["artifacts"][0]["path"], "files/1.2.0/linux-arm64-system-qt/kylinmemo_1.2.0_arm64.deb")
             self.assertEqual(manifest["artifacts"][0]["sha256"], sha256)
             data = json.loads(manifest_path.read_text(encoding="utf-8"))
             self.assertEqual(data["schemaVersion"], 1)
@@ -423,7 +436,7 @@ class WriteReleaseTest(unittest.TestCase):
             self.assertIn("generatedAt", info)
             self.assertEqual(info["artifacts"], [{
                 "target": "linux-arm64-system-qt",
-                "file": "kylinlist_1.2.0_arm64.deb",
+                "file": "kylinmemo_1.2.0_arm64.deb",
                 "sha256": sha256,
                 "size": len(payload),
             }])
@@ -441,11 +454,11 @@ class WriteReleaseTest(unittest.TestCase):
             }
             head = "0123456789abcdef0123456789abcdef01234567"
             ci_info = {
-                "repository": "hualiyexi/kylinnote",
+                "repository": "example/kylinmemo",
                 "workflow": "Build and package",
                 "workflowPath": ".github/workflows/build.yml",
                 "runId": "43470023611",
-                "runUrl": "https://github.com/hualiyexi/kylinnote/actions/runs/43470023611",
+                "runUrl": "https://github.com/example/kylinmemo/actions/runs/43470023611",
                 "ref": "refs/tags/v1.2.0",
                 "eventName": "push",
                 "headSha": head,
@@ -476,13 +489,13 @@ class WriteReleaseTest(unittest.TestCase):
             bundle_payload = b"tar-gz-bytes"
             artifact = {
                 "platform": "linux", "arch": "arm64", "variant": "system-qt",
-                "packageVersion": "1.2.0", "filename": "kylinlist_1.2.0_arm64.deb",
+                "packageVersion": "1.2.0", "filename": "kylinmemo_1.2.0_arm64.deb",
                 "sha256": hashlib.sha256(payload).hexdigest(), "size": len(payload),
             }
             bundle = {
                 "platform": "linux", "arch": "arm64", "variant": "user-bundle",
                 "packageVersion": "1.2.0",
-                "filename": "kylinlist_1.2.0_arm64_user-bundle.tar.gz",
+                "filename": "kylinmemo_1.2.0_arm64_user-bundle.tar.gz",
                 "sha256": hashlib.sha256(bundle_payload).hexdigest(),
                 "size": len(bundle_payload),
             }
@@ -494,12 +507,12 @@ class WriteReleaseTest(unittest.TestCase):
             self.assertEqual(list(manifest["artifacts"][0]), [
                 "platform", "arch", "variant", "packageVersion", "path", "size", "sha256"])
             self.assertEqual(manifest["artifacts"][0]["path"],
-                             "files/1.2.0/linux-arm64-system-qt/kylinlist_1.2.0_arm64.deb")
+                             "files/1.2.0/linux-arm64-system-qt/kylinmemo_1.2.0_arm64.deb")
             self.assertEqual(manifest["userBundles"], [{
                 "platform": "linux", "arch": "arm64", "variant": "user-bundle",
                 "packageVersion": "1.2.0",
                 "path": "files/1.2.0/linux-arm64-user-bundle/"
-                        "kylinlist_1.2.0_arm64_user-bundle.tar.gz",
+                        "kylinmemo_1.2.0_arm64_user-bundle.tar.gz",
                 "size": len(bundle_payload),
                 "sha256": hashlib.sha256(bundle_payload).hexdigest(),
             }])
@@ -519,18 +532,18 @@ class WriteReleaseTest(unittest.TestCase):
 
 class InstallInfoValidationTest(unittest.TestCase):
     def test_valid_info_passes(self):
-        info = {"product": "kylinlist", "platform": "linux", "version": "1.2.0",
+        info = {"product": "kylinmemo", "platform": "linux", "version": "1.2.0",
                 "arch": "arm64", "variant": "system-qt"}
         generator.validate_install_info(info, "x.deb", "linux", "arm64", "system-qt", "1.2.0")
 
     def test_mismatched_field_rejected(self):
-        info = {"product": "kylinlist", "platform": "linux", "version": "1.1.0",
+        info = {"product": "kylinmemo", "platform": "linux", "version": "1.1.0",
                 "arch": "arm64", "variant": "system-qt"}
         with self.assertRaises(generator.UpdateError):
             generator.validate_install_info(info, "x.deb", "linux", "arm64", "system-qt", "1.2.0")
 
     def test_missing_field_rejected(self):
-        info = {"product": "kylinlist", "platform": "linux", "version": "1.2.0",
+        info = {"product": "kylinmemo", "platform": "linux", "version": "1.2.0",
                 "arch": "arm64"}
         with self.assertRaises(generator.UpdateError):
             generator.validate_install_info(info, "x.deb", "linux", "arm64", "system-qt", "1.2.0")
@@ -543,7 +556,7 @@ class InstallInfoValidationTest(unittest.TestCase):
 @unittest.skipUnless(shutil.which("dpkg-deb"), "dpkg-deb is not installed on this host")
 class DebInspectionTest(unittest.TestCase):
     def setUp(self):
-        self._raw = tempfile.mkdtemp(prefix="kylinlist-debtest-")
+        self._raw = tempfile.mkdtemp(prefix="kylinmemo-debtest-")
         self.base = Path(self._raw)
         self.work = self.base / "work"
         self.work.mkdir()
@@ -552,18 +565,18 @@ class DebInspectionTest(unittest.TestCase):
         shutil.rmtree(self._raw, ignore_errors=True)
 
     def build_deb(self, filename, *, version="1.2.0", arch="arm64",
-                  info_variant="system-qt", package="kylinlist"):
+                  info_variant="system-qt", package="kylinmemo"):
         pkg = self.base / (filename + ".pkg")
         debian = pkg / "DEBIAN"
         debian.mkdir(parents=True)
         (debian / "control").write_text(
             "Package: {0}\nVersion: {1}\nArchitecture: {2}\n"
-            "Maintainer: KylinList <kylinlist@localhost>\nDescription: test\n".format(
+            "Maintainer: KylinMemo <kylinmemo@localhost>\nDescription: test\n".format(
                 package, version, arch))
-        info_dir = pkg / "usr" / "share" / "kylinlist"
+        info_dir = pkg / "usr" / "share" / "kylinmemo"
         info_dir.mkdir(parents=True)
         (info_dir / "install-info.json").write_text(
-            '{{"product": "kylinlist", "platform": "linux", "version": "{0}", '
+            '{{"product": "kylinmemo", "platform": "linux", "version": "{0}", '
             '"arch": "{1}", "variant": "{2}"}}\n'.format(version, arch, info_variant))
         deb = self.base / filename
         subprocess.run(
@@ -572,7 +585,7 @@ class DebInspectionTest(unittest.TestCase):
         return deb
 
     def test_inspect_deb_accepts_consistent_package(self):
-        filename = "kylinlist_1.2.0_arm64.deb"
+        filename = "kylinmemo_1.2.0_arm64.deb"
         deb = self.build_deb(filename)
         entry = generator.inspect_deb(
             self.base, filename, "1.2.0", "arm64", "system-qt", self.work)
@@ -585,40 +598,40 @@ class DebInspectionTest(unittest.TestCase):
         self.assertEqual(entry["size"], deb.stat().st_size)
 
     def test_inspect_deb_rejects_variant_mismatch(self):
-        filename = "kylinlist_1.2.0_arm64_bundle.deb"
-        self.build_deb(filename, info_variant="system-qt")
+        filename = "kylinmemo_1.2.0_arm64.deb"
+        self.build_deb(filename, info_variant="bundled-qt")
         with self.assertRaises(generator.UpdateError):
             generator.inspect_deb(
-                self.base, filename, "1.2.0", "arm64", "bundled-qt", self.work)
+                self.base, filename, "1.2.0", "arm64", "system-qt", self.work)
 
     def test_inspect_deb_rejects_wrong_architecture(self):
-        filename = "kylinlist_1.2.0_arm64.deb"
+        filename = "kylinmemo_1.2.0_arm64.deb"
         self.build_deb(filename, arch="amd64", info_variant="system-qt")
         with self.assertRaises(generator.UpdateError):
             generator.inspect_deb(
                 self.base, filename, "1.2.0", "arm64", "system-qt", self.work)
 
     def test_inspect_deb_rejects_wrong_version(self):
-        filename = "kylinlist_1.2.0_arm64.deb"
+        filename = "kylinmemo_1.2.0_arm64.deb"
         self.build_deb(filename, version="1.1.0")
         with self.assertRaises(generator.UpdateError):
             generator.inspect_deb(
                 self.base, filename, "1.2.0", "arm64", "system-qt", self.work)
 
     def test_inspect_deb_rejects_foreign_package_name(self):
-        filename = "kylinlist_1.2.0_arm64.deb"
+        filename = "kylinmemo_1.2.0_arm64.deb"
         self.build_deb(filename, package="other-package")
         with self.assertRaises(generator.UpdateError):
             generator.inspect_deb(
                 self.base, filename, "1.2.0", "arm64", "system-qt", self.work)
 
     def test_inspect_deb_rejects_missing_install_info(self):
-        filename = "kylinlist_1.2.0_arm64.deb"
+        filename = "kylinmemo_1.2.0_arm64.deb"
         pkg = self.base / "no-info.pkg" / "DEBIAN"
         pkg.mkdir(parents=True)
         (pkg / "control").write_text(
-            "Package: kylinlist\nVersion: 1.2.0\nArchitecture: arm64\n"
-            "Maintainer: KylinList <kylinlist@localhost>\nDescription: test\n")
+            "Package: kylinmemo\nVersion: 1.2.0\nArchitecture: arm64\n"
+            "Maintainer: KylinMemo <kylinmemo@localhost>\nDescription: test\n")
         deb = self.base / filename
         subprocess.run(
             ["dpkg-deb", "--build", "--root-owner-group", str(self.base / "no-info.pkg"),
@@ -632,8 +645,8 @@ class WindowsSidecarTest(unittest.TestCase):
     def make_dist(self, raw):
         dist = Path(raw) / "dist"
         dist.mkdir()
-        (dist / "KylinList-1.2.0-Windows-x64-Setup.exe").write_bytes(b"setup")
-        (dist / "KylinList-1.2.0-Windows-x64.zip").write_bytes(b"portable")
+        (dist / "KylinMemo-1.2.0-Windows-x64-Setup.exe").write_bytes(b"setup")
+        (dist / "KylinMemo-1.2.0-Windows-x64.zip").write_bytes(b"portable")
         return dist
 
     def test_accepts_matching_sidecar(self):
@@ -641,8 +654,8 @@ class WindowsSidecarTest(unittest.TestCase):
             dist = self.make_dist(raw)
             (dist / generator.WINDOWS_SIDECAR_NAME).write_text(
                 '{"version": "1.2.0", "artifacts": ['
-                '{"kind": "setup", "file": "KylinList-1.2.0-Windows-x64-Setup.exe"}, '
-                '{"kind": "portable", "file": "KylinList-1.2.0-Windows-x64.zip"}]}',
+                '{"kind": "setup", "file": "KylinMemo-1.2.0-Windows-x64-Setup.exe"}, '
+                '{"kind": "portable", "file": "KylinMemo-1.2.0-Windows-x64.zip"}]}',
                 encoding="utf-8")
             entries = generator.inspect_windows(dist, "1.2.0")
             self.assertEqual([entry["variant"] for entry in entries], ["setup", "portable"])
@@ -666,7 +679,7 @@ class WindowsSidecarTest(unittest.TestCase):
             (dist / generator.WINDOWS_SIDECAR_NAME).write_text(
                 '{"version": "1.2.0", "artifacts": ['
                 '{"kind": "setup", "file": "Other-Name.exe"}, '
-                '{"kind": "portable", "file": "KylinList-1.2.0-Windows-x64.zip"}]}',
+                '{"kind": "portable", "file": "KylinMemo-1.2.0-Windows-x64.zip"}]}',
                 encoding="utf-8")
             with self.assertRaises(generator.UpdateError):
                 generator.inspect_windows(dist, "1.2.0")
@@ -676,7 +689,7 @@ class WindowsSidecarTest(unittest.TestCase):
             dist = self.make_dist(raw)
             (dist / generator.WINDOWS_SIDECAR_NAME).write_text(
                 '{"version": "1.2.0", "artifacts": ['
-                '{"kind": "setup", "file": "KylinList-1.2.0-Windows-x64-Setup.exe"}]}',
+                '{"kind": "setup", "file": "KylinMemo-1.2.0-Windows-x64-Setup.exe"}]}',
                 encoding="utf-8")
             with self.assertRaises(generator.UpdateError):
                 generator.inspect_windows(dist, "1.2.0")
@@ -684,11 +697,11 @@ class WindowsSidecarTest(unittest.TestCase):
     def test_missing_artifact_file_rejected(self):
         with tempfile.TemporaryDirectory() as raw:
             dist = self.make_dist(raw)
-            (dist / "KylinList-1.2.0-Windows-x64.zip").unlink()
+            (dist / "KylinMemo-1.2.0-Windows-x64.zip").unlink()
             (dist / generator.WINDOWS_SIDECAR_NAME).write_text(
                 '{"version": "1.2.0", "artifacts": ['
-                '{"kind": "setup", "file": "KylinList-1.2.0-Windows-x64-Setup.exe"}, '
-                '{"kind": "portable", "file": "KylinList-1.2.0-Windows-x64.zip"}]}',
+                '{"kind": "setup", "file": "KylinMemo-1.2.0-Windows-x64-Setup.exe"}, '
+                '{"kind": "portable", "file": "KylinMemo-1.2.0-Windows-x64.zip"}]}',
                 encoding="utf-8")
             with self.assertRaises(generator.UpdateError):
                 generator.inspect_windows(dist, "1.2.0")

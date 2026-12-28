@@ -1,5 +1,5 @@
-#ifndef KYLINLIST_EMOJIPICKERPOPUP_H
-#define KYLINLIST_EMOJIPICKERPOPUP_H
+#ifndef KYLINMEMO_EMOJIPICKERPOPUP_H
+#define KYLINMEMO_EMOJIPICKERPOPUP_H
 
 #include <QDialog>
 #include <QString>
@@ -72,4 +72,4 @@ private:
 
 } // namespace kl
 
-#endif // KYLINLIST_EMOJIPICKERPOPUP_H
+#endif // KYLINMEMO_EMOJIPICKERPOPUP_H

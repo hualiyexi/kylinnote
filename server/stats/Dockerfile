@@ -1,4 +1,4 @@
-# KylinList 内网统计服务：仅标准库、无包安装、无 pip、完全非交互。
+# KylinMemo 内网统计服务：仅标准库、无包安装、无 pip、完全非交互。
 FROM python:3.12-alpine
 
 ENV PYTHONUNBUFFERED=1 \

@@ -1,3 +1,4 @@
+#include "QtCompat.h"
 #include "Autostart.h"
 #include "../app/Branding.h"
 
@@ -27,19 +28,13 @@ QStringList &argumentsStorage()
 
 QString executablePath()
 {
-    // 自包含 Linux 包里真身位于 /usr/lib/kylinlist，自启必须走 /usr/bin 的
-    // 启动脚本才能拿到随包 Qt 库与插件路径
-#ifdef KYLINLIST_AUTOSTART_EXEC
-    return QStringLiteral(KYLINLIST_AUTOSTART_EXEC);
-#else
     return QCoreApplication::applicationFilePath();
-#endif
 }
 
 #ifdef Q_OS_WIN
 
 const QString kRunKey = QStringLiteral("HKEY_CURRENT_USER\\Software\\Microsoft\\Windows\\CurrentVersion\\Run");
-const QString kValueName = QStringLiteral("KylinList");
+const QString kValueName = QStringLiteral("KylinMemo");
 
 QString windowsCommandLine()
 {
@@ -96,7 +91,7 @@ QString escapeDesktopValue(QString value)
     return value;
 }
 
-const QString kUserMarker = QStringLiteral("X-KylinList-Managed=user-bundle");
+const QString kUserMarker = QStringLiteral("X-KylinMemo-Managed=user-bundle");
 
 struct DesktopEntry {
     QString path;
@@ -121,20 +116,20 @@ DesktopEntry desktopEntry()
     const auto identity = updates::readInstallIdentity();
     const QString home = QDir::homePath();
     if (identity.isUserBundle()) {
-        if (!qEnvironmentVariable("HOME").startsWith(QLatin1Char('/'))) return {};
-        QString config = qEnvironmentVariable("XDG_CONFIG_HOME");
+        if (!kl::envString("HOME").startsWith(QLatin1Char('/'))) return {};
+        QString config = kl::envString("XDG_CONFIG_HOME");
         if (!config.startsWith(QLatin1Char('/'))) config = home + QStringLiteral("/.config");
         const QString dir = QDir(config).filePath(QStringLiteral("autostart"));
         if (!safeUserDirectory(dir)) return {};
         // 与用户安装器的卸载检查保持一致：走 current，不固化版本；无空格也加引号。
-        const QString wrapper = home + QStringLiteral("/.local/opt/kylinlist/current/bin/kylinlist");
-        return {dir + QStringLiteral("/kylinlist-user.desktop"),
+        const QString wrapper = home + QStringLiteral("/.local/opt/kylinmemo/current/bin/kylinmemo");
+        return {dir + QStringLiteral("/kylinmemo-user.desktop"),
                 escapeDesktopValue(quoteExecArgument(wrapper, true)), true};
     }
-    // 安装身份丢失的 bundle 不能回退到 deb 的自启文件或 /usr/bin 启动脚本。
+    // 安装身份丢失的 user-bundle 不能回退到 deb 的自启文件或 /usr/bin 启动脚本。
     if (!identity.isValid() && QCoreApplication::applicationFilePath().endsWith(
-            QStringLiteral("/lib/kylinlist/kylinlist"))) return {};
-    return {home + QStringLiteral("/.config/autostart/kylinlist.desktop"),
+            QStringLiteral("/lib/kylinmemo/kylinmemo"))) return {};
+    return {home + QStringLiteral("/.config/autostart/kylinmemo.desktop"),
             escapeDesktopValue(quoteExecArgument(executablePath())), false};
 }
 
@@ -156,7 +151,7 @@ bool isManagedUserEntry(const DesktopEntry &entry)
             inEntry = line == "[Desktop Entry]";
             if (inEntry && sawGroup) return false;
             sawGroup = true;
-        } else if (line.startsWith("X-KylinList-Managed=")) {
+        } else if (line.startsWith("X-KylinMemo-Managed=")) {
             if (!inEntry || managed || line != kUserMarker.toUtf8()) return false;
             managed = true;
         } else if (line.startsWith("Exec=")) {
@@ -256,7 +251,7 @@ bool Autostart::setEnabled(bool enabled, QString *error)
         "GenericName=Entity List\n"
         "Comment=%2：本地任务与桌面便签\n"
         "Exec=%1\n"
-        "Icon=kylinlist\n"
+        "Icon=kylinmemo\n"
         "Terminal=false\n"
         "NoDisplay=false\n"
         "Categories=Utility;\n"

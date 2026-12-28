@@ -1,5 +1,5 @@
-#ifndef KYLINLIST_GLOBALHOTKEY_H
-#define KYLINLIST_GLOBALHOTKEY_H
+#ifndef KYLINMEMO_GLOBALHOTKEY_H
+#define KYLINMEMO_GLOBALHOTKEY_H
 
 #include <QList>
 #include <QObject>
@@ -57,4 +57,4 @@ private:
 
 } // namespace kl
 
-#endif // KYLINLIST_GLOBALHOTKEY_H
+#endif // KYLINMEMO_GLOBALHOTKEY_H

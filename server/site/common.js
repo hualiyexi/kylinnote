@@ -37,7 +37,7 @@
     var images = document.querySelectorAll("[data-brand-logo]");
     for (var j = 0; j < images.length; j += 1) {
       images[j].addEventListener("error", function () {
-        var fallback = this.getAttribute("data-default-logo") || (prefix + "assets/kylinlist.svg");
+        var fallback = this.getAttribute("data-default-logo") || (prefix + "assets/kylinmemo.svg");
         if (this.getAttribute("src") === fallback) return;
         this.src = fallback;
       });

@@ -1,5 +1,5 @@
-#ifndef KYLINLIST_RESIZEGRIP_H
-#define KYLINLIST_RESIZEGRIP_H
+#ifndef KYLINMEMO_RESIZEGRIP_H
+#define KYLINMEMO_RESIZEGRIP_H
 
 #include <QColor>
 #include <QWidget>
@@ -34,4 +34,4 @@ private:
 
 } // namespace kl
 
-#endif // KYLINLIST_RESIZEGRIP_H
+#endif // KYLINMEMO_RESIZEGRIP_H

@@ -46,12 +46,12 @@ case "$HOME" in
         fail '用户主目录含有动态库搜索路径的保留字符。';;
 esac
 opt="$HOME/.local/opt"
-root="$opt/kylinlist"
+root="$opt/kylinmemo"
 data="${XDG_DATA_HOME:-$HOME/.local/share}"
 config="${XDG_CONFIG_HOME:-$HOME/.config}"
 apps="${data%/}/applications"
-menu="$apps/KylinList-User.desktop"
-autostart="${config%/}/autostart/kylinlist-user.desktop"
+menu="$apps/KylinMemo-User.desktop"
+autostart="${config%/}/autostart/kylinmemo-user.desktop"
 safe_directory "$HOME"
 safe_directory "$opt"
 for dir in "$apps" "${autostart%/*}"; do
@@ -70,30 +70,19 @@ exec_arg() {
     value="${value//%/%%}"
     printf '"%s"' "${value//\\/\\\\}"
 }
-entry="$(exec_arg "$root/current/bin/kylinlist")"
-# Legacy template (pre-rename brand 麒麟清单): kept verbatim for exact-match detection
-# so upgrades from an older managed install refresh it, while hand-edited menus are
-# never mistaken for managed files. Both templates hard-code the current $entry/$icon.
-write_menu_legacy() {
-    local icon="$root/current/share/icons/hicolor/scalable/apps/kylinlist.svg"
-    printf '%s\n' '[Desktop Entry]' 'Type=Application' 'Version=1.0' 'Name=KylinList (User)' \
-        'Name[zh_CN]=麒麟清单（用户版）' 'X-KylinList-Managed=user-bundle' "Exec=$entry" \
-        "Icon=${icon//\\/\\\\}" 'Terminal=false' 'Categories=Utility;Office;' 'StartupNotify=false' \
-        'Actions=Uninstall;' '' '[Desktop Action Uninstall]' 'Name=Uninstall KylinList (User)' \
-        'Name[zh_CN]=卸载麒麟清单（用户版）' "Exec=$(exec_arg "$root/current/安装麒麟清单") --uninstall"
-}
+entry="$(exec_arg "$root/current/bin/kylinmemo")"
 write_menu() {
-    local icon="$root/current/share/icons/hicolor/scalable/apps/kylinlist.svg"
-    printf '%s\n' '[Desktop Entry]' 'Type=Application' 'Version=1.0' 'Name=KylinList (User)' \
-        'Name[zh_CN]=麒麟备忘录（用户版）' 'X-KylinList-Managed=user-bundle' "Exec=$entry" \
+    local icon="$root/current/share/icons/hicolor/scalable/apps/kylinmemo.svg"
+    printf '%s\n' '[Desktop Entry]' 'Type=Application' 'Version=1.0' 'Name=KylinMemo (User)' \
+        'Name[zh_CN]=麒麟备忘录（用户版）' 'X-KylinMemo-Managed=user-bundle' "Exec=$entry" \
         "Icon=${icon//\\/\\\\}" 'Terminal=false' 'Categories=Utility;Office;' 'StartupNotify=false' \
-        'Actions=Uninstall;' '' '[Desktop Action Uninstall]' 'Name=Uninstall KylinList (User)' \
-        'Name[zh_CN]=卸载麒麟备忘录（用户版）' "Exec=$(exec_arg "$root/current/安装麒麟清单") --uninstall"
+        'Actions=Uninstall;' '' '[Desktop Action Uninstall]' 'Name=Uninstall KylinMemo (User)' \
+        'Name[zh_CN]=卸载麒麟备忘录（用户版）' "Exec=$(exec_arg "$root/current/安装麒麟备忘录") --uninstall"
 }
 owned_file() { [[ -f $1 && -O $1 && ! -L $1 && $(stat -c %h -- "$1") == 1 ]]; }
 managed_menu() {
     owned_file "$menu" || return 1
-    write_menu | cmp -s - "$menu" || write_menu_legacy | cmp -s - "$menu"
+    write_menu | cmp -s - "$menu"
 }
 managed_autostart() {
     local line group='' marker='' exec_line=''
@@ -102,15 +91,15 @@ managed_autostart() {
         case $line in
             '[Desktop Entry]') [[ -z $group ]] || return 1; group=main;;
             '['*) group=other;;
-            X-KylinList-Managed=*) [[ $group == main && -z $marker ]] || return 1; marker="$line";;
+            X-KylinMemo-Managed=*) [[ $group == main && -z $marker ]] || return 1; marker="$line";;
             Exec=*) [[ $group == main && -z $exec_line ]] || return 1; exec_line="$line";;
         esac
     done < "$autostart"
-    [[ $marker == 'X-KylinList-Managed=user-bundle' && $exec_line == "Exec=$entry --background" ]]
+    [[ $marker == 'X-KylinMemo-Managed=user-bundle' && $exec_line == "Exec=$entry --background" ]]
 }
 
 version_of() {
-    local info="$1/share/kylinlist/install-info.json" pattern='"version": "('"$version_pattern"')"' version
+    local info="$1/share/kylinmemo/install-info.json" pattern='"version": "('"$version_pattern"')"' version
     [[ $(<"$info") =~ $pattern ]] || fail '无法识别安装版本。'
     version="${BASH_REMATCH[1]}"
     identity "$version" "$arch" user-bundle | cmp -s - "$info" || fail '产品、版本、架构或用户安装身份不匹配。'
@@ -120,7 +109,7 @@ version_of() {
 check_stopped() {
     local process target
     for process in /proc/[0-9]*/exe; do
-        if [[ $process -ef /usr/bin/kylinlist || $process -ef /usr/lib/kylinlist/kylinlist ]]; then
+        if [[ $process -ef /usr/bin/kylinmemo || $process -ef /usr/lib/kylinmemo/kylinmemo ]]; then
             fail '麒麟备忘录仍在运行。请先保存工作并从托盘退出，再重试。'
         fi
         # /proc resolves current to its versioned inode. Check every managed
@@ -129,7 +118,7 @@ check_stopped() {
         target="$(readlink -- "$process" 2>/dev/null || true)"
         target="${target% (deleted)}"
         case $target in
-            "$root"/versions/*/lib/kylinlist/kylinlist)
+            "$root"/versions/*/lib/kylinmemo/kylinmemo)
                 fail '麒麟备忘录仍在运行。请先保存工作并从托盘退出，再重试。';;
         esac
     done
@@ -152,7 +141,7 @@ check_browser() {
 
 # Validate the installed tree before updating or deleting anything. The only
 # symlink we create is current, and it must name exactly one managed release.
-marker='KylinList user-bundle v1'
+marker='KylinMemo user-bundle v1'
 previous=''
 if [[ $1 == uninstall && ! -d $root ]]; then fail '未找到此用户的安装。'; fi
 mkdir -p -- "$opt"
@@ -160,10 +149,10 @@ exec 9< "$opt"
 flock -n 9 || fail '已有安装或卸载正在进行，请稍后重试。'
 if [[ -e $root || -L $root ]]; then
     safe_directory "$root"
-    [[ -d $root ]] && owned_file "$root/.kylinlist-managed" && \
-        printf '%s\n' "$marker" | cmp -s - "$root/.kylinlist-managed" || fail '安装目录不是受管目录，未修改任何内容。'
+    [[ -d $root ]] && owned_file "$root/.kylinmemo-managed" && \
+        printf '%s\n' "$marker" | cmp -s - "$root/.kylinmemo-managed" || fail '安装目录不是受管目录，未修改任何内容。'
     for existing in "$root"/*; do
-        case "${existing##*/}" in .kylinlist-managed|current|versions) ;; *) fail "安装目录中有非程序文件：$existing";; esac
+        case "${existing##*/}" in .kylinmemo-managed|current|versions) ;; *) fail "安装目录中有非程序文件：$existing";; esac
     done
     safe_directory "$root/versions"
     [[ -L $root/current && -d $root/versions ]] || fail '已有安装入口异常。'
@@ -178,7 +167,7 @@ if [[ -e $root || -L $root ]]; then
 fi
 check_stopped
 
-work="$(mktemp -d "$opt/.kylinlist-stage.XXXXXXXX")"
+work="$(mktemp -d "$opt/.kylinmemo-stage.XXXXXXXX")"
 menu_tmp=''
 target=''
 stage_id=''
@@ -228,7 +217,7 @@ stage="$work/release"
 mkdir -- "$stage"
 cp -a -- "$src/." "$stage/"
 chmod -R u=rwX,go= -- "$stage"
-check_payload "$stage" && cmp -s -- "$stage/.kylinlist-files" "$src/.kylinlist-files" \
+check_payload "$stage" && cmp -s -- "$stage/.kylinmemo-files" "$src/.kylinmemo-files" \
     || fail '暂存校验失败，请检查用户目录的可执行权限和磁盘空间。'
 
 # Test the real wrapper, loader, platform plugin and SQLite before switching.
@@ -240,9 +229,9 @@ if ! (
     export XAUTHORITY="${XAUTHORITY:-$HOME/.Xauthority}" HOME="$probe" TMPDIR="$probe/tmp" \
         XDG_DATA_HOME="$probe/share" XDG_CONFIG_HOME="$probe/config" XDG_CACHE_HOME="$probe/cache" \
         XDG_STATE_HOME="$probe/state" XDG_RUNTIME_DIR="$probe/runtime" QT_QPA_PLATFORM=xcb
-    unset KYLINLIST_DATA_DIR KYLINLIST_UPDATE_INSTALL_INFO_PATH KYLINLIST_UPDATE_FAKE_INSTALLER
-    timeout -k 3s 35s "$stage/bin/kylinlist" --background --smoke-test --data-dir "$probe/data" 9<&-
-) > "$work/probe.log" 2>&1 || [[ ! -s $probe/data/kylinlist.db ]]; then
+    unset KYLINMEMO_DATA_DIR KYLINMEMO_UPDATE_INSTALL_INFO_PATH KYLINMEMO_UPDATE_FAKE_INSTALLER
+    timeout -k 3s 35s "$stage/bin/kylinmemo" --background --smoke-test --data-dir "$probe/data" 9<&-
+) > "$work/probe.log" 2>&1 || [[ ! -s $probe/data/kylinmemo.db ]]; then
     fail '新版本启动检查失败。请检查用户目录执行策略、图形环境和基础运行库。未切换原有安装。'
 fi
 check_stopped
@@ -256,21 +245,21 @@ if [[ -n $previous ]]; then
     [[ ! -d $stage ]] || fail '暂存目录冲突，请重试。'
 else
     mkdir -p -- "$work/first/versions"
-    printf '%s\n' "$marker" > "$work/first/.kylinlist-managed"
+    printf '%s\n' "$marker" > "$work/first/.kylinmemo-managed"
     mv -T -- "$stage" "$work/first/$target"
     mv -T -- "$work/current" "$work/first/current"
 fi
 if [[ ! -e $menu && ! -L $menu ]]; then
     mkdir -p -- "$apps"
-    menu_tmp="$(mktemp "$apps/.kylinlist-menu.XXXXXXXX")"
+    menu_tmp="$(mktemp "$apps/.kylinmemo-menu.XXXXXXXX")"
     write_menu > "$menu_tmp"
     ln -T -- "$menu_tmp" "$menu" || fail '无法创建用户应用菜单。'
 elif ! write_menu | cmp -s - "$menu"; then
-    # 已确认命中旧模板（managed_menu 精确匹配过）：原子刷新为新品牌模板；
+    # 已确认是受管菜单但内容不同（例如旧版本模板）；原子刷新为当前模板。
     # mv -Tf 替换目录项而非写入符号链接，手工改过的菜单在上面已被拒绝。
     managed_menu || fail '同名应用菜单不属于此安装，已保留原文件。'
     [[ -w $apps ]] || fail '应用菜单目录不可写。'
-    menu_tmp="$(mktemp "$apps/.kylinlist-menu.XXXXXXXX")"
+    menu_tmp="$(mktemp "$apps/.kylinmemo-menu.XXXXXXXX")"
     write_menu > "$menu_tmp"
     mv -Tf -- "$menu_tmp" "$menu" || fail '无法更新用户应用菜单。'
     menu_tmp=''

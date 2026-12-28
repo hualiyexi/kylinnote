@@ -1,3 +1,4 @@
+#include "UiCompat.h"
 #include "TaskDelegate.h"
 
 #include <QAbstractItemView>
@@ -97,13 +98,13 @@ TaskLayout taskLayout(const QStyleOptionViewItem& option, const QModelIndex& ind
     // 行背景右侧留 18px；元信息再向内 8px，避免清单/日期贴住右边缘。
     qreal right = mainRow.right() - 26.0;
     if (!deleted && !date.isEmpty()) {
-        const qreal width = qMin(qMin(112.0, smallMetrics.horizontalAdvance(date) + 8.0),
+        const qreal width = qMin(qMin(112.0, kl::textWidth(smallMetrics, date) + 8.0),
                                 metadataWidth * 0.55);
         layout.date = QRectF(right - width, mainRow.top(), width, mainRow.height());
         right -= width + 8.0;
     }
     if (!deleted && !listName.isEmpty()) {
-        const qreal nameWidth = qMin(72.0, smallMetrics.horizontalAdvance(listName) + 0.0);
+        const qreal nameWidth = qMin(72.0, kl::textWidth(smallMetrics, listName) + 0.0);
         const qreal width = qMin(nameWidth + 27.0, qMax(0.0, right - left - titleFloor - 8.0));
         if (width >= 22.0) {
             layout.list = QRectF(right - width, mainRow.top(), width, mainRow.height());
@@ -155,7 +156,7 @@ NavigationLayout navigationLayout(const QStyleOptionViewItem& option, const QMod
                          NavigationGeometry::IconBoxSize, NavigationGeometry::IconBoxSize);
     layout.count = index.data(NavigationDelegate::CountRole).toString();
     const QFont countFont = AppStyle::font(AppStyle::Font::Small);
-    const int countWidth = QFontMetrics(countFont).horizontalAdvance(layout.count);
+    const int countWidth = kl::textWidth(QFontMetrics(countFont), layout.count);
     const qreal right = layout.background.right() - 12.0 - countWidth;
     const QString listColor = index.data(NavigationDelegate::ListColorRole).toString();
     const bool colorDot = !folder && QColor(listColor).isValid();
@@ -205,7 +206,7 @@ void TaskDelegate::paintInternal(QPainter* p, const QStyleOptionViewItem& o,
                     Qt::AlignLeft | Qt::AlignVCenter, title);
         const int count = i.data(TaskListModel::HeaderEntityIdsRole).toStringList().size();
         if (count > 0) {
-            const int titleWidth = p->fontMetrics().horizontalAdvance(title);
+            const int titleWidth = kl::textWidth(p->fontMetrics(), title);
             p->setFont(AppStyle::font(AppStyle::Font::Small));
             p->setPen(AppStyle::color(Color::Faint));
             p->drawText(QRectF(textLeft + titleWidth + 8.0, row.top(), 36, row.height()),
@@ -343,7 +344,7 @@ bool TaskDelegate::helpEvent(QHelpEvent* event, QAbstractItemView* view,
             target = layout.list.toAlignedRect();
             const QString listName = index.data(TaskListModel::ListNameRole).toString();
             const QFontMetrics metrics(AppStyle::font(AppStyle::Font::Small));
-            if (metrics.horizontalAdvance(listName) > layout.list.width() - 18.0) text = listName;
+            if (kl::textWidth(metrics, listName) > layout.list.width() - 18.0) text = listName;
         } else if (layout.detail.contains(event->pos())) {
             target = layout.detail.toAlignedRect();
             text = index.data(TaskListModel::DetailRole).toString();
@@ -351,7 +352,7 @@ bool TaskDelegate::helpEvent(QHelpEvent* event, QAbstractItemView* view,
             target = layout.title.toAlignedRect();
             const QString title = index.data(Qt::DisplayRole).toString();
             const QFontMetrics metrics(AppStyle::font(AppStyle::Font::Body));
-            if (metrics.horizontalAdvance(title) > layout.title.width()) text = title;
+            if (kl::textWidth(metrics, title) > layout.title.width()) text = title;
         }
     }
     if (!text.isEmpty())
@@ -550,7 +551,7 @@ bool NavigationDelegate::helpEvent(QHelpEvent* event, QAbstractItemView* view,
             target = layout.label.toAlignedRect();
             text = index.data(Qt::ToolTipRole).toString();
             if (text.isEmpty()
-                && option.fontMetrics.horizontalAdvance(index.data(Qt::DisplayRole).toString())
+                && kl::textWidth(option.fontMetrics, index.data(Qt::DisplayRole).toString())
                     > layout.label.width()) text = index.data(Qt::DisplayRole).toString();
         }
     }

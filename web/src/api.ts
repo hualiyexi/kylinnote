@@ -120,6 +120,8 @@ export interface DropIntent {
   version: string
 }
 
+export type AvatarChoice = 'custom' | 'black' | 'white' | 'cinnabar'
+
 export interface AppSettings {
   autostart: boolean
   autostartWritable: boolean
@@ -127,6 +129,7 @@ export interface AppSettings {
   showDetails: boolean
   sidebarHidden: boolean
   calendarWeeks: number
+  avatarChoice: AvatarChoice
 }
 
 export type DisplayPreferences = Partial<Pick<AppSettings, 'showCompleted' | 'showDetails' | 'sidebarHidden' | 'calendarWeeks'>>
@@ -186,7 +189,8 @@ function isList(value: unknown): value is TaskList {
 function isSettings(value: unknown): value is AppSettings {
   return isRecord(value) && typeof value.autostart === 'boolean' && typeof value.autostartWritable === 'boolean' &&
     typeof value.showCompleted === 'boolean' && typeof value.showDetails === 'boolean' && typeof value.sidebarHidden === 'boolean' &&
-    typeof value.calendarWeeks === 'number' && Number.isInteger(value.calendarWeeks) && value.calendarWeeks >= 4 && value.calendarWeeks <= 6
+    typeof value.calendarWeeks === 'number' && Number.isInteger(value.calendarWeeks) && value.calendarWeeks >= 4 && value.calendarWeeks <= 6 &&
+    ['custom', 'black', 'white', 'cinnabar'].includes(String(value.avatarChoice))
 }
 
 function isFolder(value: unknown): value is Folder {
@@ -321,7 +325,7 @@ export function createApi(token: string) {
     async uploadAttachment(current: Task, file: File) {
       const { task } = await request('POST', `tasks/${encodeURIComponent(current.id)}/attachments`, file, {
         binary: true,
-        headers: { 'X-KylinList-File-Name': encodedFileName(file.name), 'X-KylinList-Revision': current.revision },
+        headers: { 'X-KylinMemo-File-Name': encodedFileName(file.name), 'X-KylinMemo-Revision': current.revision },
       })
       if (!isTask(task) || task.id !== current.id || !Array.isArray(task.attachments)) throw invalidResponse()
       return task
@@ -354,6 +358,11 @@ export function createApi(token: string) {
     },
     async setDisplayPreferences(changes: DisplayPreferences): Promise<AppSettings> {
       const { settings } = await request('PUT', 'settings', changes)
+      if (!isSettings(settings)) throw invalidResponse()
+      return settings
+    },
+    async setAvatarChoice(avatarChoice: AvatarChoice): Promise<AppSettings> {
+      const { settings } = await request('PUT', 'settings', { avatarChoice })
       if (!isSettings(settings)) throw invalidResponse()
       return settings
     },

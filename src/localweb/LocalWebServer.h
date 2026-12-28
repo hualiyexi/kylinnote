@@ -1,5 +1,5 @@
-#ifndef KYLINLIST_LOCALWEBSERVER_H
-#define KYLINLIST_LOCALWEBSERVER_H
+#ifndef KYLINMEMO_LOCALWEBSERVER_H
+#define KYLINMEMO_LOCALWEBSERVER_H
 
 #include <QByteArray>
 #include <QJsonObject>
@@ -67,4 +67,4 @@ private:
 
 } // namespace kl
 
-#endif // KYLINLIST_LOCALWEBSERVER_H
+#endif // KYLINMEMO_LOCALWEBSERVER_H

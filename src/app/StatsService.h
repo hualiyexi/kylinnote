@@ -1,5 +1,5 @@
-#ifndef KYLINLIST_STATSSERVICE_H
-#define KYLINLIST_STATSSERVICE_H
+#ifndef KYLINMEMO_STATSSERVICE_H
+#define KYLINMEMO_STATSSERVICE_H
 
 #include "UsageStatistics.h"
 
@@ -115,4 +115,4 @@ private:
 
 } // namespace kl
 
-#endif // KYLINLIST_STATSSERVICE_H
+#endif // KYLINMEMO_STATSSERVICE_H

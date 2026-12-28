@@ -1,5 +1,5 @@
-#ifndef KYLINLIST_LISTEDITORDIALOG_H
-#define KYLINLIST_LISTEDITORDIALOG_H
+#ifndef KYLINMEMO_LISTEDITORDIALOG_H
+#define KYLINMEMO_LISTEDITORDIALOG_H
 
 #include "ModalDialog.h"
 #include "../domain/Entity.h"
@@ -84,4 +84,4 @@ private:
 
 } // namespace kl
 
-#endif // KYLINLIST_LISTEDITORDIALOG_H
+#endif // KYLINMEMO_LISTEDITORDIALOG_H

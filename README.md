@@ -1,12 +1,12 @@
-# 麒麟清单（KylinList）
+# 麒麟备忘录（KylinMemo）
 
 [![build](https://github.com/hualiyexi/kylinnote/actions/workflows/build.yml/badge.svg)](https://github.com/hualiyexi/kylinnote/actions/workflows/build.yml)
 
 面向离线办公环境的个人任务与清单软件。统一管理任务、子任务、时间与多提醒，支持将需要关注的任务贴到桌面。桌面便签只是任务的展示方式，不是独立的数据对象。不需要账号或云服务。
 
-> **1.3.0 版本说明**：主面板由系统默认浏览器打开离线 WebUI，网页资源随程序离线安装；Qt 常驻进程继续独占 SQLite、提醒调度、托盘、桌面便签、今日小组件和置顶提醒窗口。关闭网页不等于退出程序。Windows x64 能力已完成本地自动化与真实 Chrome 78 验证；银河麒麟 V10 SP1 与飞腾 ARM64 真机仍待用户实机试用，详见[交接记录](docs/webui-desktop-handoff.md)、[交付检查](docs/webui-desktop-plan.md)和[构建步骤](docs/building.md)。
+> **1.3.1 版本说明**：产品由"麒麟清单（KylinList）"更名为**麒麟备忘录（KylinMemo）**，包名、程序名、数据目录与更新通道全部使用新身份；Linux 改为在 Ubuntu 16.04 LTS 中用发行版 Qt 5.5.1 一次构建，设计目标是同时覆盖旧版麒麟与 SP1（目前只验证过 Ubuntu 容器运行时，麒麟厂商 Qt 运行库尚未实测）；主面板仍由系统默认浏览器打开离线 WebUI，Qt 常驻进程继续独占 SQLite、提醒调度、托盘、桌面便签、今日小组件和置顶提醒窗口，关闭网页不等于退出程序。**新应用不会自动接管旧数据，也不会被老客户端自动安装**；唯一例外是首次使用时经用户确认的旧数据自动导入（见下文"数据位置与更名迁移"）。Windows x64 沿用 Qt 5.12.8；1.3.1 新构建路线在银河麒麟 V10 SP1 虚拟机与飞腾 ARM64 真机上的表现仍待用户实机试用，详见[发布说明](docs/release-notes/1.3.1.txt)、[兼容性基线](docs/kylin-development-workflow.md)和[构建步骤](docs/building.md)。
 
-主要目标是 **银河麒麟 V10 系列 / 飞腾 FT-2000 / ARM64**，Windows x64 用于开发预览。Linux 系统 Qt 小包固定在 **Ubuntu 20.04**（glibc 2.31）构建；兼容旧版麒麟的 bundle 固定在 **Ubuntu 16.04** 从源码构建 Qt 5.12.8（目标旧版银河麒麟预置 Python 3.5.x，以 **Ubuntu 16.04 LTS 为基线**属于既定事实而非假设，glibc 2.23 档位），两端均使用 **Qt 5.12.8**。更名前的系统 Qt 小包已在麒麟 SP1 2503 x86_64 虚拟机实测可用；当前 KylinList 新库版本及飞腾 ARM64 真机仍待用户试用。已确认的环境与日常做法见[兼容性基线](docs/kylin-development-workflow.md)。
+主要目标是 **银河麒麟 V10 系列 / 飞腾 FT-2000 / ARM64**，Windows x64 用于开发预览。旧版银河麒麟（预置 Python 3.5.x）以 **Ubuntu 16.04 LTS** 为系统基线是既定事实；用户提供的运行库清单为：旧版麒麟 Qt 5.6.1 + fcitx 1.0.5 / glibc 2.23，SP1 Qt 5.12.12 + fcitx 1.2.4 / glibc 2.31。Linux 两个架构因此各自只在 **Ubuntu 16.04 LTS（Xenial）** 容器中（glibc 2.23、GCC 5）用**发行版 Qt 5.5.1** 构建一次：设计目标是借 Qt 5 向后二进制兼容，让同一份程序覆盖旧机的 5.6.1 与 SP1 的 5.12.12；目前实际运行过的只有 Ubuntu 容器运行时（16.04 的 Qt 5.5.1、20.04 的 Qt 5.12.8），麒麟厂商自带的 Qt 运行库尚未实测。Ubuntu 20.04（Focal）容器只做运行时第二次冒烟。更名前旧路线的系统 Qt 小包曾在麒麟 SP1 2503 x86_64 虚拟机实测可用；当前 KylinMemo 版本及飞腾 ARM64 真机仍待用户试用。已确认的环境与日常做法见[兼容性基线](docs/kylin-development-workflow.md)。
 
 ## 可以做什么
 
@@ -16,14 +16,14 @@
 - **时间安排**：默认使用 `Asia/Shanghai` 时区，支持全天日期范围、时间段、多提醒、法定节假日和自定义重复规则。
 - **本地提醒**：数据层与原生调度器支持同一任务多个提醒及持续提醒；原生弹窗可查看、完成、关闭或稍后提醒，不依赖浏览器保持打开。
 - **桌面便签**：柔和的六色便签，拖动、调整大小、普通/置顶/在其他窗口下方。便签与任务面板共用一份任务数据，关闭便签只取消当前设备的桌面展示。
-- **按钮化 Markdown**：加粗、斜体、删除线、标题、列表、编号、引用、代码、清单与链接，均提供文字按钮；支持编辑和预览。Markdown 渲染器随源码携带，运行时不用联网。
-- **图片与附件**：任务可拖入或选择本地文件，单个不超过 2 MB；记录附件 SHA-256，文档保留正确类型与后缀，点击交给系统默认程序打开。
+- **按钮化 Markdown**：加粗、斜体、删除线、标题、列表、编号、引用、代码、清单与链接，均提供文字按钮；支持编辑和预览。Markdown 渲染器随源码携带，运行时不用联网。笔记内的 `kl:` 内部链接方案不随更名改变。
+- **图片与附件**：任务可拖入或选择本地文件，单个不超过 2 MB；**文件内容保存在数据目录的 `attachments/` 文件夹中**（不存数据库 BLOB），SQLite 只存相对路径、原始文件名、大小与 SHA-256 等元数据；文档保留正确类型与后缀，点击交给系统默认程序打开。
 - **数据维护**：本地 SQLite 逐级迁移、自动保存、回收站恢复、`.klb` 备份导出和覆盖导入（含附件）。保存失败保留当前编辑内容并明确提示。
 - **按需自启**：在“备份与设置”中开启或关闭登录自启；默认不强制修改系统自启项。
 
 ## 界面预览
 
-早期原生窗口预览，不是网页原型（1.3.0 主面板已改为离线 WebUI）：
+早期原生窗口预览，不是网页原型（主面板已是离线 WebUI）：
 
 ![聚合待办面板](docs/screenshots/windows-task-panel.png)
 
@@ -31,19 +31,20 @@
 
 ## 下载与安装
 
-每次 push 到 `main` 会触发 [GitHub Actions](https://github.com/hualiyexi/kylinnote/actions)，分别产出 Linux ARM64、Linux amd64 和 Windows x64 的安装包；`v*` 标签会在三个构建目标全部验证成功后附到 [Releases](https://github.com/hualiyexi/kylinnote/releases)。GitHub 仓库的外部名称尚未更改，以上地址继续使用原仓库路径。
+每次 push 到 `main` 会触发 [GitHub Actions](https://github.com/hualiyexi/kylinnote/actions)，分别产出 Linux ARM64、Linux amd64 和 Windows x64 的安装包；`v*` 标签会在三个构建目标全部验证成功后附到 [Releases](https://github.com/hualiyexi/kylinnote/releases)。GitHub 仓库的外部名称尚未更改，以上地址继续使用原仓库路径；更名前的各 `v*` 标签及其已发布的 Release 资产保留旧名 `kylinlist_*`，不会替换或删除。
 
 | 平台 | 安装包 | 使用方式 |
 |---|---|---|
-| 麒麟 ARM64（较新系统，已装兼容 Qt） | `kylinlist_<版本>_arm64.deb` | 复用系统 Qt 5.12.8 或更新的 Qt 5，约几百 KB；`sudo apt install ./文件名.deb` |
-| 旧版麒麟 ARM64 / 缺少 Qt 的离线机 | `kylinlist_<版本>_arm64_bundle.deb` | 携带 Qt、SQLite/xcb/SVG 与输入法插件，约 18 MB；`sudo apt install ./文件名.deb` 或依赖已齐时 `sudo dpkg -i 文件名.deb` |
-| 麒麟 x86_64（较新系统，已装兼容 Qt） | `kylinlist_<版本>_amd64.deb` | 复用系统 Qt；`sudo apt install ./文件名.deb` |
-| 旧版麒麟 x86_64 / 缺少 Qt 的离线机 | `kylinlist_<版本>_amd64_bundle.deb` | 携带 Qt 及插件，约 18 MB；`sudo apt install ./文件名.deb` 或依赖已齐时 `sudo dpkg -i 文件名.deb` |
-| 旧版麒麟 ARM64 / amd64（用户级安装版） | `kylinlist_<版本>_<架构>_user-bundle.tar.gz` | 自带 Qt 与用户级图形安装器；保权解压后双击“安装麒麟清单”，装到 `~/.local/opt/kylinlist/`，不用 root；真机仍待实测 |
-| Windows x64 | `KylinList-<版本>-Windows-x64-Setup.exe` | 当前用户安装到 `%LOCALAPPDATA%\Programs\KylinList`，无需目标机器另装 Qt |
-| Windows x64 | `KylinList-<版本>-Windows-x64.zip` | 解压到可写目录运行 `kylinlist.exe` |
+| 麒麟 ARM64（系统已有兼容 Qt） | `kylinmemo_<版本>_arm64.deb` | 复用系统 Qt 5.5.1 及更新的 Qt 5（设计目标含旧机 Qt 5.6.1 与 SP1 Qt 5.12.12，麒麟运行库未实测）；体积以实际产物为准，内嵌离线 WebUI 与字体后不止几百 KB；`sudo apt install ./文件名.deb`，依赖已齐时可离线 `sudo dpkg -i 文件名.deb` |
+| 麒麟 ARM64（无 root，或双击 deb 装不上） | `kylinmemo_<版本>_arm64_user-bundle.tar.gz` | 同一份系统 Qt 程序的用户级安装：**不含 Qt 库与插件，仍需系统 Qt**；保权解压后双击“安装麒麟备忘录”，装到 `~/.local/opt/kylinmemo/`，不用 root |
+| 麒麟 x86_64（系统已有兼容 Qt） | `kylinmemo_<版本>_amd64.deb` | 复用系统 Qt；`sudo apt install ./文件名.deb`，依赖已齐时可离线 `sudo dpkg -i 文件名.deb` |
+| 麒麟 x86_64（无 root，或双击 deb 装不上） | `kylinmemo_<版本>_amd64_user-bundle.tar.gz` | 同一份系统 Qt 程序的用户级安装：不含 Qt，仍需系统 Qt；保权解压后双击“安装麒麟备忘录”，装到 `~/.local/opt/kylinmemo/`，不用 root |
+| Windows x64 | `KylinMemo-<版本>-Windows-x64-Setup.exe` | 当前用户安装到 `%LOCALAPPDATA%\Programs\KylinMemo`，无需目标机器另装 Qt |
+| Windows x64 | `KylinMemo-<版本>-Windows-x64.zip` | 解压到可写目录运行 `kylinmemo.exe` |
 
-Linux CI 在原生 ARM64、amd64 runner 上分别使用 Ubuntu 20.04 和 16.04 容器构建系统 Qt 小包和 bundle；Windows CI 生成安装版和便携版。Artifacts 名称分别为 `kylinlist-linux-arm64`、`kylinlist-linux-amd64`、`kylinlist-windows-x64`。固定构建基线后，日常开发沿用现有测试即可。飞腾真机的启动、中文输入和托盘等表现由用户实际试用确认；自带 Qt 的 bundle 仍需系统已有的 glibc、驱动和基础图形库。
+旧版麒麟上双击 deb 提示安装失败、改用命令行才成功的情况已有用户反馈，原因未明；图形安装失败时请改用用户级包，不要把“`dpkg -i` 成功”当作图形安装已通过。两种 Linux 形式都要求目标机已有 Qt 5.5.1 及更新的 Qt 5 运行库（Core、Gui、Widgets、Sql、Network、DBus、SVG 与 SQLite 驱动）和 xcb 平台插件，这是声明的环境前提；缺少核心 Qt 或 xcb 时，用户级包的图形安装器本身也可能打不开（不保证有定制错误提示），缺少应用运行前提时其自检会给出诊断并避免切换。目标机缺少 Qt 时，1.3.1 起不再提供自带 Qt 的离线包。用户级包安装后可在确认后通过在线更新升级自身；它不会用 deb 替换，deb 也不会被它接管。
+
+Linux CI 在原生 ARM64、amd64 runner 上各用 Ubuntu 16.04 容器完成唯一一次构建，再用 Ubuntu 20.04 容器做运行时第二次冒烟；Windows CI 生成安装版和便携版。Artifacts 名称分别为 `kylinmemo-linux-arm64`、`kylinmemo-linux-amd64`、`kylinmemo-windows-x64`。飞腾真机的启动、中文输入和托盘等表现由用户实际试用确认；两种 Linux 形式仍需系统已有的 glibc、驱动和基础图形库，WebUI 需要系统有兼容浏览器（仓库以 Chromium 78 为兼容起点）。
 
 完整构建、打包和复现方式见 [构建文档](docs/building.md)。
 
@@ -74,13 +75,15 @@ Linux CI 在原生 ARM64、amd64 runner 上分别使用 Ubuntu 20.04 和 16.04 �
 src/
   domain/       任务、清单、重复规则、多提醒和序列化约定
   db/           本地 schema、事务仓储和数据完整性
-  app/          TaskStore 业务操作、ReminderScheduler 提醒调度、窗口装配
+  app/          TaskStore 业务操作、ReminderScheduler 提醒调度、窗口装配、更新服务
   ui/           原生便签、小组件、提醒和共享图标；旧面板暂供回归测试
   localweb/     回环 HTTP 服务、离线资源和会话校验
-  platform/     登录自启、单实例唤醒、屏幕适配和可选平台能力
+  platform/     登录自启、单实例唤醒、屏幕适配、更新安装助手和可选平台能力
 web/            Vue 3 / TypeScript 任务主面板及前端测试
 third_party/    固定版本的 MD4C 及许可证
-packaging/      Linux / Windows 打包与隔离运行验证
+packaging/      Linux / Windows 打包、更新清单生成与隔离运行验证
+kylinmemo-deploy/  内网更新发布工具与离线部署说明
+server/         内网更新发布服务（nginx、publisher、统计）
 tests/          核心与原生界面集成测试
 ```
 
@@ -92,12 +95,33 @@ tests/          核心与原生界面集成测试
 
 - [数据模型、备份与未来同步边界](docs/data-model.md)
 - [界面设计约定](docs/ui-design.md)
+- [内网软件更新](docs/updates.md)
 - [第三方来源与许可](THIRD_PARTY.md)
+- [WebUI 重构交接记录](docs/webui-desktop-handoff.md)（历史文档，保留旧名与当时状态，仅作背景）
 
-## 数据位置与更名边界
+## 数据位置与更名迁移
 
-新数据库为 `kylinlist.db`。Linux 默认路径是 `~/.local/share/kylinlist/kylinlist.db`；Windows 使用 Qt 的本地应用数据目录，可从“备份与设置 → 打开数据位置”进入。卸载程序保留个人任务。
+新数据库为 `kylinmemo.db`。Linux 默认路径是 `~/.local/share/kylinmemo/kylinmemo.db`；Windows 使用 Qt 的本地应用数据目录，可从“备份与设置 → 打开数据位置”进入。卸载程序保留个人任务。
 
-产品更名同时建立全新的数据边界：**旧数据、旧设置和旧备份都不迁移**。程序只打开新数据库，不读取也不删除旧 `notes.db`；旧目录仍由用户自行管理。新备份使用 `.klb`，旧 `.knb`、旧 `.json` 及其他旧格式不作为新备份导入。
+**更名建立了全新的产品与数据边界：新旧应用是两个独立产品，不是覆盖升级。** 除首次使用时经用户确认的旧数据自动导入外，新应用只读写自己的数据库，不读取旧设置、不自动迁移、不删除旧 `~/.local/share/kylinlist/`；旧程序与旧目录保持原样。新旧安装可以并存（不同包名、程序名、数据目录、设置、自启项与单实例通道），也可以随时卸载旧应用，卸载同样保留各自数据。建议只保留一个登录自启项，避免开机同时启动两套程序。
 
-开发时可用 `kylinlist --data-dir <独立目录>` 隔离真实数据，也可设置 `KYLINLIST_DATA_DIR`；`--smoke-test` 在临时目录自检启动后退出。不要在运行时直接复制 SQLite 的单个主文件作为备份，应使用“导出备份”或先退出程序。
+**旧备份不能直接导入新应用。** `.klb` 容器（`KLB1`）内嵌品牌格式串：旧版为 `KylinList.Entities`，新版为 `KylinMemo.Entities`，双方都会拒绝对方的文件；旧 `.knb`、旧 `.json` 同样不作为新备份导入，自动导入也**不传输 `.klb`**。如果手里只有旧 `.klb`，先用旧程序把它恢复到旧程序自己的数据库格式；那不会转换成兼容的主线格式。
+
+**首次使用时自动导入旧数据（经用户确认）：**
+
+- 只在**首次前台启动**且新数据目录**全新、空、未初始化**时提供；新数据目录已有文件或曾初始化（哪怕只有一个空的 `kylinmemo.db`）就直接**跳过导入**，绝不覆盖或合并已有数据。开发者隔离运行（`--data-dir`）与 `--smoke-test` 不走自动导入。
+- 只识别旧应用的**标准默认数据位置**：Linux 为 `~/.local/share/kylinlist/kylinlist.db`，Windows 为旧程序的标准 `AppLocalDataLocation` 目录；**不识别**便携版或自定义 `--data-dir` 覆盖的目录。
+- 前台首启检测到旧数据候选时提供三个按钮：`导入`、`不导入，开始使用`、`退出，下次决定`（默认按钮与关闭窗口都是 `退出，下次决定`，不创建数据库；选择 `不导入，开始使用` 后新数据目录会初始化，后续不再自动提示）。后台启动（例如登录自启）遇到候选一律暂缓到下一次前台启动，且**不创建数据库**。
+- 开始导入前请先从托盘**完全退出旧程序**。旧程序仍在运行、数据库被锁或复制/校验失败时，保留旧数据且**不会自动初始化新数据库**；对话框提示原因并提供 `重试`，同时保留 `不导入，开始使用` 与 `退出，下次决定`。若旧程序异常退出、有残留锁，或旧数据库存在未处理回滚日志（`-journal`）/无法校验的 WAL，请先用原版本旧程序打开旧库并正常退出（完成 SQLite 恢复），再重试导入。
+- 导入先在**暂存区**完成复制、探测与兼容升级，确认后才从**同一文件系统**把数据库与整个 `attachments/` 附件目录**原子发布**为新数据目录；失败不会留下半成品，也不会改动已有数据。
+- 兼容范围：只接受主线数据库 schema **v11**，或 **v5–v9**（在暂存副本上逐级事务升级到 v11，任一步失败则回滚并拒绝）。旧 `build/1.0.x` 分支及 `v1.0.1` / `v1.0.3` 标签使用过的 **schema 10 不属于主线，会被明确拒绝且不改写**；**v4 及更早的旧产品文件同样不支持**。遇到这两类库会拒绝导入：保留原始数据原样，按[数据模型](docs/data-model.md)的兼容范围单独核查映射（对应检查在 `src/db/Database.cpp`）；用旧版程序恢复旧 `.klb` 不会把它转换成兼容的主线格式，不能当作 schema 10 的迁移方案。
+- 导入**不合并**，不复制 `settings.ini`、自启项或 `updates/` 缓存；旧程序与旧数据继续保留；窗口布局、显示偏好等 Qt 设置不会迁移，需要在新程序里重新设置。附件字节在 `attachments/` 目录里、SQLite 只存元数据，因此导入会同时处理主库与整个附件目录（文件名不变）；只搬主库会留下任务与附件条目却丢失附件文件。
+- 旧的手工复制说明不再是主路径；若自行手工搬运，仍必须同时复制已关闭的 `kylinlist.db`（改名 `kylinmemo.db`）与整个 `attachments/`，并遵守同一兼容范围、全新空目录与两程序均关闭的要求。
+
+（此前手工复制路径的本地合成冒烟属于 **pre-logo / pre-automatic-import 证据**；本轮验证与历史结果统一记录在[兼容性基线](docs/kylin-development-workflow.md)证据表。）
+
+开发时可用 `kylinmemo --data-dir <独立目录>` 隔离真实数据，也可设置 `KYLINMEMO_DATA_DIR`；`--smoke-test` 在临时目录自检启动后退出。不要在运行时直接复制 SQLite 的单个主文件作为备份，应使用“导出备份”或先退出程序。
+
+## 更新通道
+
+新程序使用独立的更新地址命名空间：清单为 `<基础地址>/updates/v2/stable/manifest.json`，安装包仍在 `<基础地址>/updates/files/...`；旧程序的 `/updates/v1/` 通道保持冻结，老客户端不会看到也装不到新包。服务端新命名空间必须使用全新的独立数据根，不与旧根共用目录，也不做别名；相关部署属于后续单独授权的生产操作。相邻的离线 APT 项目本次未被改动，仍按旧 CI 元数据、路径与包名（`kylinlist`）取包；把新的官方 `kylinmemo` deb 接入它是后续单独变更，接入后两台已知麒麟机器可引用同一份 ARM64 deb。详见[内网软件更新](docs/updates.md)。

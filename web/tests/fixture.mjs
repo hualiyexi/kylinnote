@@ -28,17 +28,37 @@ export function fixture() {
   const dropVersion = makeDropClock()
   const preferences = Object.create(null)
   const presentSnapshot = () => ({ ...snapshot, tasks: tasks.map(presentTask), dropVersion: dropVersion(snapshot) })
-  const settings = { autostart: false, autostartWritable: true, showCompleted: false, showDetails: false, sidebarHidden: false, calendarWeeks: 5 }
+  const settings = { autostart: false, autostartWritable: true, showCompleted: false, showDetails: false, sidebarHidden: false, calendarWeeks: 5, avatarChoice: 'custom' }
+  const avatarChoices = ['custom', 'black', 'white', 'cinnabar']
+  let avatar = null
   const calls = []
   const respond = (value, status = 200) => new Response(JSON.stringify(value), {
     status, headers: { 'Content-Type': 'application/json' },
   })
   async function fetch(path, options) {
     const { method, headers } = options
-    const binary = headers.get('Content-Type') === 'application/octet-stream'
+    const avatarUpload = method === 'PUT' && path === '/api/v1/profile/avatar'
+    const binary = avatarUpload || headers.get('Content-Type') === 'application/octet-stream'
     const body = binary ? options.body : options.body ? JSON.parse(options.body) : null
     calls.push({ path, method, body, options })
     if (headers.get('Authorization') !== 'Bearer fixture-only') return respond({ error: '会话失效' }, 401)
+    if (path === '/api/v1/profile/avatar') {
+      if (method === 'GET') {
+        if (!avatar) return new Response(null, { status: 204 })
+        return new Response(avatar, { status: 200, headers: { 'Content-Type': 'image/png' } })
+      }
+      if (method === 'PUT') {
+        if (headers.get('Content-Type') !== 'image/png') return respond({ error: '仅接受 PNG' }, 415)
+        avatar = body
+        settings.avatarChoice = 'custom'
+        return respond({ ok: true })
+      }
+      if (method === 'DELETE') {
+        avatar = null
+        settings.avatarChoice = 'custom'
+        return respond({ ok: true })
+      }
+    }
     const [type, id, operation, subId, action] = path.slice('/api/v1/'.length).split('/').map(decodeURIComponent)
     if (method === 'GET' && path === '/api/v1/tasks') return respond(presentSnapshot())
     if (type === 'view-preferences' && method === 'GET') return respond({ preferences })
@@ -46,6 +66,7 @@ export function fixture() {
     if (path === '/api/v1/settings') {
       if (method === 'GET') return respond({ settings: { ...settings } })
       if (method === 'PUT') {
+        if ('avatarChoice' in body && !avatarChoices.includes(body.avatarChoice)) return respond({ error: '头像选项无效。' }, 400)
         Object.assign(settings, body)
         return respond({ settings: { ...settings } })
       }
@@ -173,9 +194,9 @@ export function fixture() {
     if (!task) return respond({ error: '任务不存在' }, 404)
     if (type === 'tasks' && operation === 'attachments' && !subId && method === 'POST') {
       if (!(body instanceof Blob) || body.size < 1 || body.size > 2 * 1024 * 1024) return respond({ error: '附件大小无效' }, 400)
-      if (headers.get('X-KylinList-Revision') !== task.revision) return respond({ error: '任务已被修改' }, 409)
+      if (headers.get('X-KylinMemo-Revision') !== task.revision) return respond({ error: '任务已被修改' }, 409)
       if (task.deleted || lists.find(list => list.id === task.listId)?.archived) return respond({ error: '当前项目不可编辑' }, 409)
-      const originalName = Buffer.from(headers.get('X-KylinList-File-Name') || '', 'base64').toString('utf8')
+      const originalName = Buffer.from(headers.get('X-KylinMemo-File-Name') || '', 'base64').toString('utf8')
       if (!originalName) return respond({ error: '附件文件名无效' }, 400)
       const extension = originalName.includes('.') ? originalName.split('.').pop().toLowerCase() : ''
       const mime = extension === 'xlsx' ? 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet'

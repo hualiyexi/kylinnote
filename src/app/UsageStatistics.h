@@ -1,5 +1,5 @@
-#ifndef KYLINLIST_USAGESTATISTICS_H
-#define KYLINLIST_USAGESTATISTICS_H
+#ifndef KYLINMEMO_USAGESTATISTICS_H
+#define KYLINMEMO_USAGESTATISTICS_H
 
 #include <QDateTime>
 #include <QtGlobal>
@@ -23,4 +23,4 @@ struct UsageStatistics {
 
 } // namespace kl
 
-#endif // KYLINLIST_USAGESTATISTICS_H
+#endif // KYLINMEMO_USAGESTATISTICS_H

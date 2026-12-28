@@ -1,21 +1,26 @@
 #!/usr/bin/env python3
 """从同一品牌母版生成 Qt / Web / site / Linux / Windows 全部品牌资源（仅本地，无外网、无第三方素材）。
 
-母版：src/resources/icons/kylinlist.svg（本地原创 SVG，纯 presentation 属性，Qt 5.12 与 Chrome 78 通用）。
+母版：src/resources/icons/kylinmemo.svg（用户提供的本地原创「角勾」朱砂红版 SVG，
+纯 presentation 属性，Qt 5.5 / 5.12 与 Chrome 78 通用）。
+托盘单色母版：src/resources/icons/kylinmemo-tray-black.svg 与 kylinmemo-tray-white.svg
+（同一「角勾」几何的 #000000 / #FFFFFF 显式填充版，供原生托盘图标黑白变体）。
 
 派生产物（全部入库，构建期无需 Python / QtSvg 工具）：
   - Qt / Linux / Web / site 共用同一 SVG：
-      src/resources/icons/kylinlist.svg（母版本体，CMake 已安装到 hicolor/scalable/apps）
+      src/resources/icons/kylinmemo.svg（母版本体，CMake 已安装到 hicolor/scalable/apps）
       web/src/logo.svg（逐字节同母版；ProfileAvatar.vue 默认头像/品牌 Logo 引用，index.html 另引用 PNG favicon）
-      server/site/assets/kylinlist.svg（逐字节同母版；官网与 /s/ 页头、主图与 favicon 引用）
+      server/site/assets/kylinmemo.svg（逐字节同母版；官网与 /s/ 页头、主图与 favicon 引用）
   - Linux hicolor PNG（无 qsvgicon 环境下麒麟 UKUI 菜单/桌面兜底）：
-      src/resources/icons/hicolor/<N>x<N>/apps/kylinlist.png
+      src/resources/icons/hicolor/<N>x<N>/apps/kylinmemo.png
   - Web favicon PNG（Chromium 78 对 SVG favicon 支持不稳定）：
       web/src/favicon.png（32x32）
   - Windows 多尺寸 ICO（EXE 资源与 Inno SetupIconFile 共用）：
-      packaging/windows/kylinlist.ico（16/24/32/48/64/128/256，PNG 压缩帧，32bpp ARGB）
+      packaging/windows/kylinmemo.ico（16/24/32/48/64/128/256，PNG 压缩帧，32bpp ARGB）
   - Qt 运行时内嵌图标数据头（默认应用/托盘/提醒窗图标，白标未配置或失效时的默认品牌图标）：
       src/app/BrandingLogoData.h
+  - 原生托盘黑白单色变体内嵌图标数据头（仅用户显式选择托盘单色变体时使用）：
+      src/app/TrayIconData.h
 
 依赖：Python 3 标准库 + Qt 5.12 开发环境（用于编译一次临时 QSvgRenderer 辅助程序）。
 查找 Qt 顺序：--qmake 参数 > QMAKE 环境变量 > PATH 中 qmake > Windows 仓库 .tools 下 Qt 5.12.8。
@@ -31,13 +36,16 @@ import sys
 import tempfile
 
 ROOT = Path(__file__).resolve().parents[2]
-MASTER = ROOT / "src" / "resources" / "icons" / "kylinlist.svg"
+MASTER = ROOT / "src" / "resources" / "icons" / "kylinmemo.svg"
+TRAY_BLACK_SVG = ROOT / "src" / "resources" / "icons" / "kylinmemo-tray-black.svg"
+TRAY_WHITE_SVG = ROOT / "src" / "resources" / "icons" / "kylinmemo-tray-white.svg"
 
 # Linux hicolor 覆盖常见麒麟 UKUI / KDE / GTK 菜单尺寸。
 HICOLOR_SIZES = [16, 22, 24, 32, 48, 64, 128, 256]
 # Windows EXE / Inno 与内嵌 QIcon 的多尺寸集合。
 WINDOWS_ICO_SIZES = [16, 24, 32, 48, 64, 128, 256]
 EMBEDDED_QT_SIZES = [16, 24, 32, 48, 64, 128, 256]
+TRAY_ICON_SIZES = [16, 24, 32, 48, 64]
 WEB_FAVICON_SIZE = 32
 
 PNG_SIGNATURE = b"\x89PNG\r\n\x1a\n"
@@ -98,7 +106,7 @@ def build_svg_renderer(qmake, cxx, work_dir):
     return exe, libs
 
 
-def render_into(renderer, qt_lib_dir, sizes, out_dir):
+def render_into(renderer, qt_lib_dir, svg_path, sizes, out_dir):
     out_dir.mkdir(parents=True, exist_ok=True)
     env = os.environ.copy()
     if os.name == "nt":
@@ -106,7 +114,7 @@ def render_into(renderer, qt_lib_dir, sizes, out_dir):
         env["PATH"] = str(qt_bin) + os.pathsep + str(qt_lib_dir) + os.pathsep + env.get("PATH", "")
     else:
         env["LD_LIBRARY_PATH"] = str(qt_lib_dir) + os.pathsep + env.get("LD_LIBRARY_PATH", "")
-    cmd = [str(renderer), str(MASTER), str(out_dir)] + [str(s) for s in sorted(set(sizes))]
+    cmd = [str(renderer), str(svg_path), str(out_dir)] + [str(s) for s in sorted(set(sizes))]
     subprocess.run(cmd, env=env, check=True)
     result = {}
     for size in sorted(set(sizes)):
@@ -157,8 +165,8 @@ def format_c_array(name, data):
 
 def make_brand_header(png_by_size, sizes):
     parts = [
-        "// 由 tools/brand/generate_brand_assets.py 从 src/resources/icons/kylinlist.svg 生成，请勿手改。",
-        "// 母版本地原创：珊瑚红圆角底 + 米白折角便签 + 笑脸（两个圆点和短笑弧）。内嵌多尺寸 PNG 使 Qt 默认图标不依赖 qsvgicon 插件。",
+        "// 由 tools/brand/generate_brand_assets.py 从 src/resources/icons/kylinmemo.svg 生成，请勿手改。",
+        "// 母版为用户提供的本地原创「角勾」朱砂红版（#D93829 对勾长臂延伸为麒麟弯角）。内嵌多尺寸 PNG 使 Qt 默认图标不依赖 qsvgicon 插件。",
         "#pragma once",
         "#include <cstddef>",
         "",
@@ -191,6 +199,49 @@ def make_brand_header(png_by_size, sizes):
     return "\n".join(parts)
 
 
+def make_tray_header(black_pngs, white_pngs, sizes):
+    parts = [
+        "// 由 tools/brand/generate_brand_assets.py 从 src/resources/icons/kylinmemo-tray-black.svg",
+        "// 与 kylinmemo-tray-white.svg 生成，请勿手改。",
+        "// 原生托盘单色变体内嵌 PNG（仅用户显式选择黑白托盘图标时使用；默认仍走 Branding::effectiveAppIcon()）。",
+        "// 预光栅化多尺寸 PNG 使托盘切换不依赖 qsvgicon 插件，Windows 与麒麟 UKUI 均可直接解码。",
+        "#pragma once",
+        "#include <cstddef>",
+        "",
+        "namespace kl {",
+        "namespace TrayIconDetail {",
+        "",
+        "struct EmbeddedTrayIconPng {",
+        "    int size;",
+        "    const unsigned char *data;",
+        "    std::size_t byteSize;",
+        "};",
+        "",
+    ]
+    for prefix, pngs in (("kTrayBlackPng", black_pngs), ("kTrayWhitePng", white_pngs)):
+        for size in sizes:
+            parts.append(format_c_array("%s%d" % (prefix, size), pngs[size]))
+            parts.append("")
+    parts.append("static const EmbeddedTrayIconPng kTrayBlackIconPngs[] = {")
+    for size in sizes:
+        name = "kTrayBlackPng%d" % size
+        parts.append("    {%d, %s, sizeof(%s)}," % (size, name, name))
+    parts.append("};")
+    parts.append("")
+    parts.append("static const EmbeddedTrayIconPng kTrayWhiteIconPngs[] = {")
+    for size in sizes:
+        name = "kTrayWhitePng%d" % size
+        parts.append("    {%d, %s, sizeof(%s)}," % (size, name, name))
+    parts.append("};")
+    parts.append("")
+    parts += [
+        "} // namespace TrayIconDetail",
+        "} // namespace kl",
+        "",
+    ]
+    return "\n".join(parts)
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--qmake", help="Qt 5.12 qmake 路径")
@@ -200,23 +251,27 @@ def main():
     master_bytes = MASTER.read_bytes()
     qmake = find_qmake(args.qmake)
     cxx = find_compiler(args.cxx)
-    print("master: %s" % MASTER.relative_to(ROOT))
-    print("qmake:  %s" % qmake)
-    print("cxx:    %s" % cxx)
+    print("master:      %s" % MASTER.relative_to(ROOT))
+    print("tray black:  %s" % TRAY_BLACK_SVG.relative_to(ROOT))
+    print("tray white:  %s" % TRAY_WHITE_SVG.relative_to(ROOT))
+    print("qmake:       %s" % qmake)
+    print("cxx:         %s" % cxx)
 
-    with tempfile.TemporaryDirectory(prefix="kylinlist-brand-") as tmp:
+    with tempfile.TemporaryDirectory(prefix="kylinmemo-brand-") as tmp:
         tmp_path = Path(tmp)
         renderer, qt_libs = build_svg_renderer(qmake, cxx, tmp_path)
         needed = set(HICOLOR_SIZES) | set(WINDOWS_ICO_SIZES) | set(EMBEDDED_QT_SIZES) | {WEB_FAVICON_SIZE}
-        pngs = render_into(renderer, qt_libs, needed, tmp_path / "png")
+        pngs = render_into(renderer, qt_libs, MASTER, needed, tmp_path / "png")
+        tray_black = render_into(renderer, qt_libs, TRAY_BLACK_SVG, TRAY_ICON_SIZES, tmp_path / "tray-black")
+        tray_white = render_into(renderer, qt_libs, TRAY_WHITE_SVG, TRAY_ICON_SIZES, tmp_path / "tray-white")
 
     # 1) 同一 SVG 母版逐字节同步到 Web 与官网资源（Qt/Linux 直接使用母版路径）。
     write_bytes(ROOT / "web" / "src" / "logo.svg", master_bytes)
-    write_bytes(ROOT / "server" / "site" / "assets" / "kylinlist.svg", master_bytes)
+    write_bytes(ROOT / "server" / "site" / "assets" / "kylinmemo.svg", master_bytes)
 
     # 2) Linux hicolor PNG 多尺寸。
     for size in HICOLOR_SIZES:
-        target = ROOT / "src" / "resources" / "icons" / "hicolor" / ("%dx%d" % (size, size)) / "apps" / "kylinlist.png"
+        target = ROOT / "src" / "resources" / "icons" / "hicolor" / ("%dx%d" % (size, size)) / "apps" / "kylinmemo.png"
         write_bytes(target, pngs[size])
 
     # 3) Web 32x32 PNG favicon（供 Chromium 78 使用），官网同步一份 PNG favicon 资源。
@@ -224,11 +279,12 @@ def main():
     write_bytes(ROOT / "server" / "site" / "assets" / "favicon-32.png", pngs[WEB_FAVICON_SIZE])
 
     # 4) Windows 多尺寸 ICO（EXE .rc 与 Inno SetupIconFile 共用）。
-    write_bytes(ROOT / "packaging" / "windows" / "kylinlist.ico", make_ico(pngs, WINDOWS_ICO_SIZES))
+    write_bytes(ROOT / "packaging" / "windows" / "kylinmemo.ico", make_ico(pngs, WINDOWS_ICO_SIZES))
 
-    # 5) Qt 运行时内嵌默认品牌图标数据。
+    # 5) Qt 运行时内嵌默认品牌图标数据与原生托盘黑白变体图标数据。
     write_text(ROOT / "src" / "app" / "BrandingLogoData.h", make_brand_header(pngs, EMBEDDED_QT_SIZES))
-    print("done: all brand assets generated from one master SVG")
+    write_text(ROOT / "src" / "app" / "TrayIconData.h", make_tray_header(tray_black, tray_white, TRAY_ICON_SIZES))
+    print("done: all brand assets generated from local master SVGs")
 
 
 if __name__ == "__main__":

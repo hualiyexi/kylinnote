@@ -1,3 +1,5 @@
+#include <functional>
+#include "UiCompat.h"
 #include "ColorPickerPopup.h"
 
 #include <QConicalGradient>
@@ -548,7 +550,7 @@ void ColorPickerPopup::applyTheme()
     m_backButton->setIcon(AppIcons::icon(QStringLiteral("chevron-left"),
                                          ds::ColorToken::TextSecondary, 16));
     QPalette palette = m_hexEdit->palette();
-    palette.setColor(QPalette::PlaceholderText, token(ds::ColorToken::TextTertiary));
+    kl::setPlaceholderTextColor(palette, token(ds::ColorToken::TextTertiary));
     m_hexEdit->setPalette(palette);
     // 彩虹环带主题边框色，主题切换后重建。
     m_customEntry->setIcon(QIcon(rainbowSwatchPixmap(18)));
@@ -646,7 +648,7 @@ void ColorPickerPopup::popupAt(QWidget* anchor, bool above)
     QPoint position(top.x() - kShadowMargin,
                     above ? top.y() - height() + kShadowMargin - 4
                           : bottom.y() - kShadowMargin + 4);
-    QScreen* screen = QGuiApplication::screenAt(top);
+    QScreen* screen = kl::screenAt(top);
     if (!screen) screen = QGuiApplication::primaryScreen();
     if (screen) {
         const QRect available = screen->availableGeometry();

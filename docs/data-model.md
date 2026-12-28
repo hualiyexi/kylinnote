@@ -1,12 +1,12 @@
-# 麒麟清单数据模型与本地服务契约
+# 麒麟备忘录数据模型与本地服务契约
 
-麒麟清单（KylinList）以**实体**为核心：任务与笔记共用同一张表，靠 `kind` 区分；桌面便签只是任务在某一台设备上的窗口投影。本文描述 `kylinlist.db` 的本地数据契约，以及仅为未来可选账号同步保留的边界。当前模型不设置工作区；文件夹与清单负责组织全部本地实体。
+麒麟备忘录（KylinMemo）以**实体**为核心：任务与笔记共用同一张表，靠 `kind` 区分；桌面便签只是任务在某一台设备上的窗口投影。本文描述 `kylinmemo.db` 的本地数据契约，以及仅为未来可选账号同步保留的边界。当前模型不设置工作区；文件夹与清单负责组织全部本地实体。
 
 最后核对：2026-12-27。当前实现使用 schema v11、备份 v6（兼容读入 v2–v5）；实施步骤见[数据模型重构实施指引](data-model-refactor.md)。
 
 ## 当前范围：只有本地 SQLite
 
-- 默认数据库是 Linux 的 `~/.local/share/kylinlist/kylinlist.db`；Windows 使用 Qt `AppLocalDataLocation` 下的 `kylinlist.db`。`KYLINLIST_DATA_DIR` 或 `--data-dir` 可指定独立的开发、测试目录。
+- 默认数据库是 Linux 的 `~/.local/share/kylinmemo/kylinmemo.db`；Windows 使用 Qt `AppLocalDataLocation` 下的 `kylinmemo.db`。`KYLINMEMO_DATA_DIR` 或 `--data-dir` 可指定独立的开发、测试目录。
 - 使用 SQLite，启用 `foreign_keys=ON`、WAL、`busy_timeout` 和 `synchronous=NORMAL`。所有连接、仓储和调度器遵守其线程归属，写操作在事务中提交。
 - 数据库标识为 ASCII `KLST` 对应的 `application_id`（`0x4B4C5354`），当前 `user_version = 11`。接受完全为空的新库、标识正确的 v11 库，以及可逐级事务升级到 v11 的 v5–v9 库；错误标识、旧线 v10、未来版本和更早旧产品文件一律拒绝打开。
 - **主线保留 v5–v9 的逐级数据库迁移，不得删库重建或把重新导入当作升级路径。** v5→v7 在各自单事务补清单外观/归档与文件夹图标；v7→v8 在单事务为 `entities` 补可空 `all_day_end_date`，旧行保持 NULL（单日全天）；v8→v9 补 `lists.pinned`、`entities.continuous_reminder/recurrence_cycle` 与本机持续提醒确认字段，旧行分别按未置顶、未开启、周期 0、未确认迁移。为允许艾宾浩斯 `ERULE` 而重建 `recurrence_series` 时，必须在同一事务逐列核对全部旧行与标识、检查外键并恢复原外键开关。保留既有 UUID、实体、清单、提醒及投递、附件、完成/放弃/回收状态、重复链接和版本数据；任一步失败会回滚该步，不抹掉已提交的前序迁移。旧 `notes.db` 仍保留在原处，不读取、不转换、不删除。
@@ -288,7 +288,7 @@ ORDER BY (pinned_at_utc_ms IS NOT NULL) DESC, pinned_at_utc_ms DESC, <视图内�
 
 ### 格式与上限
 
-- 容器魔数 `KLB1`，元数据标识 `KylinList.Entities`，当前导出版本 6（在 v5 的清单置顶、持续提醒、重复实例周期与保存过滤器基础上增加实体 `pinnedOrder`）；读入兼容 v2–v5，旧备份按字段语义补未置顶、未开启持续提醒、周期 0 与置顶序 0 等默认值。实体的可选 `allDayEndDate` 沿用 v4 起容器，缺键即单日全天。旧程序因元数据版本不匹配而拒绝新备份，防止静默丢失外观、归档与新状态。
+- 容器魔数 `KLB1`，元数据标识 `KylinMemo.Entities`，当前导出版本 6（在 v5 的清单置顶、持续提醒、重复实例周期与保存过滤器基础上增加实体 `pinnedOrder`）；读入兼容 v2–v5，旧备份按字段语义补未置顶、未开启持续提醒、周期 0 与置顶序 0 等默认值。实体的可选 `allDayEndDate` 沿用 v4 起容器，缺键即单日全天。旧程序因元数据版本不匹配而拒绝新备份，防止静默丢失外观、归档与新状态。更名前的旧 `.klb` 使用不同元数据标识，不在新程序的直接兼容范围内。
 - 容器总大小 2 GiB；元数据块 256 MiB，超出时返回明确错误，不解析、不部分写入；单个附件仍为 2 MiB。
 - 附件内容按帧流式读写，不整体载入内存。
 

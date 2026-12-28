@@ -1,3 +1,5 @@
+#include "UiCompat.h"
+#include "QtCompat.h"
 #include <cstdio>
 #include <QApplication>
 #include <QAction>
@@ -55,7 +57,7 @@
 #include <qt_windows.h>
 #endif
 #include "app/NoteManager.h"
-#include "app/KylinListApp.h"
+#include "app/KylinMemoApp.h"
 #include "app/ReminderScheduler.h"
 #include "app/Settings.h"
 #include "app/TaskStore.h"
@@ -240,7 +242,7 @@ private slots:
     void init() {
         m_dir.reset(new QTemporaryDir);
         QVERIFY(m_dir->isValid());
-        qputenv("KYLINLIST_DATA_DIR", m_dir->path().toUtf8());
+        qputenv("KYLINMEMO_DATA_DIR", m_dir->path().toUtf8());
         QSettings::setPath(
             QSettings::IniFormat, QSettings::UserScope, m_dir->path() + QStringLiteral("/settings"));
         for (const QString& key : {QStringLiteral("all"), QStringLiteral("today"),
@@ -251,7 +253,7 @@ private slots:
             Settings::instance().setSmartListVisibility(key, Settings::SmartListVisibility::Show);
         ThemeManager::instance().setPreference(ThemeManager::Preference::Light);
         QString error;
-        QVERIFY2(Database::instance().openAt(m_dir->path() + QStringLiteral("/kylinlist.db"), &error),
+        QVERIFY2(Database::instance().openAt(m_dir->path() + QStringLiteral("/kylinmemo.db"), &error),
                  qPrintable(error));
         m_store.reset(new TaskStore(Database::instance().connection()));
         QVERIFY(m_store->load(&error));
@@ -328,7 +330,7 @@ private slots:
     }
     void updateDialogShowsAccumulatedNotesAndPostpone() {
         updates::InstallIdentity identity;
-        identity.product = QStringLiteral("kylinlist");
+        identity.product = QStringLiteral("kylinmemo");
         identity.platform = updates::currentBuildPlatform();
         identity.arch = updates::currentBuildArch();
         identity.variant = identity.platform == QStringLiteral("linux")
@@ -1041,7 +1043,7 @@ private slots:
         QVERIFY((GetWindowLongPtrW(hwnd, GWL_STYLE) & WS_THICKFRAME) != 0);
         RECT frame;
         QVERIFY(GetWindowRect(hwnd, &frame));
-        const qreal scale = panel.devicePixelRatioF();
+        const qreal scale = kl::devicePixelRatioF(&panel);
         const int border = qRound(6 * scale);
         struct Probe { int x; int y; LRESULT expected; };
         const Probe probes[] = {
@@ -1187,7 +1189,7 @@ private slots:
             QVERIFY(detailResize->isVisible());
             QVERIFY(!overlayResize->isVisible());
             QVERIFY(!shadow->isVisible());
-            const QString screenshots = QString::fromLocal8Bit(qgetenv("KYLINLIST_SCREENSHOT_DIR"));
+            const QString screenshots = QString::fromLocal8Bit(qgetenv("KYLINMEMO_SCREENSHOT_DIR"));
             if (!screenshots.isEmpty()) {
                 QVERIFY(QDir().mkpath(screenshots));
                 QVERIFY(panel.grab().save(screenshots + QStringLiteral("/detail-redocked-%1.png").arg(cycle)));
@@ -1221,11 +1223,11 @@ private slots:
         QVERIFY(!panel.findChild<QToolButton*>(QStringLiteral("ListSort")));
         QCOMPARE(account->size(), QSize(WorkspaceGeometry::RailAccountSize,
                                        WorkspaceGeometry::RailAccountSize));
-        QCOMPARE(rectIn(account, &panel).top(), 21 + WorkspaceGeometry::RailTopMargin);
+        QCOMPARE(rectIn(account, &panel).top(), 21 + static_cast<int>(WorkspaceGeometry::RailTopMargin));
         QTRY_VERIFY(navigation->count() > 0);
         QRect firstRow = navigation->visualItemRect(navigation->item(0));
         firstRow.moveTopLeft(navigation->viewport()->mapTo(&panel, firstRow.topLeft()));
-        QCOMPARE(firstRow.height(), WorkspaceGeometry::NavigationRowHeight);
+        QCOMPARE(firstRow.height(), static_cast<int>(WorkspaceGeometry::NavigationRowHeight));
         QCOMPARE(rectIn(toggle, &panel).center().y(), firstRow.center().y());
         QCOMPARE(toggle->iconSize(), QSize(WorkspaceGeometry::SidebarToggleIconSize,
                                           WorkspaceGeometry::SidebarToggleIconSize));
@@ -1249,7 +1251,7 @@ private slots:
         QVERIFY(expandInk.width() >= 12 && expandInk.height() >= 12);
         QVERIFY(toggle->icon().pixmap(20, 20).toImage()
                 == AppIcons::icon(IconId::SidebarCollapse, 20).pixmap(20, 20).toImage());
-        const QString screenshots = QString::fromLocal8Bit(qgetenv("KYLINLIST_SCREENSHOT_DIR"));
+        const QString screenshots = QString::fromLocal8Bit(qgetenv("KYLINMEMO_SCREENSHOT_DIR"));
         if (!screenshots.isEmpty()) {
             QVERIFY(QDir().mkpath(screenshots));
             const QImage top = panel.grab().toImage().copy(0, 0, panel.width(), 130);
@@ -1331,7 +1333,7 @@ private slots:
         QApplication::processEvents();
         QVERIFY(detail->isVisible());
         QVERIFY(!detail->property("overlay").toBool());
-        const QString screenshots = QString::fromLocal8Bit(qgetenv("KYLINLIST_SCREENSHOT_DIR"));
+        const QString screenshots = QString::fromLocal8Bit(qgetenv("KYLINMEMO_SCREENSHOT_DIR"));
         if (!screenshots.isEmpty() && !menuImage.isNull()) {
             QVERIFY(QDir().mkpath(screenshots));
             QVERIFY(menuImage.scaled(menuImage.width() * 2, menuImage.height() * 2,
@@ -1386,7 +1388,7 @@ private slots:
         model.setFilter(filter);
         activeIndex = model.indexForTask(activeId);
         QCOMPARE(activeIndex.data(TaskListModel::ScheduleRole).toString(), QStringLiteral("1天后"));
-        const QString screenshots = QString::fromLocal8Bit(qgetenv("KYLINLIST_SCREENSHOT_DIR"));
+        const QString screenshots = QString::fromLocal8Bit(qgetenv("KYLINMEMO_SCREENSHOT_DIR"));
         if (!screenshots.isEmpty()) {
             TaskPanel panel(m_store.get());
             panel.resize(1000, 700);
@@ -1429,7 +1431,7 @@ private slots:
         QCOMPARE(spy.count(), 2);
         QCOMPARE(spy.last().at(0).toBool(), true);
         QCOMPARE(spy.last().at(1).toBool(), false);
-        const QString screenshots = QString::fromLocal8Bit(qgetenv("KYLINLIST_SCREENSHOT_DIR"));
+        const QString screenshots = QString::fromLocal8Bit(qgetenv("KYLINMEMO_SCREENSHOT_DIR"));
         if (!screenshots.isEmpty()) {
             dialog.show();
             QApplication::processEvents();
@@ -2063,7 +2065,7 @@ private slots:
         QTRY_VERIFY(!picker);
         QCOMPARE(date->text(), chosen.toString(QStringLiteral("M月d日")));
         QVERIFY(date->property("hasDate").toBool());
-        const QString screenshots = QString::fromLocal8Bit(qgetenv("KYLINLIST_SCREENSHOT_DIR"));
+        const QString screenshots = QString::fromLocal8Bit(qgetenv("KYLINMEMO_SCREENSHOT_DIR"));
         if (!screenshots.isEmpty()) {
             const QImage image = quickFrame->grab().toImage();
             QVERIFY(QDir().mkpath(screenshots));
@@ -2133,7 +2135,7 @@ private slots:
                 if (qAlpha(checkImage.pixel(x, y)) > 40 && checkImage.pixel(x, y) != headerBg)
                     checkInk = true;
         QVERIFY(checkInk);
-        const QString screenshots = QString::fromLocal8Bit(qgetenv("KYLINLIST_SCREENSHOT_DIR"));
+        const QString screenshots = QString::fromLocal8Bit(qgetenv("KYLINMEMO_SCREENSHOT_DIR"));
         if (!screenshots.isEmpty()) {
             QVERIFY(QDir().mkpath(screenshots));
             const QImage image = detail->grab().toImage().copy(0, 0, detail->width(), 180);
@@ -2270,7 +2272,7 @@ private slots:
         AppToolTip::showText(QPoint(200, 200), singleLine);
         QApplication::processEvents();
         QVERIFY(!tipLabel->wordWrap());
-        QVERIFY(tipLabel->width() >= tipLabel->fontMetrics().horizontalAdvance(singleLine));
+        QVERIFY(tipLabel->width() >= kl::textWidth(tipLabel->fontMetrics(), singleLine));
         const QString wrapped = QStringLiteral("测").repeated(31);
         AppToolTip::showText(QPoint(200, 200), wrapped);
         QApplication::processEvents();
@@ -2713,10 +2715,10 @@ private slots:
         QVERIFY(different);
     }
     void bundledEmojiFontLoadsWithoutSystemEmoji() {
-        const QString fontPath = QFileInfo(QStringLiteral(KYLINLIST_SOURCE_DIR)
+        const QString fontPath = QFileInfo(QStringLiteral(KYLINMEMO_SOURCE_DIR)
             + QStringLiteral("/src/resources/fonts/NotoEmoji-Regular.ttf")).absoluteFilePath();
         QVERIFY2(QFileInfo::exists(fontPath), qPrintable(fontPath));
-        qputenv("KYLINLIST_EMOJI_FONT", fontPath.toUtf8());
+        qputenv("KYLINMEMO_EMOJI_FONT", fontPath.toUtf8());
         const QString family = ds::bundledEmojiFamilyName();
         QVERIFY2(!family.isEmpty(), "Qt 5.12 未能注册随包静态 Emoji 字体");
         QCOMPARE(ds::emojiFont().family(), family);
@@ -2779,13 +2781,13 @@ private slots:
         for (int y = qFloor(icon.top() * dpr); y <= qCeil(icon.bottom() * dpr); ++y) {
             for (int x = qFloor(icon.left() * dpr); x <= qCeil(icon.right() * dpr); ++x) {
                 if (!image.rect().contains(x, y)) continue;
-                const QColor pixel = image.pixelColor(x, y);
+                const QColor pixel = kl::pixelColor(image, x, y);
                 if (pixel.red() > 200 && pixel.green() > 100 && pixel.green() < 220
                     && pixel.blue() < 90) ++orangePixels;
             }
         }
         QVERIFY2(orangePixels > 20, qPrintable(QStringLiteral("pin icon pixels: %1").arg(orangePixels)));
-        const QString dir = qEnvironmentVariable("KYLINLIST_SCREENSHOT_DIR");
+        const QString dir = kl::envString("KYLINMEMO_SCREENSHOT_DIR");
         if (!dir.isEmpty()) {
             QDir().mkpath(dir);
             const QRect crop(qRound((rowRect.left() - 8) * dpr), qRound((rowRect.top() - 2) * dpr),
@@ -2868,7 +2870,7 @@ private slots:
                 for (int x = rowRect.left(); x <= rowRect.right(); ++x) {
                     const int px = qRound(x * dpr), py = qRound(y * dpr);
                     if (!image.rect().contains(px, py)) continue;
-                    const QColor pixel = image.pixelColor(px, py);
+                    const QColor pixel = kl::pixelColor(image, px, py);
                     // 标题为正文深色；橙色图标、蓝色“顺延”和灰色计数都不在阈值内。
                     if (pixel.red() < 120 && pixel.green() < 120 && pixel.blue() < 120) {
                         top = qMin(top, y);
@@ -2921,7 +2923,7 @@ private slots:
         const QModelIndex pinnedHeader = headerFor(QStringLiteral("pinned"));
         QVERIFY(pinnedHeader.isValid());
         const int expandedRows = model->rowCount();
-        const QString screenshotDir = qEnvironmentVariable("KYLINLIST_SCREENSHOT_DIR");
+        const QString screenshotDir = kl::envString("KYLINMEMO_SCREENSHOT_DIR");
         if (!screenshotDir.isEmpty()) {
             QVERIFY(QDir().mkpath(screenshotDir));
             QVERIFY(view->grab().save(screenshotDir + QStringLiteral("/section-expanded.png")));
@@ -3014,8 +3016,8 @@ private slots:
         // 普通行与文件夹行使用同一个 20px 图标盒，箭头不影响这条左轴。
         const QImage topIcon = render(top);
         const QImage folderIcon = render(folder);
-        QCOMPARE(iconLeft, NavigationGeometry::TitleLeft);
-        QCOMPARE(NavigationGeometry::FolderDisclosureWidth, 16);
+        QCOMPARE(iconLeft, static_cast<int>(NavigationGeometry::TitleLeft));
+        QCOMPARE(static_cast<int>(NavigationGeometry::FolderDisclosureWidth), 16);
         // 箭头与图标分别占据左侧区域和 14px 左轴，不再相互重叠。
         QVERIFY(NavigationGeometry::DisclosureLeft
                 + NavigationGeometry::DisclosureGlyphSize < iconLeft);
@@ -3024,13 +3026,13 @@ private slots:
             for (int x = NavigationGeometry::DisclosureLeft;
                  x < NavigationGeometry::DisclosureLeft
                      + NavigationGeometry::DisclosureGlyphSize; ++x)
-                if (folderIcon.pixelColor(x, y).alpha() > 0) ++arrowInk;
+                if (kl::pixelColor(folderIcon, x, y).alpha() > 0) ++arrowInk;
         QVERIFY(arrowInk > 0);
         QVERIFY(QRectF(NavigationGeometry::RowHorizontalInset, 10,
                        NavigationGeometry::FolderDisclosureWidth, 16)
                     .contains(QPointF(17, 18)));
         const QImage hovered = render(folder);
-        QCOMPARE(hovered.pixelColor(NavigationGeometry::DisclosureLeft + 1, 18).alpha(), 0);
+        QCOMPARE(kl::pixelColor(hovered, NavigationGeometry::DisclosureLeft + 1, 18).alpha(), 0);
         QStyleOptionViewItem hoverOption;
         hoverOption.rect = QRect(0, 0, 220, 36);
         hoverOption.state = QStyle::State_Enabled | QStyle::State_MouseOver;
@@ -3039,13 +3041,13 @@ private slots:
         QPainter hoverPainter(&hoverRow);
         delegate.paint(&hoverPainter, hoverOption, navigation.model()->index(navigation.row(folder), 0));
         hoverPainter.end();
-        QCOMPARE(hoverRow.pixelColor(NavigationGeometry::DisclosureLeft + 1, 18),
+        QCOMPARE(kl::pixelColor(hoverRow, NavigationGeometry::DisclosureLeft + 1, 18),
                  ThemeManager::instance().color(ds::ColorToken::RowHover));
-        QCOMPARE(hoverRow.pixelColor(NavigationGeometry::DisclosureLeft + 1, 18),
+        QCOMPARE(kl::pixelColor(hoverRow, NavigationGeometry::DisclosureLeft + 1, 18),
                  ThemeManager::instance().color(ds::ColorToken::RowHover));
 
         // 子清单缩进 22px，使用 16px 图形；所有导航图标下移 1px。
-        QCOMPARE(NavigationGeometry::FolderChildIndent, 26 - 4);
+        QCOMPARE(static_cast<int>(NavigationGeometry::FolderChildIndent), 26 - 4);
         QImage expectedChild(220, 36, QImage::Format_ARGB32_Premultiplied);
         expectedChild.fill(Qt::transparent);
         QPainter childPainter(&expectedChild);
@@ -3105,7 +3107,7 @@ private slots:
         QVERIFY(navigation && header);
         auto* disclosure = header->disclosureButton();
         QVERIFY(disclosure);
-        QCOMPARE(disclosure->x(), NavigationGeometry::DisclosureLeft);
+        QCOMPARE(disclosure->x(), static_cast<int>(NavigationGeometry::DisclosureLeft));
         const auto organizationVisible = [this, navigation]() {
             for (int row = 0; row < navigation->count(); ++row) {
                 const auto* item = navigation->item(row);
@@ -3154,7 +3156,7 @@ private slots:
         QApplication::processEvents();
         QVERIFY(card->property("hovered").toBool());
         const QImage hovered = card->grab().toImage();
-        QCOMPARE(hovered.pixelColor(3, hovered.height() / 2),
+        QCOMPARE(kl::pixelColor(hovered, 3, hovered.height() / 2),
                  ThemeManager::instance().color(ds::ColorToken::RowHover));
         QEvent leave(QEvent::Leave);
         QApplication::sendEvent(header, &leave);
@@ -3198,12 +3200,12 @@ private slots:
         QVERIFY(selectedIndex.isValid());
         QImage image = render(taskDelegate, selectedIndex, QSize(600, 44), QStyle::State_Selected);
         // 任务行背景从左侧 20px 开始；左边缘与内部都是选中底色，没有强调色边框。
-        QCOMPARE(image.pixelColor(21, 22), selectedColor);
-        QCOMPARE(image.pixelColor(30, 4), selectedColor);
+        QCOMPARE(kl::pixelColor(image, 21, 22), selectedColor);
+        QCOMPARE(kl::pixelColor(image, 30, 4), selectedColor);
         image = render(taskDelegate, model->indexForTask(hoveredId), QSize(600, 44),
                        QStyle::State_MouseOver);
-        QCOMPARE(image.pixelColor(21, 22), hoverColor);
-        QCOMPARE(image.pixelColor(30, 4), hoverColor);
+        QCOMPARE(kl::pixelColor(image, 21, 22), hoverColor);
+        QCOMPARE(kl::pixelColor(image, 30, 4), hoverColor);
 
         int allRow = -1;
         for (int row = 0; row < navigation->count(); ++row) {
@@ -3215,10 +3217,10 @@ private slots:
         const QModelIndex navIndex = navigation->model()->index(allRow, 0);
         QVERIFY(navIndex.isValid());
         QImage navImage = render(navDelegate, navIndex, QSize(220, 36), QStyle::State_Selected);
-        QCOMPARE(navImage.pixelColor(11, 18), selectedColor);
-        QCOMPARE(navImage.pixelColor(30, 4), selectedColor);
+        QCOMPARE(kl::pixelColor(navImage, 11, 18), selectedColor);
+        QCOMPARE(kl::pixelColor(navImage, 30, 4), selectedColor);
         navImage = render(navDelegate, navIndex, QSize(220, 36), QStyle::State_MouseOver);
-        QCOMPARE(navImage.pixelColor(11, 18), hoverColor);
+        QCOMPARE(kl::pixelColor(navImage, 11, 18), hoverColor);
     }
     void workspaceColumnsUseOwnBackgroundTokens() {
         const QString list = m_store->createList(QStringLiteral("列底色"), QString(),
@@ -3243,7 +3245,7 @@ private slots:
         const auto sample = [](QWidget* widget, const QPoint& point) {
             const QImage image = widget->grab().toImage();
             const qreal dpr = image.devicePixelRatio();
-            return image.pixelColor(qRound(point.x() * dpr), qRound(point.y() * dpr));
+            return kl::pixelColor(image, qRound(point.x() * dpr), qRound(point.y() * dpr));
         };
         const auto verify = [&](ThemeManager::Preference preference) {
             ThemeManager::instance().setPreference(preference);
@@ -3304,7 +3306,7 @@ private slots:
             QRect bounds;
             for (int y = 16; y < 28; ++y) {
                 for (int x = 22; x < 34; ++x) {
-                    if (image.pixelColor(x, y) == QColor(Qt::white)) continue;
+                    if (kl::pixelColor(image, x, y) == QColor(Qt::white)) continue;
                     bounds = bounds.isNull() ? QRect(x, y, 1, 1) : bounds.united(QRect(x, y, 1, 1));
                 }
             }
@@ -3351,9 +3353,9 @@ private slots:
         int dotPixels = 0, iconPixels = 0;
         for (int y = 10; y < 26; ++y) {
             for (int x = 150; x < 205; ++x)
-                if (isListColor(image.pixelColor(x, y))) ++dotPixels;
+                if (isListColor(kl::pixelColor(image, x, y))) ++dotPixels;
             for (int x = 20; x < 45; ++x)
-                if (isListColor(image.pixelColor(x, y))) ++iconPixels;
+                if (isListColor(kl::pixelColor(image, x, y))) ++iconPixels;
         }
         QVERIFY2(dotPixels > 10, qPrintable(QStringLiteral("dot pixels: %1").arg(dotPixels)));
         QCOMPARE(iconPixels, 0);  // 图标保持中性色，不再被清单颜色染色。
@@ -3435,7 +3437,7 @@ private slots:
                     navDelegate->paint(&separatorPainter, separatorOption,
                                        navigation->model()->index(row, 0));
                     separatorPainter.end();
-                    QCOMPARE(separator.pixelColor(110, 16),
+                    QCOMPARE(kl::pixelColor(separator, 110, 16),
                              ThemeManager::instance().color(ds::ColorToken::Divider));
                 }
                 QVERIFY(item->data(Qt::DisplayRole).toString().isEmpty());
@@ -3479,7 +3481,7 @@ private slots:
             for (int x = 0; x < 16; ++x)
                 QVERIFY(QColor::fromRgba(rows.pixel(x, y)) != expected);
         }
-        const QString screenshotDir = qEnvironmentVariable("KYLINLIST_SCREENSHOT_DIR");
+        const QString screenshotDir = kl::envString("KYLINMEMO_SCREENSHOT_DIR");
         if (!screenshotDir.isEmpty()) {
             QVERIFY(QDir().mkpath(screenshotDir));
             QVERIFY(navigation->grab().save(screenshotDir + QStringLiteral("/navigation-dividers.png")));
@@ -3514,8 +3516,8 @@ private slots:
         QSignalSpy postponeSpy(&delegate, &TaskDelegate::postponeActivated);
         QStyleOptionViewItem option; option.rect = QRect(0, 0, 560, 40);
         const QFontMetrics metrics(AppStyle::font(AppStyle::Font::Small));
-        const qreal dateWidth = qMin(112.0, metrics.horizontalAdvance(QStringLiteral("昨天")) + 8.0);
-        const qreal listWidth = qMin(72.0, metrics.horizontalAdvance(QStringLiteral("工作")) + 0.0) + 27.0;
+        const qreal dateWidth = qMin(112.0, kl::textWidth(metrics, QStringLiteral("昨天")) + 8.0);
+        const qreal listWidth = qMin(72.0, kl::textWidth(metrics, QStringLiteral("工作")) + 0.0) + 27.0;
         QMouseEvent dateEvent(QEvent::MouseButtonRelease,
                               QPointF(560 - 12 - dateWidth / 2, 20),
                               Qt::LeftButton, Qt::LeftButton, Qt::NoModifier);
@@ -3732,7 +3734,7 @@ private slots:
             if (asChild) {
                 const QImage indicator = view->viewport()->grab().toImage();
                 const qreal dpr = indicator.devicePixelRatio();
-                const QColor pixel = indicator.pixelColor(qRound((20 + (depth + 1) * 24 + 4) * dpr),
+                const QColor pixel = kl::pixelColor(indicator, qRound((20 + (depth + 1) * 24 + 4) * dpr),
                                                            qRound((rect.bottom() - 1) * dpr));
                 if (pixel != AppStyle::color(AppStyle::Color::Accent)) {
                     qDebug() << "missing indented drop indicator" << depth << pixel;
@@ -3978,12 +3980,12 @@ private slots:
         const qreal dpr = menuImage.devicePixelRatio();
         const int separatorY = menu->actionGeometry(separator).center().y();
         const auto menuPixel = [&](const QPoint& point) {
-            return menuImage.pixelColor(qRound(point.x() * dpr), qRound(point.y() * dpr));
+            return kl::pixelColor(menuImage, qRound(point.x() * dpr), qRound(point.y() * dpr));
         };
         QRect probeInk;
         for (int y = 0; y < menuImage.height(); ++y) {
             for (int x = 0; x < menuImage.width(); ++x) {
-                if (menuImage.pixelColor(x, y) != probeColor) continue;
+                if (kl::pixelColor(menuImage, x, y) != probeColor) continue;
                 const QRect pixel(x, y, 1, 1);
                 probeInk = probeInk.isNull() ? pixel : probeInk.united(pixel);
             }
@@ -4141,7 +4143,7 @@ private slots:
         legacyName->setText(QStringLiteral("已改为短名称"));
         QVERIFY(legacySave->isEnabled());
         editLegacy.setNewListDefaults(QString(), EntityKind::Task);
-        QCOMPARE(legacyName->maxLength(), kListNameMaxLength);
+        QCOMPARE(legacyName->maxLength(), static_cast<int>(kListNameMaxLength));
 
         ColorPickerPopup colors;
         colors.setInitialColor(QColor(QStringLiteral("#4CA1FF")));
@@ -4240,7 +4242,7 @@ private slots:
         for (QToolButton* day : days) {
             if (day->property("outsideMonth").toBool() || day->text().size() != 2) continue;
             day->ensurePolished();
-            const int textWidth = day->fontMetrics().horizontalAdvance(day->text());
+            const int textWidth = kl::textWidth(day->fontMetrics(), day->text());
             QVERIFY2(textWidth <= day->width() - 2,
                      qPrintable(QStringLiteral("%1: text=%2, cell=%3")
                                     .arg(day->text()).arg(textWidth).arg(day->width())));
@@ -4382,7 +4384,7 @@ private slots:
     }
 
     void backgroundReminderIsIndependentOfBrowser() {
-        KylinListApp app;
+        KylinMemoApp app;
         QString error;
         QVERIFY2(app.init(&error, true, true), qPrintable(error));
         auto* store = app.findChild<TaskStore*>();
@@ -4438,7 +4440,7 @@ private slots:
         const QString backup = m_dir->path() + QStringLiteral("/app-restore.klb"); QVERIFY(m_store->exportBackup(backup));
         const QString sentinel = m_store->createTask(QStringLiteral("应用恢复覆盖哨兵")); QVERIFY(!sentinel.isEmpty());
 
-        KylinListApp app; QString error; QVERIFY2(app.init(&error, true, true), qPrintable(error));
+        KylinMemoApp app; QString error; QVERIFY2(app.init(&error, true, true), qPrintable(error));
         QVERIFY(!Settings::instance().autostartInitialized());
         auto* notes = app.findChild<NoteManager*>(); auto* scheduler = app.findChild<ReminderScheduler*>();
         QVERIFY(notes && scheduler); QCOMPARE(notes->count(), 1);
@@ -4996,7 +4998,7 @@ private slots:
     }
 
     void organizationDragVisualPreview() {
-        const QString dir = qEnvironmentVariable("KYLINLIST_SCREENSHOT_DIR");
+        const QString dir = kl::envString("KYLINMEMO_SCREENSHOT_DIR");
         if (dir.isEmpty()) return;
         QVERIFY(QDir().mkpath(dir));
         const QDate today = toAppTime(appNow()).date();
@@ -5150,11 +5152,11 @@ private slots:
         panel.resize(1240, 820);
         panel.showTask(id);
         QTest::qWait(100);
-        const qreal expectedDpr = qEnvironmentVariable("KYLINLIST_EXPECT_DPR").toDouble();
+        const qreal expectedDpr = kl::envString("KYLINMEMO_EXPECT_DPR").toDouble();
         if (expectedDpr > 0)
-            QVERIFY2(qAbs(panel.devicePixelRatioF() - expectedDpr) < 0.01,
+            QVERIFY2(qAbs(kl::devicePixelRatioF(&panel) - expectedDpr) < 0.01,
                      qPrintable(QStringLiteral("实际 DPR=%1，预期=%2")
-                         .arg(panel.devicePixelRatioF()).arg(expectedDpr)));
+                         .arg(kl::devicePixelRatioF(&panel)).arg(expectedDpr)));
         auto* detail = panel.findChild<TaskDetailWidget*>(); QVERIFY(detail);
         auto* attachments = detail->findChild<AttachmentWidget*>(); QVERIFY(attachments);
         QTRY_VERIFY(attachments->isVisible());
@@ -5162,7 +5164,7 @@ private slots:
         auto* attachmentName = attachments->findChild<QLabel*>(QStringLiteral("AttachmentName")); QVERIFY(attachmentName);
         QVERIFY(attachmentIcon->isVisible()); QVERIFY(attachmentName->isVisible());
         QCOMPARE(attachmentName->text(), QStringLiteral("reference.png"));
-        const QString dir = qEnvironmentVariable("KYLINLIST_SCREENSHOT_DIR");
+        const QString dir = kl::envString("KYLINMEMO_SCREENSHOT_DIR");
         if (!dir.isEmpty()) {
             QVERIFY(QDir().mkpath(dir));
             QVERIFY(panel.grab().save(dir + QStringLiteral("/task-panel.png")));

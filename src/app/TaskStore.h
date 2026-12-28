@@ -1,5 +1,5 @@
-#ifndef KYLINLIST_TASKSTORE_H
-#define KYLINLIST_TASKSTORE_H
+#ifndef KYLINMEMO_TASKSTORE_H
+#define KYLINMEMO_TASKSTORE_H
 
 #include "../db/TaskRepository.h"
 #include "../domain/TaskDrop.h"
@@ -237,7 +237,7 @@ public:
     bool setLocalMeta(const QString &key, const QString &value);
     QVector<OutboxItem> outbox() const { return m_snapshot.outbox; }
 
-    // 仅接受 KylinList.Entities v2..v6 + KLB1 magic 的新 .klb 容器；不兼容旧备份。
+    // 仅接受 KylinMemo.Entities v2..v6 + KLB1 magic 的新 .klb 容器；不兼容旧备份。
     bool exportBackup(const QString &path);
     bool importBackup(const QString &path);
     QString lastError() const { return m_lastError; }
@@ -281,4 +281,4 @@ private:
 
 } // namespace kl
 
-#endif // KYLINLIST_TASKSTORE_H
+#endif // KYLINMEMO_TASKSTORE_H

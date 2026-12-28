@@ -160,7 +160,7 @@ QString UpdateService::cacheFilePath(const UpdateArtifact &artifact) const
         const int dot = artifact.path.lastIndexOf(QLatin1Char('.'));
         if (dot >= 0) suffix = artifact.path.mid(dot);
     }
-    return cacheDirPath() + QStringLiteral("/kylinlist_%1_%2_%3%4")
+    return cacheDirPath() + QStringLiteral("/kylinmemo_%1_%2_%3%4")
         .arg(m_manifest.version, m_identity.arch, m_identity.variant, suffix);
 }
 
@@ -195,13 +195,18 @@ void UpdateService::runCheck(bool automatic)
     m_checkAutomatic = automatic;
     m_verifiedFilePath.clear();
     setState(State::Checking);
-    const QUrl manifestRequestUrl = m_base.resolved(QUrl(QStringLiteral("updates/v1/stable/manifest.json")));
+    const QUrl manifestRequestUrl = m_base.resolved(QUrl(QStringLiteral("updates/v2/stable/manifest.json")));
     m_lastManifestUrl = manifestRequestUrl;
     QNetworkRequest request(manifestRequestUrl);
     // 禁止 QNAM 自动跟随 3xx：跨源跳转或 https 降级到 http 一律拒绝。
+#if QT_VERSION >= QT_VERSION_CHECK(5, 9, 0)
     request.setAttribute(QNetworkRequest::RedirectPolicyAttribute,
                          QNetworkRequest::ManualRedirectPolicy);
-    request.setRawHeader("User-Agent", "KylinList-Update");
+#else
+    // Before Qt 5.9 QNAM does not follow redirects unless the caller does so
+    // explicitly; the 3xx status is still checked below and rejected.
+#endif
+    request.setRawHeader("User-Agent", "KylinMemo-Update");
     QNetworkReply *reply = m_nam->get(request);
     m_checkReply = reply;
     const QPointer<QNetworkReply> guard(reply);
@@ -320,9 +325,11 @@ void UpdateService::download()
     }
     QNetworkRequest request(url);
     m_downloadUrl = url;
+#if QT_VERSION >= QT_VERSION_CHECK(5, 9, 0)
     request.setAttribute(QNetworkRequest::RedirectPolicyAttribute,
                          QNetworkRequest::ManualRedirectPolicy);
-    request.setRawHeader("User-Agent", "KylinList-Update");
+#endif
+    request.setRawHeader("User-Agent", "KylinMemo-Update");
     QNetworkReply *reply = m_nam->get(request);
     m_downloadReply = reply;
     startStallWatchdog();

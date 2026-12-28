@@ -10,7 +10,7 @@ refuses to touch a folder that does not carry it.
 Example (from repository root):
   pwsh -File packaging/publish-desktop.ps1
   pwsh -File packaging/publish-desktop.ps1 -SkipTests
-  pwsh -File packaging/publish-desktop.ps1 -TargetDir 'D:\KylinList-Test'
+  pwsh -File packaging/publish-desktop.ps1 -TargetDir 'D:\KylinMemo-Test'
 #>
 [CmdletBinding()]
 param(
@@ -28,8 +28,8 @@ param(
 $ErrorActionPreference = 'Stop'
 Set-StrictMode -Version Latest
 $ProjectDir = Split-Path -Parent $PSScriptRoot
-$MarkerName = '.kylinlist-portable'
-$DefaultTargetLeaf = 'KylinList-Test'
+$MarkerName = '.kylinmemo-portable'
+$DefaultTargetLeaf = 'KylinMemo-Test'
 
 if (-not $CMake) { $CMake = Join-Path $ProjectDir '.tools/cmake/bin/cmake.exe' }
 if (-not $Ninja) { $Ninja = Join-Path $ProjectDir '.tools/bin/ninja.exe' }
@@ -47,7 +47,7 @@ if ($TargetDir -eq [IO.Path]::GetPathRoot($TargetDir)) { throw "Refusing to mirr
 $TargetParent = Split-Path -Parent $TargetDir
 if (-not $TargetParent) { throw "Refusing to mirror into a top-level path: $TargetDir" }
 
-if (Get-Process -Name kylinlist -ErrorAction SilentlyContinue) {
+if (Get-Process -Name kylinmemo -ErrorAction SilentlyContinue) {
     throw "The preview build is still running. Close it first, then re-run: $TargetDir"
 }
 
@@ -56,7 +56,7 @@ $VersionMatch = [regex]::Match(
     '(?m)^\s*VERSION\s+([0-9]+\.[0-9]+\.[0-9]+)')
 if (-not $VersionMatch.Success) { throw 'Cannot parse project version from CMakeLists.txt' }
 $Version = $VersionMatch.Groups[1].Value
-$StageDir = Join-Path $BuildDir "package/KylinList-$Version-Windows-x64"
+$StageDir = Join-Path $BuildDir "package/KylinMemo-$Version-Windows-x64"
 
 if (-not $SkipBuild) {
     Write-Host "== Build + package -> $StageDir"
@@ -73,15 +73,15 @@ if (-not $SkipBuild) {
         '-SkipArchive'
     )
     if ($SkipTests) { $BuildArgs += '-SkipTests' }
-    $HostExe = [Environment]::ProcessPath
-    if (-not $HostExe) { $HostExe = (Get-Process -Id $PID).Path }
+    # Environment.ProcessPath requires .NET 5+; Windows PowerShell 5.1 (see #requires) lacks it.
+    $HostExe = (Get-Process -Id $PID).Path
     & $HostExe @BuildArgs
     if ($LASTEXITCODE -ne 0) { throw "build-windows.ps1 failed with exit code $LASTEXITCODE" }
-} elseif (-not (Test-Path -LiteralPath (Join-Path $StageDir 'kylinlist.exe'))) {
+} elseif (-not (Test-Path -LiteralPath (Join-Path $StageDir 'kylinmemo.exe'))) {
     throw "No staged package at $StageDir; drop -SkipBuild or build it first"
 }
 
-$SourceExe = Join-Path $StageDir 'kylinlist.exe'
+$SourceExe = Join-Path $StageDir 'kylinmemo.exe'
 if (-not (Test-Path -LiteralPath $SourceExe)) { throw "Staged executable missing: $SourceExe" }
 
 if (Test-Path -LiteralPath $TargetDir) {
@@ -109,7 +109,7 @@ $RobocopyCode = $LASTEXITCODE
 # robocopy: 0-7 are success, 8+ are failures.
 if ($RobocopyCode -ge 8) { throw "robocopy failed with exit code $RobocopyCode" }
 
-$TargetExe = Join-Path $TargetDir 'kylinlist.exe'
+$TargetExe = Join-Path $TargetDir 'kylinmemo.exe'
 if (-not (Test-Path -LiteralPath $TargetExe)) { throw "Mirrored executable missing: $TargetExe" }
 $SourceHash = (Get-FileHash -LiteralPath $SourceExe -Algorithm SHA256).Hash
 $TargetHash = (Get-FileHash -LiteralPath $TargetExe -Algorithm SHA256).Hash

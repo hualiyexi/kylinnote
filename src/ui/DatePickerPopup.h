@@ -1,5 +1,5 @@
-#ifndef KYLINLIST_DATEPICKERPOPUP_H
-#define KYLINLIST_DATEPICKERPOPUP_H
+#ifndef KYLINMEMO_DATEPICKERPOPUP_H
+#define KYLINMEMO_DATEPICKERPOPUP_H
 
 #include "../domain/Entity.h"
 
@@ -260,4 +260,4 @@ private:
 
 } // namespace kl
 
-#endif // KYLINLIST_DATEPICKERPOPUP_H
+#endif // KYLINMEMO_DATEPICKERPOPUP_H

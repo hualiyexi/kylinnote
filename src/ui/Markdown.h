@@ -1,5 +1,5 @@
-#ifndef KYLINLIST_MARKDOWN_H
-#define KYLINLIST_MARKDOWN_H
+#ifndef KYLINMEMO_MARKDOWN_H
+#define KYLINMEMO_MARKDOWN_H
 
 #include <QColor>
 #include <QHash>
@@ -46,4 +46,4 @@ private:
 };
 }  // namespace kl
 
-#endif // KYLINLIST_MARKDOWN_H
+#endif // KYLINMEMO_MARKDOWN_H

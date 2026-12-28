@@ -19,14 +19,12 @@
     { platform: "linux", arch: "arm64", variant: "system-qt", name: "下载 ARM64 版", detail: "银河麒麟 · 飞腾" },
     { platform: "linux", arch: "amd64", variant: "system-qt", name: "下载 x86_64 版", detail: "银河麒麟 · Intel / AMD" },
     { platform: "windows", arch: "amd64", variant: "setup", name: "下载 Windows 版", detail: "Windows x64 安装程序" },
-    { platform: "linux", arch: "arm64", variant: "bundled-qt", name: "ARM64 自包含 Qt 版", detail: "银河麒麟 · 飞腾" },
-    { platform: "linux", arch: "amd64", variant: "bundled-qt", name: "x86_64 自包含 Qt 版", detail: "银河麒麟 · Intel / AMD" },
     { platform: "windows", arch: "amd64", variant: "portable", name: "Windows x64 便携版", detail: "便携 ZIP 压缩包" }
   ];
 
   var userBundleTargets = [
-    { platform: "linux", arch: "arm64", variant: "user-bundle", name: "ARM64 用户级离线安装包", detail: "银河麒麟 · 飞腾 · 解压后运行“安装麒麟清单”" },
-    { platform: "linux", arch: "amd64", variant: "user-bundle", name: "x86_64 用户级离线安装包", detail: "银河麒麟 · Intel / AMD · 解压后运行“安装麒麟清单”" }
+    { platform: "linux", arch: "arm64", variant: "user-bundle", name: "ARM64 用户级离线安装包", detail: "银河麒麟 · 飞腾 · 解压后运行“安装麒麟备忘录”" },
+    { platform: "linux", arch: "amd64", variant: "user-bundle", name: "x86_64 用户级离线安装包", detail: "银河麒麟 · Intel / AMD · 解压后运行“安装麒麟备忘录”" }
   ];
 
   function clearElement(element) {
@@ -98,10 +96,7 @@
     var defaultIndex = 0;
     var defaultArtifact = findDownload(allTargets[defaultIndex]);
     if (!defaultArtifact) {
-      defaultIndex = 3;  // 系统 Qt 包缺失时仍以 ARM64 自包含包为默认。
-      defaultArtifact = findDownload(allTargets[defaultIndex]);
-    }
-    if (!defaultArtifact) {
+      // ARM64 系统 Qt 包是默认入口；缺失时按清单顺序选择下一个可用包，不假定任何旧版 bundle。
       for (var i = 1; i < allTargets.length; i += 1) {
         defaultArtifact = findDownload(allTargets[i]);
         if (defaultArtifact) { defaultIndex = i; break; }
@@ -182,7 +177,7 @@
     if (loadingPromise) return loadingPromise;
     statusElement.classList.remove("error");
     statusElement.textContent = "正在获取最新版本…";
-    loadingPromise = fetch("updates/v1/stable/manifest.json", { cache: "no-cache" })
+    loadingPromise = fetch("updates/v2/stable/manifest.json", { cache: "no-cache" })
       .then(function (response) {
         if (!response.ok) throw new Error("HTTP " + response.status);
         return response.json();

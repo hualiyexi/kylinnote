@@ -18,7 +18,7 @@ namespace ds {
 // ---------------------------------------------------------------------------
 // 原料层：裸色值。只有本命名空间允许出现颜色字面量。
 // 浅色值来源：考据静态资源（default_theme 色值）与 Web 现场实测；资料只在本机，未入库。
-// 深色值为 KylinList 自定，非滴答实测（考据无深色色值证据）。
+// 深色值为 KylinMemo 自定，非滴答实测（考据无深色色值证据）。
 // ---------------------------------------------------------------------------
 namespace raw {
 // 中性
@@ -56,7 +56,7 @@ constexpr QRgb L_RowHover = 0xFFF5F5F5;
 constexpr QRgb L_RowSelected = 0xFFF0F0F0;
 constexpr QRgb L_QuickAddBg = 0xFFF7F7F7;
 constexpr QRgb L_TooltipBg = 0xE6191919;
-// 深色中性阶（KylinList 自定）
+// 深色中性阶（KylinMemo 自定）
 constexpr QRgb D_Text = 0xFFE8EAED;
 constexpr QRgb D_TextSecondary = 0xFF9AA0A6;
 constexpr QRgb D_TextTertiary = 0xFF6B7078;

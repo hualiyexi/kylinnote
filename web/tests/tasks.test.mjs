@@ -101,9 +101,9 @@ test('attachment uploads flush once, advance revisions per file and preserve eve
   assert.equal(store.conflict, false)
   const uploads = calls.filter(call => call.path.endsWith('/attachments'))
   assert.equal(uploads.length, 2)
-  assert.deepEqual(uploads.map(call => call.options.headers.get('X-KylinList-Revision')), ['2', '3'])
+  assert.deepEqual(uploads.map(call => call.options.headers.get('X-KylinMemo-Revision')), ['2', '3'])
   assert.equal(uploads[0].body, excel)
-  assert.equal(Buffer.from(uploads[0].options.headers.get('X-KylinList-File-Name'), 'base64').toString('utf8'), '季度报表.xlsx')
+  assert.equal(Buffer.from(uploads[0].options.headers.get('X-KylinMemo-File-Name'), 'base64').toString('utf8'), '季度报表.xlsx')
   assert.ok(await store.refresh())
   assert.equal(store.conflict, false)
   assert.equal(store.detailInputs.check, '尚未提交的检查项')
@@ -412,7 +412,7 @@ test('settings entry reads and saves autostart without rewriting tasks', async t
   const revision = snapshot.tasks[0].revision
   assert.ok(await store.loadSettings())
   assert.deepEqual(store.settings, {
-    autostart: false, autostartWritable: true, showCompleted: false, showDetails: false, sidebarHidden: false, calendarWeeks: 5,
+    autostart: false, autostartWritable: true, showCompleted: false, showDetails: false, sidebarHidden: false, calendarWeeks: 5, avatarChoice: 'custom',
   })
   assert.ok(await store.changeAutostart(true))
   assert.equal(store.settings.autostart, true)
@@ -432,6 +432,84 @@ test('settings entry reads and saves autostart without rewriting tasks', async t
   assert.equal(store.showBody, true)
   assert.equal(store.calendarWeeks, 6)
   assert.equal(snapshot.tasks[0].revision, revision)
+})
+
+test('avatar built-in choices persist, preview local art, and custom upload or reset clears the choice', async t => {
+  const { store, calls } = setup(t)
+  await store.start('fixture-only')
+  assert.ok(await store.loadSettings())
+  assert.equal(store.avatarChoice, 'custom')
+  assert.equal(store.avatarIsDefault, true)
+  assert.equal(store.canResetAvatar, false)
+  assert.equal(store.avatarVariants.length, 3)
+  assert.deepEqual(store.avatarVariants.map(variant => variant.id), ['black', 'white', 'cinnabar'])
+  assert.ok(store.avatarVariants.every(variant => variant.src.endsWith(`qilin-memo-${variant.id}.svg`)))
+
+  assert.ok(await store.changeAvatarChoice('white'))
+  assert.equal(store.avatarChoice, 'white')
+  assert.equal(store.avatarIsDefault, false)
+  assert.equal(store.avatarIsCustom, false)
+  assert.equal(store.canResetAvatar, true)
+  assert.ok(store.avatarUrl.endsWith('qilin-memo-white.svg'))
+  assert.equal(store.avatarClasses['builtin-avatar'], true)
+  assert.equal(store.avatarClasses['swatch-dark'], true)
+  assert.equal(store.avatarAlt, '白色头像')
+  assert.deepEqual(calls.at(-1).body, { avatarChoice: 'white' })
+  assert.equal(calls.at(-1).path, '/api/v1/settings')
+  assert.equal(calls.filter(call => call.path === '/api/v1/settings' && call.method === 'PUT').length, 1)
+
+  // A fresh read (for example after reload) restores the stored built-in choice.
+  store.avatarChoice = 'custom'
+  assert.ok(await store.loadSettings())
+  assert.equal(store.avatarChoice, 'white')
+
+  const png = new File([new Uint8Array([137, 80, 78, 71, 13, 10, 26, 10, 1, 2, 3])], 'avatar.png', { type: 'image/png' })
+  assert.equal(await store.changeAvatar(png), true)
+  assert.equal(store.avatarChoice, 'custom')
+  assert.equal(store.avatarIsCustom, true)
+  assert.ok(store.customAvatar.startsWith('blob:'))
+  assert.ok(store.avatarUrl.startsWith('blob:'))
+  assert.equal(store.settings.avatarChoice, 'custom')
+  assert.deepEqual(calls.at(-2).path, '/api/v1/profile/avatar')
+  assert.equal(calls.at(-2).method, 'PUT')
+  const uploadedUrl = store.customAvatar
+
+  assert.ok(await store.changeAvatarChoice('black'))
+  assert.equal(store.avatarChoice, 'black')
+  assert.ok(store.avatarUrl.endsWith('qilin-memo-black.svg'))
+  assert.equal(store.customAvatar, uploadedUrl)
+  assert.ok(await store.changeAvatarChoice('custom'))
+  assert.equal(store.avatarChoice, 'custom')
+  assert.equal(store.avatarIsCustom, true)
+  assert.equal(store.avatarUrl, uploadedUrl)
+  assert.deepEqual(calls.at(-1).body, { avatarChoice: 'custom' })
+
+  assert.equal(await store.changeAvatar(null), true)
+  assert.equal(store.avatarChoice, 'custom')
+  assert.equal(store.customAvatar, '')
+  assert.equal(store.avatarIsDefault, true)
+  assert.equal(store.canResetAvatar, false)
+  assert.equal(calls.at(-1).path, '/api/v1/profile/avatar')
+  assert.equal(calls.at(-1).method, 'DELETE')
+})
+
+test('avatar choice rejects an invalid server response without dropping the current avatar', async t => {
+  const { store, calls } = setup(t)
+  await store.start('fixture-only')
+  assert.ok(await store.loadSettings())
+  assert.ok(await store.changeAvatarChoice('black'))
+  const before = store.avatarUrl
+  calls.length = 0
+  const realFetch = globalThis.fetch
+  t.mock.method(globalThis, 'fetch', async (path, options) => {
+    if (path === '/api/v1/settings' && options.method === 'PUT')
+      return new Response(JSON.stringify({ settings: { ...store.settings, avatarChoice: 'bogus' } }), { status: 200, headers: { 'Content-Type': 'application/json' } })
+    return realFetch(path, options)
+  })
+  assert.equal(await store.changeAvatarChoice('cinnabar'), false)
+  assert.equal(store.avatarChoice, 'black')
+  assert.equal(store.avatarUrl, before)
+  assert.equal(store.avatarError, '无法读取本机数据，请从托盘重新打开应用。')
 })
 
 test('undo reverses completion, abandonment and trash with the latest revision', async t => {

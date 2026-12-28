@@ -187,8 +187,7 @@ void UpdateDialog::refresh()
     QString installLabel = QStringLiteral("安装并退出");
     if (artifact && artifact->variant == QLatin1String("portable"))
         installLabel = QStringLiteral("打开安装包位置");
-    else if (artifact && (artifact->variant == QLatin1String("system-qt")
-                         || artifact->variant == QLatin1String("bundled-qt")))
+    else if (artifact && artifact->variant == QLatin1String("system-qt"))
         installLabel = QStringLiteral("打开系统安装器");
     m_install->setText(installLabel);
     m_install->setVisible(state == updates::UpdateService::State::Ready);

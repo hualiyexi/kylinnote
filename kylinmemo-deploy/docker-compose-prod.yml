@@ -1,0 +1,40 @@
+# KylinMemo 生产环境自包含部署编排。开发机用 kylinmemo-deploy/package-images.sh 构建并导出镜像，见 README.txt。
+# 容器入口只绑定回环地址，外部统一经宿主 nginx :11924 访问，以保留真实客户端 IP。
+services:
+  http:
+    image: kylinmemo-http:${KYLINMEMO_IMAGE_VERSION:?set KYLINMEMO_IMAGE_VERSION in .env.prod}
+    ports:
+      - "127.0.0.1:${HTTP_PORT:-18080}:80"
+    volumes:
+      - ./data/public/updates:/usr/share/nginx/html/updates:ro
+      - ./data/branding/site:/usr/share/nginx/html/local:ro
+      - ./data/logs:/var/log/nginx
+    depends_on:
+      - stats
+    restart: unless-stopped
+    logging: &container-logging
+      driver: json-file
+      options:
+        max-size: "10m"
+        max-file: "3"
+
+  stats:
+    image: kylinmemo-stats:${KYLINMEMO_IMAGE_VERSION:?set KYLINMEMO_IMAGE_VERSION in .env.prod}
+    volumes:
+      - ./data/stats:/data
+      - ./data/logs:/logs:ro
+    environment:
+      TZ: Asia/Shanghai
+    restart: unless-stopped
+    logging: *container-logging
+
+  publisher:
+    image: kylinmemo-publisher:${KYLINMEMO_IMAGE_VERSION:?set KYLINMEMO_IMAGE_VERSION in .env.prod}
+    # 常驻 watch：`docker compose run --rm publisher status` 等仍可覆盖 command。
+    command: ["watch", "/data/incoming"]
+    environment:
+      KYLINMEMO_CI_REPOSITORY: ${KYLINMEMO_CI_REPOSITORY:?set KYLINMEMO_CI_REPOSITORY in .env.prod}
+    volumes:
+      - ./data:/data
+    restart: unless-stopped
+    logging: *container-logging

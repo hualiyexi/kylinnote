@@ -5,7 +5,7 @@
 #include <QSocketNotifier>
 #include <QTimer>
 
-#ifdef KYLINLIST_HAVE_X11
+#ifdef KYLINMEMO_HAVE_X11
 #include <X11/Xlib.h>
 #include <X11/keysym.h>
 #include <X11/Xutil.h>
@@ -94,7 +94,7 @@ GlobalHotkey::GlobalHotkey(QObject *parent)
 {
     m_dpy = XOpenDisplay(nullptr);
     if (!m_dpy) {
-        qWarning() << "[kylinlist] 无法连接 X server，全局快捷键不可用";
+        qWarning() << "[kylinmemo] 无法连接 X server，全局快捷键不可用";
         return;
     }
 
@@ -135,13 +135,13 @@ bool GlobalHotkey::grab(const QKeySequence &seq, int id)
 
     const unsigned long keysym = qtKeyToKeysym(qtKey);
     if (keysym == 0) {
-        qWarning() << "[kylinlist] 无法识别的快捷键:" << seq.toString();
+        qWarning() << "[kylinmemo] 无法识别的快捷键:" << seq.toString();
         return false;
     }
 
     const KeyCode keycode = XKeysymToKeycode(m_dpy, (KeySym)keysym);
     if (keycode == 0) {
-        qWarning() << "[kylinlist] 当前键盘布局无此按键:" << seq.toString();
+        qWarning() << "[kylinmemo] 当前键盘布局无此按键:" << seq.toString();
         return false;
     }
 
@@ -169,7 +169,7 @@ bool GlobalHotkey::grab(const QKeySequence &seq, int id)
         }
         XSync(m_dpy, False);
         XSetErrorHandler(guard);
-        qWarning() << "[kylinlist] 快捷键" << seq.toString()
+        qWarning() << "[kylinmemo] 快捷键" << seq.toString()
                    << "抓取失败（可能已被其它程序占用）";
         return false;
     }

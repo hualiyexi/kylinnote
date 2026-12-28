@@ -45,14 +45,14 @@ class AutostartTest : public QObject {
     QTextCodec *const m_oldCodec = QTextCodec::codecForLocale();
     const QByteArray m_oldHome = qgetenv("HOME");
     const QByteArray m_oldConfig = qgetenv("XDG_CONFIG_HOME");
-    const QByteArray m_oldIdentity = qgetenv("KYLINLIST_UPDATE_INSTALL_INFO_PATH");
+    const QByteArray m_oldIdentity = qgetenv("KYLINMEMO_UPDATE_INSTALL_INFO_PATH");
     QString m_home, m_config, m_manifest, m_target, m_legacy;
 
     bool setVariant(const QString &variant)
     {
         return writeFile(m_manifest, QStringLiteral(
-            "{\"product\":\"kylinlist\",\"platform\":\"linux\",\"version\":\"%1\",\"arch\":\"%2\",\"variant\":\"%3\"}")
-            .arg(QStringLiteral(KYLINLIST_VERSION), kl::updates::currentBuildArch(), variant).toUtf8());
+            "{\"product\":\"kylinmemo\",\"platform\":\"linux\",\"version\":\"%1\",\"arch\":\"%2\",\"variant\":\"%3\"}")
+            .arg(QStringLiteral(KYLINMEMO_VERSION), kl::updates::currentBuildArch(), variant).toUtf8());
     }
 
 private slots:
@@ -73,16 +73,16 @@ private slots:
     {
         // 在调用任何能改动自启项的 API 前，先核实 HOME、XDG 和实际目标均在临时目录。
         QVERIFY(m_temp.isValid());
-        const QString root = m_temp.filePath(QString::fromLatin1(QTest::currentTestFunction()));
+        const QString root = QDir(m_temp.path()).filePath(QString::fromLatin1(QTest::currentTestFunction()));
         m_home = root + QStringLiteral("/home");
         m_config = root + QStringLiteral("/设置 目录");
         m_manifest = root + QStringLiteral("/install-info.json");
-        m_target = m_config + QStringLiteral("/autostart/kylinlist-user.desktop");
-        m_legacy = m_home + QStringLiteral("/.config/autostart/kylinlist.desktop");
+        m_target = m_config + QStringLiteral("/autostart/kylinmemo-user.desktop");
+        m_legacy = m_home + QStringLiteral("/.config/autostart/kylinmemo.desktop");
         QVERIFY(QDir().mkpath(m_home));
         QVERIFY(qputenv("HOME", QFile::encodeName(m_home)));
         QVERIFY(qputenv("XDG_CONFIG_HOME", QFile::encodeName(m_config)));
-        QVERIFY(qputenv("KYLINLIST_UPDATE_INSTALL_INFO_PATH", QFile::encodeName(m_manifest)));
+        QVERIFY(qputenv("KYLINMEMO_UPDATE_INSTALL_INFO_PATH", QFile::encodeName(m_manifest)));
         QVERIFY(setVariant(QStringLiteral("user-bundle")));
         QCOMPARE(QDir::homePath(), m_home);
         QCOMPARE(Autostart::filePath(), m_target);
@@ -93,7 +93,7 @@ private slots:
         Autostart::setArguments({QStringLiteral("--background")});
         restoreEnv("HOME", m_oldHome);
         restoreEnv("XDG_CONFIG_HOME", m_oldConfig);
-        restoreEnv("KYLINLIST_UPDATE_INSTALL_INFO_PATH", m_oldIdentity);
+        restoreEnv("KYLINMEMO_UPDATE_INSTALL_INFO_PATH", m_oldIdentity);
     }
 
     void userEntryLifecycle()
@@ -104,9 +104,9 @@ private slots:
         QVERIFY2(Autostart::ensureInstalled(&error), qPrintable(error));
         QVERIFY(Autostart::isInstalled());
         const QByteArray original = readFile(m_target);
-        const QByteArray command = "Exec=\"" + m_home.toUtf8() + "/.local/opt/kylinlist/current/bin/kylinlist\"";
+        const QByteArray command = "Exec=\"" + m_home.toUtf8() + "/.local/opt/kylinmemo/current/bin/kylinmemo\"";
         QVERIFY(original.split('\n').contains(command + " --background"));
-        QVERIFY(original.split('\n').contains("X-KylinList-Managed=user-bundle"));
+        QVERIFY(original.split('\n').contains("X-KylinMemo-Managed=user-bundle"));
         QVERIFY(QFileInfo(m_target).permission(QFile::ExeOwner));
         QVERIFY(Autostart::ensureInstalled());
         QCOMPARE(readFile(m_target), original);
@@ -129,14 +129,14 @@ private slots:
         QCOMPARE(Autostart::filePath(), m_target);
         QVERIFY(Autostart::ensureInstalled());
         const QByteArray expected = "Exec=\"" + m_home.toUtf8()
-            + QStringLiteral(R"(/用户 甲%% \\$ \\` \\" \\\\/.local/opt/kylinlist/current/bin/kylinlist" --background)").toUtf8();
+            + QStringLiteral(R"(/用户 甲%% \\$ \\` \\" \\\\/.local/opt/kylinmemo/current/bin/kylinmemo" --background)").toUtf8();
         QVERIFY(readFile(m_target).split('\n').contains(expected));
         QVERIFY(Autostart::isInstalled());
     }
 
     void missingOrRelativeConfigUsesHome()
     {
-        const QString fallback = m_home + QStringLiteral("/.config/autostart/kylinlist-user.desktop");
+        const QString fallback = m_home + QStringLiteral("/.config/autostart/kylinmemo-user.desktop");
         QVERIFY(qunsetenv("XDG_CONFIG_HOME"));
         QCOMPARE(Autostart::filePath(), fallback);
         QVERIFY(Autostart::ensureInstalled());
@@ -150,11 +150,11 @@ private slots:
     void refusesUnmanagedEntries()
     {
         const QByteArray group = "[Desktop Entry]\n";
-        const QByteArray marker = "X-KylinList-Managed=user-bundle\n";
-        const QByteArray exec = "Exec=\"" + m_home.toUtf8() + "/.local/opt/kylinlist/current/bin/kylinlist\" --background\n";
+        const QByteArray marker = "X-KylinMemo-Managed=user-bundle\n";
+        const QByteArray exec = "Exec=\"" + m_home.toUtf8() + "/.local/opt/kylinmemo/current/bin/kylinmemo\" --background\n";
         const QList<QByteArray> files = {
             group + exec,
-            group + marker + "Exec=/usr/bin/kylinlist --background\n",
+            group + marker + "Exec=/usr/bin/kylinmemo --background\n",
             group + exec + "[Desktop Action Other]\n" + marker,
             group + exec + marker + marker,
             group + exec + marker + "Exec=/bin/true\n"
@@ -202,23 +202,28 @@ private slots:
     {
         QVERIFY(Autostart::ensureInstalled());
         const QByteArray original = readFile(m_target);
-        for (const QString &variant : {QStringLiteral("system-qt"), QStringLiteral("bundled-qt")}) {
+        for (const QString &variant : {QStringLiteral("system-qt")}) {
             QVERIFY(setVariant(variant));
             QCOMPARE(Autostart::filePath(), m_legacy);
             QVERIFY(!Autostart::isInstalled());
             QVERIFY(Autostart::ensureInstalled());
             QVERIFY(Autostart::isInstalled());
             const QByteArray legacy = readFile(m_legacy);
-            QVERIFY(!legacy.contains("X-KylinList-Managed=user-bundle"));
-            QVERIFY(!legacy.contains("/.local/opt/kylinlist/current/"));
+            QVERIFY(!legacy.contains("X-KylinMemo-Managed=user-bundle"));
+            QVERIFY(!legacy.contains("/.local/opt/kylinmemo/current/"));
             QVERIFY(Autostart::setEnabled(false));
             QCOMPARE(readFile(m_target), original);
         }
     }
 #else
 private slots:
-    void linuxOnly() { QSKIP("Linux desktop entries only; never touch the Windows Run key."); }
 #endif
+    void linuxOnly()
+    {
+#ifndef Q_OS_LINUX
+        QSKIP("Linux desktop entries only; never touch the Windows Run key.");
+#endif
+    }
 };
 
 QTEST_GUILESS_MAIN(AutostartTest)

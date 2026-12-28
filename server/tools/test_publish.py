@@ -23,6 +23,7 @@ import unittest
 from pathlib import Path
 
 # 隔离模式下脚本目录不在 sys.path，这里显式加入以导入同目录的 publish 模块
+os.environ["KYLINMEMO_CI_REPOSITORY"] = "example/kylinmemo"
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 
 import publish  # noqa: E402
@@ -35,7 +36,7 @@ def write_bytes(path, data):
 
 
 def write_manifest(root, manifest):
-    write_bytes(Path(root) / "updates" / "v1" / "stable" / "manifest.json",
+    write_bytes(Path(root) / "updates" / "v2" / "stable" / "manifest.json",
                 json.dumps(manifest, ensure_ascii=False, indent=2).encode("utf-8"))
 
 
@@ -51,7 +52,8 @@ def make_release(root, version="1.0.0", contents=None, release_info=b'{"source":
         contents = {("linux", "arm64", "system-qt"): b"arm64-package"}
     artifacts = []
     for (platform, arch, variant), data in contents.items():
-        filename = "kylinlist_%s_%s.deb" % (version, arch)
+        suffix = "_bundle" if variant == "bundled-qt" else ""
+        filename = "kylinmemo_%s_%s%s.deb" % (version, arch, suffix)
         rel = "files/%s/%s-%s-%s/%s" % (version, platform, arch, variant, filename)
         write_bytes(root / "updates" / rel, data)
         artifacts.append({
@@ -74,7 +76,7 @@ def make_release(root, version="1.0.0", contents=None, release_info=b'{"source":
     if user_bundles:
         entries = []
         for arch, data in user_bundles.items():
-            filename = "kylinlist_%s_%s_user-bundle.tar.gz" % (version, arch)
+            filename = "kylinmemo_%s_%s_user-bundle.tar.gz" % (version, arch)
             rel = "files/%s/linux-%s-user-bundle/%s" % (version, arch, filename)
             write_bytes(root / "updates" / rel, data)
             entries.append({
@@ -95,7 +97,7 @@ def make_release(root, version="1.0.0", contents=None, release_info=b'{"source":
 
 def edit_manifest(root, fn):
     """读取 release 目录清单，应用 fn 修改后写回。"""
-    path = Path(root) / "updates" / "v1" / "stable" / "manifest.json"
+    path = Path(root) / "updates" / "v2" / "stable" / "manifest.json"
     manifest = json.loads(path.read_bytes().decode("utf-8"))
     fn(manifest)
     write_manifest(root, manifest)
@@ -114,7 +116,7 @@ def manifest_dict(version, notes, published_at="2026-01-01T00:00:00Z"):
             "arch": "arm64",
             "variant": "system-qt",
             "packageVersion": version,
-            "path": "files/%s/linux-arm64-system-qt/kylinlist_%s_arm64.deb" % (version, version),
+            "path": "files/%s/linux-arm64-system-qt/kylinmemo_%s_arm64.deb" % (version, version),
             "size": 3,
             "sha256": hashlib.sha256(b"pkg").hexdigest(),
         }],
@@ -123,7 +125,7 @@ def manifest_dict(version, notes, published_at="2026-01-01T00:00:00Z"):
 
 def write_archive(data_dir, name, manifest):
     """把清单 dict 写成数据目录归档文件（不校验文件是否存在，与真实归档同构）。"""
-    write_bytes(Path(data_dir) / "public" / "updates" / "v1" / "archive" / name,
+    write_bytes(Path(data_dir) / "public" / "updates" / "v2" / "archive" / name,
                 json.dumps(manifest, ensure_ascii=False, indent=2).encode("utf-8"))
 
 
@@ -138,11 +140,18 @@ def quiet(fn, *args, **kwargs):
 PUBLISH_PY = Path(__file__).resolve().parent / "publish.py"
 CI_RUN_ID = 123456789
 CI_SHA = "8ae4a906e507d27894058e9170c200b5bb31106e"
-CI_REPOSITORY = "hualiyexi/kylinnote"
+CI_REPOSITORY = "example/kylinmemo"
 CI_RUN_URL = "https://github.com/%s/actions/runs/%d" % (CI_REPOSITORY, CI_RUN_ID)
 
-# 完整 CI release 的六个 target（platform, arch, variant）
+# 当前完整 CI release 的四个 target（platform, arch, variant）
 WATCH_CONTENT_KEYS = (
+    ("linux", "arm64", "system-qt"),
+    ("linux", "amd64", "system-qt"),
+    ("windows", "amd64", "setup"),
+    ("windows", "amd64", "portable"),
+)
+# 旧版 CI/provider 的六目标形态（含两个 bundled-qt），新命名空间应明确拒绝
+LEGACY_WATCH_CONTENT_KEYS = (
     ("linux", "arm64", "system-qt"),
     ("linux", "arm64", "bundled-qt"),
     ("linux", "amd64", "system-qt"),
@@ -154,11 +163,11 @@ WATCH_CONTENT_KEYS = (
 
 def watch_file_name(version, platform, arch, variant):
     if platform == "linux":
-        return "kylinlist_%s_%s%s.deb" % (version, arch,
+        return "kylinmemo_%s_%s%s.deb" % (version, arch,
                                           "_bundle" if variant == "bundled-qt" else "")
     if variant == "setup":
-        return "KylinList-%s-Windows-x64-Setup.exe" % version
-    return "KylinList-%s-Windows-x64.zip" % version
+        return "KylinMemo-%s-Windows-x64-Setup.exe" % version
+    return "KylinMemo-%s-Windows-x64.zip" % version
 
 
 def build_sums_bytes(root, marker="  "):
@@ -175,15 +184,15 @@ def build_sums_bytes(root, marker="  "):
 
 def make_watch_candidate(incoming, version, *, contents=None, ready=True,
                          info_fn=None, manifest_fn=None, sums_fn=None,
-                         state=None, name=None, with_user_bundles=False):
-    """构造一个 incoming 下的 kylinlist-<版本> 候选目录。
+                         state=None, name=None, with_user_bundles=True):
+    """构造一个 incoming 下的 kylinmemo-<版本> 候选目录。
 
     info_fn / manifest_fn 可改写 RELEASE-INFO / manifest（缺省全部通过门禁）；
     info_fn 返回 None 时不写 RELEASE-INFO.json；sums_fn 返回 None 时不写
     SHA256SUMS（缺省按目录实际文件生成）。with_user_bundles 追加两个用户版
     离线安装包及其清单/RELEASE-INFO 条目。
     """
-    root = Path(incoming) / (name if name is not None else ("kylinlist-" + version))
+    root = Path(incoming) / (name if name is not None else ("kylinmemo-" + version))
     if contents is None:
         contents = {key: ("pkg-%s-%s\n" % (version, "-".join(key))).encode()
                     for key in WATCH_CONTENT_KEYS}
@@ -205,7 +214,7 @@ def make_watch_candidate(incoming, version, *, contents=None, ready=True,
     user_bundles = []
     if with_user_bundles:
         for arch in ("arm64", "amd64"):
-            filename = "kylinlist_%s_%s_user-bundle.tar.gz" % (version, arch)
+            filename = "kylinmemo_%s_%s_user-bundle.tar.gz" % (version, arch)
             rel = "files/%s/linux-%s-user-bundle/%s" % (version, arch, filename)
             data = ("user-bundle-%s-%s\n" % (version, arch)).encode()
             write_bytes(root / "updates" / rel, data)
@@ -294,7 +303,7 @@ class PublishTestBase(unittest.TestCase):
         return quiet(publish.do_publish, release, self.data)
 
     def stable_path(self):
-        return self.data / "public" / "updates" / "v1" / "stable" / "manifest.json"
+        return self.data / "public" / "updates" / "v2" / "stable" / "manifest.json"
 
     def stable_bytes(self):
         return self.stable_path().read_bytes()
@@ -328,7 +337,7 @@ class PublishTestBase(unittest.TestCase):
         return published
 
     def archive_names(self):
-        archive = self.data / "public" / "updates" / "v1" / "archive"
+        archive = self.data / "public" / "updates" / "v2" / "archive"
         if not archive.is_dir():
             return []
         return sorted(p.name for p in archive.iterdir())
@@ -415,7 +424,7 @@ class UserBundlePublishTests(PublishTestBase):
     def test_publish_installs_and_preserves_user_bundles(self):
         release = self.make_bundle_release("r10", "1.0.0")
         manifest = json.loads(
-            (release / "updates" / "v1" / "stable" / "manifest.json").read_text(
+            (release / "updates" / "v2" / "stable" / "manifest.json").read_text(
                 encoding="utf-8"))
         self.publish(release)
         stable = self.stable_manifest()
@@ -434,7 +443,7 @@ class UserBundlePublishTests(PublishTestBase):
         quiet(publish.do_validate, release)
         self.assertFalse(self.data.exists())
         art = release / "updates" / json.loads(
-            (release / "updates" / "v1" / "stable" / "manifest.json").read_text(
+            (release / "updates" / "v2" / "stable" / "manifest.json").read_text(
                 encoding="utf-8"))["userBundles"][0]["path"]
         original = art.read_bytes()
         art.write_bytes(original + b"x")
@@ -462,7 +471,7 @@ class UserBundlePublishTests(PublishTestBase):
             ("traversal", lambda m: m["userBundles"][0].update(
                 path="files/1.0.0/linux-arm64-user-bundle/../../evil.tar.gz")),
             ("wrong-target", lambda m: m["userBundles"][0].update(
-                path="files/1.0.0/linux-arm64-system-qt/kylinlist_1.0.0_arm64.deb")),
+                path="files/1.0.0/linux-arm64-system-qt/kylinmemo_1.0.0_arm64.deb")),
             ("wrong-version-dir", lambda m: m["userBundles"][0].update(
                 path="files/9.9.9/linux-arm64-user-bundle/name.tar.gz")),
             ("empty-filename", lambda m: m["userBundles"][0].update(
@@ -493,7 +502,7 @@ class UserBundlePublishTests(PublishTestBase):
             self.publish(conflicting)
         self.assertEqual(self.stable_bytes(), stable_before)
         target = (self.data / "public" / "updates" / "files" / "1.0.0" /
-                  "linux-arm64-user-bundle" / "kylinlist_1.0.0_arm64_user-bundle.tar.gz")
+                  "linux-arm64-user-bundle" / "kylinmemo_1.0.0_arm64_user-bundle.tar.gz")
         self.assertEqual(target.read_bytes(), b"user-arm64")
 
     def test_empty_user_bundles_array_accepted(self):
@@ -524,7 +533,7 @@ class UserBundlePublishTests(PublishTestBase):
         stable = self.stable_manifest()
         self.assertEqual(stable["version"], "1.0.0")
         self.assertEqual(stable["userBundles"], json.loads(
-            (r10 / "updates" / "v1" / "stable" / "manifest.json").read_bytes())[
+            (r10 / "updates" / "v2" / "stable" / "manifest.json").read_bytes())[
                 "userBundles"])
         self.assertEqual([h["version"] for h in stable["history"]], ["1.0.0", "1.1.0"])
 
@@ -534,7 +543,7 @@ class UserBundlePublishTests(PublishTestBase):
                                contents={("linux", "arm64", "system-qt"): b"pkg-1.1.0"})
         self.publish(r10)
         self.publish(r11)
-        manifest = json.loads((r10 / "updates" / "v1" / "stable" /
+        manifest = json.loads((r10 / "updates" / "v2" / "stable" /
                                "manifest.json").read_bytes().decode("utf-8"))
         victim = (self.data / "public" / "updates" / manifest["userBundles"][0]["path"])
         victim.unlink()
@@ -639,7 +648,7 @@ class PublishRejectionTests(PublishTestBase):
             "/etc/passwd",
             "files/1.1.0/linux-arm64-system-rt/other.deb",
             "files/1.1.0/linux-arm64-system-qt/",
-            "files/9.9.9/linux-arm64-system-qt/kylinlist_1.1.0_arm64.deb",
+            "files/9.9.9/linux-arm64-system-qt/kylinmemo_1.1.0_arm64.deb",
         )
         for bad in bad_paths:
             make_release(self.next, **base)
@@ -664,7 +673,7 @@ class IdempotencyTests(PublishTestBase):
         self.publish(self.release)
         stable_before = self.stable_bytes()
         installed = self.data / "public" / "updates" / "files" / "1.0.0" / \
-            "linux-arm64-system-qt" / "kylinlist_1.0.0_arm64.deb"
+            "linux-arm64-system-qt" / "kylinmemo_1.0.0_arm64.deb"
 
         conflicting = self.new_release("conflicting", version="1.0.0",
                                        contents={("linux", "arm64", "system-qt"): b"content-B"})
@@ -693,7 +702,7 @@ class RollbackTests(PublishTestBase):
         quiet(publish.do_rollback, self.data)
         self.assertEqual(self.stable_version(), "1.1.0")
         archived = json.loads(
-            (self.r11 / "updates" / "v1" / "stable" / "manifest.json").read_bytes().decode("utf-8"))
+            (self.r11 / "updates" / "v2" / "stable" / "manifest.json").read_bytes().decode("utf-8"))
         stable = self.stable_manifest()
         # artifacts 与顶层公告取归档目标；history 保留全部已知版本（含更高的 1.2.0）
         self.assertEqual(stable["artifacts"], archived["artifacts"])
@@ -910,7 +919,7 @@ class CorruptArchiveTests(PublishTestBase):
                                      contents={("linux", "arm64", "system-qt"): b"pkg-1.2.0"})
 
     def archive_dir(self):
-        return self.data / "public" / "updates" / "v1" / "archive"
+        return self.data / "public" / "updates" / "v2" / "archive"
 
     def assert_publish_blocked_before_mutation(self):
         with self.assertRaises(publish.PublishError) as ctx:
@@ -1000,6 +1009,21 @@ class RollbackHistoryTests(PublishTestBase):
                          ["1.0.0", "1.1.0", "1.2.0", "1.3.0"])
 
 
+class LegacyBundledVariantTests(PublishTestBase):
+    """新命名空间明确拒绝历史 bundled-qt 变体。"""
+
+    def test_manifest_with_bundled_qt_rejected(self):
+        contents = {
+            key: ("legacy-%s-%s\n" % ("1.0.0", "-".join(key))).encode()
+            for key in LEGACY_WATCH_CONTENT_KEYS
+        }
+        release = self.new_release("legacy", version="1.0.0", contents=contents)
+        with self.assertRaises(publish.PublishError) as ctx:
+            self.publish(release)
+        self.assertIn("bundled-qt", str(ctx.exception))
+        self.assertFalse(self.stable_path().exists())
+
+
 class PublisherLockTests(PublishTestBase):
     """data/.publisher.lock 跨进程锁（Linux flock / Windows msvcrt）。"""
 
@@ -1035,7 +1059,7 @@ class PublisherLockTests(PublishTestBase):
     def test_lock_released_after_failed_publish(self):
         broken = self.new_release("broken", version="1.1.0",
                                   contents={("linux", "arm64", "system-qt"): b"pkg"})
-        manifest = json.loads((broken / "updates" / "v1" / "stable" /
+        manifest = json.loads((broken / "updates" / "v2" / "stable" /
                                "manifest.json").read_bytes().decode("utf-8"))
         (broken / "updates" / manifest["artifacts"][0]["path"]).unlink()
         with self.assertRaises(publish.PublishError):
@@ -1073,7 +1097,7 @@ class ReleaseInfoArchiveTests(PublishTestBase):
 
     def delete_info_archives(self, version):
         for name in self.info_archives(version):
-            (self.data / "public" / "updates" / "v1" / "archive" / name).unlink()
+            (self.data / "public" / "updates" / "v2" / "archive" / name).unlink()
 
     def test_idempotent_republish_recovers_missing_info_archive(self):
         make_release(self.release, "1.0.0")
@@ -1131,7 +1155,7 @@ class WatchTestBase(PublishTestBase):
         return publish.do_watch_round(self.incoming, self.data, self.log)
 
     def state_of(self, version, name=None):
-        path = self.incoming / (name or ("kylinlist-" + version)) / publish.STATE_FILENAME
+        path = self.incoming / (name or ("kylinmemo-" + version)) / publish.STATE_FILENAME
         if not path.is_file():
             return None
         return json.loads(path.read_bytes().decode("utf-8"))
@@ -1154,7 +1178,7 @@ class WatchScanTests(WatchTestBase):
         self.assertIsNone(self.state_of("1.2.0"))
         self.assertFalse(self.stable_path().exists())
         # CI 写完 READY 后下一轮即可发布
-        (self.incoming / "kylinlist-1.2.0" / "READY").write_bytes(b"")
+        (self.incoming / "kylinmemo-1.2.0" / "READY").write_bytes(b"")
         self.assertEqual(self.round(), [("1.2.0", "succeeded")])
 
     def test_missing_sums_ignored(self):
@@ -1164,15 +1188,15 @@ class WatchScanTests(WatchTestBase):
         self.assertFalse(self.stable_path().exists())
 
     def test_incorrect_directory_names_ignored(self):
-        for name in ("release-1.0.0", "kylinlist-1.0", "kylinlist-1.0.0-rc1",
-                     "kylinlist-v1.0.0", "kylinlist-01.0.0"):
+        for name in ("release-1.0.0", "kylinmemo-1.0", "kylinmemo-1.0.0-rc1",
+                     "kylinmemo-v1.0.0", "kylinmemo-01.0.0"):
             self.candidate("1.0.0", name=name)
-        (self.incoming / ".kylinlist-1.0.0").mkdir()
-        (self.incoming / "kylinlist-2.0.0").write_bytes(b"not-a-dir")
+        (self.incoming / ".kylinmemo-1.0.0").mkdir()
+        (self.incoming / "kylinmemo-2.0.0").write_bytes(b"not-a-dir")
         self.assertEqual(self.round(), [])
         self.assertEqual(self.log.messages, [])
         self.assertFalse(self.stable_path().exists())
-        for name in ("kylinlist-1.0.0-rc1", "kylinlist-v1.0.0", "kylinlist-01.0.0"):
+        for name in ("kylinmemo-1.0.0-rc1", "kylinmemo-v1.0.0", "kylinmemo-01.0.0"):
             self.assertIsNone(self.state_of("1.0.0", name=name))
 
 
@@ -1273,10 +1297,12 @@ class WatchSumsTests(WatchTestBase):
 
 
 class WatchGateTests(WatchTestBase):
-    """watch 的 CI 流程门禁：partial / ci 元数据 / 六个 target / 版本一致。"""
+    """watch 的 CI 流程门禁：partial / ci 元数据 / 四标准+两用户包 / 版本一致。"""
 
-    def assert_gate_rejected(self, info_fn=None, manifest_fn=None, needle=None):
-        self.candidate("1.2.0", info_fn=info_fn, manifest_fn=manifest_fn)
+    def assert_gate_rejected(self, info_fn=None, manifest_fn=None, needle=None,
+                             with_user_bundles=True):
+        self.candidate("1.2.0", info_fn=info_fn, manifest_fn=manifest_fn,
+                       with_user_bundles=with_user_bundles)
         self.assertEqual(self.round(), [("1.2.0", "failed")])
         state = self.state_of("1.2.0")
         self.assertEqual(state["state"], "failed")
@@ -1295,7 +1321,7 @@ class WatchGateTests(WatchTestBase):
     def test_repository_mismatch_rejected(self):
         self.assert_gate_rejected(
             mutate_info(lambda info: info["ci"].update(repository="evil/example")),
-            needle="ci.repository 必须为 hualiyexi/kylinnote")
+            needle="ci.repository 必须为 example/kylinmemo")
 
     def test_workflow_path_mismatch_rejected(self):
         self.assert_gate_rejected(
@@ -1320,7 +1346,7 @@ class WatchGateTests(WatchTestBase):
         self.assert_gate_rejected(
             mutate_info(lambda info: info["ci"].update(
                 runUrl="https://example.com/runs/%d" % CI_RUN_ID)),
-            needle="ci.runUrl 必须为 https://github.com/hualiyexi/kylinnote/actions/runs/")
+            needle="ci.runUrl 必须为 https://github.com/example/kylinmemo/actions/runs/")
 
     def test_git_sha_mismatch_rejected(self):
         self.assert_gate_rejected(
@@ -1351,12 +1377,26 @@ class WatchGateTests(WatchTestBase):
 
     def test_manifest_targets_incomplete_rejected(self):
         self.assert_gate_rejected(manifest_fn=lambda m: m["artifacts"].pop(),
-                                  needle="manifest artifacts 必须恰好覆盖六个 target")
+                                  needle="manifest artifacts 必须恰好覆盖四个当前 target")
 
     def test_missing_release_info_rejected(self):
         self.candidate("1.2.0", info_fn=lambda info: None)
         self.assertEqual(self.round(), [("1.2.0", "failed")])
         self.assertFalse(self.stable_path().exists())
+
+    def test_legacy_six_target_candidate_rejected(self):
+        # 新命名空间不再接受含 bundled-qt 的旧 incoming；旧归档由旧部署提供。
+        contents = {key: ("pkg-%s-%s\n" % ("1.2.0", "-".join(key))).encode()
+                    for key in LEGACY_WATCH_CONTENT_KEYS}
+        self.candidate("1.2.0", contents=contents)
+        self.assertEqual(self.round(), [("1.2.0", "failed")])
+        state = self.state_of("1.2.0")
+        self.assertIn("bundled-qt", state["error"])
+        self.assertFalse(self.stable_path().exists())
+
+    def test_missing_user_bundles_candidate_rejected(self):
+        self.assert_gate_rejected(with_user_bundles=False,
+                                  needle="userBundles 必须恰好覆盖两个")
 
 
 class WatchUserBundleTests(WatchTestBase):
@@ -1383,7 +1423,7 @@ class WatchUserBundleTests(WatchTestBase):
         self.assertEqual(self.round(), [("1.2.0", "failed")])
         state = self.state_of("1.2.0")
         self.assertEqual(state["state"], "failed")
-        self.assertIn("八个 target", state["error"])
+        self.assertIn("六个 target", state["error"])
         self.assertFalse(self.stable_path().exists())
 
     def test_release_info_extra_user_bundle_target_without_manifest_rejected(self):
@@ -1391,7 +1431,7 @@ class WatchUserBundleTests(WatchTestBase):
                        manifest_fn=lambda m: m.pop("userBundles"))
         self.assertEqual(self.round(), [("1.2.0", "failed")])
         state = self.state_of("1.2.0")
-        self.assertIn("六个 target", state["error"])
+        self.assertIn("userBundles 必须恰好覆盖两个", state["error"])
         self.assertFalse(self.stable_path().exists())
 
     def test_manifest_user_bundles_incomplete_pair_rejected(self):
@@ -1434,7 +1474,7 @@ class WatchFlowTests(WatchTestBase):
     def test_failed_candidate_is_terminal(self):
         self.candidate("1.2.0", info_fn=mutate_info(lambda info: info.pop("ci")))
         self.assertEqual(self.round(), [("1.2.0", "failed")])
-        state_path = self.incoming / "kylinlist-1.2.0" / publish.STATE_FILENAME
+        state_path = self.incoming / "kylinmemo-1.2.0" / publish.STATE_FILENAME
         failed_bytes = state_path.read_bytes()
         self.assertEqual(self.round(), [])
         self.assertEqual(state_path.read_bytes(), failed_bytes)
@@ -1473,8 +1513,8 @@ class WatchFlowTests(WatchTestBase):
         stable_before = self.stable_bytes()
         # 模拟上次发布中断导致 INFO 归档丢失，随后 CI 重投同版本目录（内容一致）
         for name in self.info_archives("1.2.0"):
-            (self.data / "public" / "updates" / "v1" / "archive" / name).unlink()
-        shutil.rmtree(self.incoming / "kylinlist-1.2.0")
+            (self.data / "public" / "updates" / "v2" / "archive" / name).unlink()
+        shutil.rmtree(self.incoming / "kylinmemo-1.2.0")
         self.candidate("1.2.0")
 
         self.assertEqual(self.round(), [("1.2.0", "succeeded")])
@@ -1505,6 +1545,25 @@ class WatchFlowTests(WatchTestBase):
         self.assertEqual(self.round(), [])
         self.assertEqual(self.log.messages, [])
         self.assertFalse(self.data.exists())
+
+
+class CiRepositoryConfigTests(unittest.TestCase):
+
+    def test_explicit_repository_accepted(self):
+        self.assertEqual(
+            publish.expected_ci_repository({"KYLINMEMO_CI_REPOSITORY": "example/kylinmemo"}),
+            "example/kylinmemo")
+
+    def test_missing_repository_fails_closed(self):
+        with self.assertRaises(publish.PublishError):
+            publish.expected_ci_repository({})
+        with self.assertRaises(publish.PublishError):
+            publish.expected_ci_repository({"KYLINMEMO_CI_REPOSITORY": "   "})
+
+    def test_invalid_repository_shape_fails_closed(self):
+        for bad in ("single", "a/b/c", "owner/", "/repo", "owner/repo with space"):
+            with self.subTest(value=bad), self.assertRaises(publish.PublishError):
+                publish.expected_ci_repository({"KYLINMEMO_CI_REPOSITORY": bad})
 
 
 class WatchLoopTests(WatchTestBase):
@@ -1548,7 +1607,7 @@ class WatchLoopTests(WatchTestBase):
     def test_cli_watch_runs_and_stops_on_sigterm(self):
         self.candidate("1.2.0")
         env = dict(os.environ)
-        env["KYLIN_UPDATE_DATA_DIR"] = str(self.data)
+        env["KYLINMEMO_UPDATE_DATA_DIR"] = str(self.data)
         proc = subprocess.Popen(
             [sys.executable, "-I", str(PUBLISH_PY), "watch", str(self.incoming)],
             env=env, stdout=subprocess.PIPE, stderr=subprocess.PIPE)

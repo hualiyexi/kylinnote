@@ -1,5 +1,5 @@
-#ifndef KYLINLIST_ENTITYCOMMANDS_H
-#define KYLINLIST_ENTITYCOMMANDS_H
+#ifndef KYLINMEMO_ENTITYCOMMANDS_H
+#define KYLINMEMO_ENTITYCOMMANDS_H
 
 #include "../domain/Entity.h"
 
@@ -101,4 +101,4 @@ private:
 
 } // namespace kl
 
-#endif // KYLINLIST_ENTITYCOMMANDS_H
+#endif // KYLINMEMO_ENTITYCOMMANDS_H

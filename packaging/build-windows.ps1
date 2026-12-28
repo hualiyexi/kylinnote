@@ -42,11 +42,11 @@ function Invoke-Checked([string]$Executable, [string[]]$Arguments) {
     if ($LASTEXITCODE -ne 0) { throw "$Executable failed with exit code $LASTEXITCODE" }
 }
 # Installation identity for the in-app updater. Windows clients read the file
-# beside kylinlist.exe; KylinList.iss installs the setup variant to {app}.
+# beside kylinmemo.exe; KylinMemo.iss installs the setup variant to {app}.
 function Write-InstallInfo([string]$Directory, [string]$Variant) {
     New-Item -ItemType Directory -Force -Path $Directory | Out-Null
     Set-Content -LiteralPath (Join-Path $Directory 'install-info.json') -Encoding ASCII `
-        -Value ('{{"product": "kylinlist", "platform": "windows", "version": "{0}", "arch": "amd64", "variant": "{1}"}}' -f $Version, $Variant)
+        -Value ('{{"product": "kylinmemo", "platform": "windows", "version": "{0}", "arch": "amd64", "variant": "{1}"}}' -f $Version, $Variant)
 }
 $CMake = Resolve-Tool $CMake 'CMake'
 $Ninja = Resolve-Tool $Ninja 'Ninja'
@@ -74,7 +74,7 @@ if ($Version -and $Version -ne $ProjectVersion) {
     throw "-Version $Version does not match the CMake project version $ProjectVersion"
 }
 $Version = $ProjectVersion
-$PackageName = "KylinList-$Version-Windows-x64"
+$PackageName = "KylinMemo-$Version-Windows-x64"
 $StageParent = Join-Path $BuildDir 'package'
 $StageDir = Join-Path $StageParent $PackageName
 # This exact, verified package child is the only recursive deletion target.
@@ -95,15 +95,15 @@ $env:TMP = $env:TEMP
 New-Item -ItemType Directory -Force -Path $env:TEMP | Out-Null
 $OriginalPluginPath = $env:QT_PLUGIN_PATH
 $OriginalPlatformPluginPath = $env:QT_QPA_PLATFORM_PLUGIN_PATH
-$OriginalDataDir = $env:KYLINLIST_DATA_DIR
+$OriginalDataDir = $env:KYLINMEMO_DATA_DIR
 $OriginalPlatform = $env:QT_QPA_PLATFORM
 try {
     $env:PATH = "$(Join-Path $QtRoot 'bin');$(Join-Path $CompilerRoot 'bin');$OriginalPath"
     Invoke-Checked $CMake @('-S', $ProjectDir, '-B', $BuildDir, '-G', 'Ninja',
         "-DCMAKE_BUILD_TYPE=$Configuration", "-DCMAKE_MAKE_PROGRAM=$Ninja",
         "-DCMAKE_C_COMPILER=$Gcc", "-DCMAKE_CXX_COMPILER=$Gxx",
-        "-DCMAKE_PREFIX_PATH=$QtRoot", '-DKYLINLIST_BUNDLE_QT=OFF',
-        '-DKYLINLIST_WITH_DBUS=OFF', '-DBUILD_TESTING=ON')
+        "-DCMAKE_PREFIX_PATH=$QtRoot",
+        '-DKYLINMEMO_WITH_DBUS=OFF', '-DBUILD_TESTING=ON')
     Invoke-Checked $CMake @('--build', $BuildDir, '--config', $Configuration, '--parallel', "$Parallel")
     if (-not $SkipTests) {
         # Qt 5.12.8 的官方 Windows 构建使用相对前缀：QLibraryInfo 会把插件目录
@@ -146,8 +146,8 @@ try {
         }
     }
     Invoke-Checked $CMake @('--install', $BuildDir, '--config', $Configuration, '--prefix', $StageDir)
-    $App = Join-Path $StageDir 'kylinlist.exe'
-    if (-not (Test-Path -LiteralPath (Join-Path $StageDir 'kylinlist-updater.exe') -PathType Leaf)) {
+    $App = Join-Path $StageDir 'kylinmemo.exe'
+    if (-not (Test-Path -LiteralPath (Join-Path $StageDir 'kylinmemo-updater.exe') -PathType Leaf)) {
         throw 'Windows deployment is missing the standalone update helper'
     }
     $WebRoot = Join-Path $StageDir 'web'
@@ -190,7 +190,7 @@ try {
     Copy-Item -LiteralPath (Join-Path $ProjectDir 'packaging/windows/Qt-LICENSE.LGPLv3.txt') -Destination $StageDir
     $License = Join-Path $ProjectDir 'third_party/md4c/LICENSE.md'
     if (Test-Path -LiteralPath $License) { Copy-Item -LiteralPath $License -Destination (Join-Path $StageDir 'md4c-LICENSE.txt') }
-    # Portable identity ships inside the ZIP, beside kylinlist.exe.
+    # Portable identity ships inside the ZIP, beside kylinmemo.exe.
     Write-InstallInfo $StageDir 'portable'
     $Suffix = ''
     if ($Configuration -eq 'Debug') { $Suffix = 'd' }
@@ -216,15 +216,15 @@ try {
     $env:QT_PLUGIN_PATH = $StageDir
     $env:QT_QPA_PLATFORM_PLUGIN_PATH = Join-Path $StageDir 'platforms'
     $env:QT_QPA_PLATFORM = 'windows'
-    $env:KYLINLIST_DATA_DIR = Join-Path $BuildDir ("smoke-" + [guid]::NewGuid().ToString('N'))
+    $env:KYLINMEMO_DATA_DIR = Join-Path $BuildDir ("smoke-" + [guid]::NewGuid().ToString('N'))
     # A GUI-subsystem application never creates a black console window.
     # The build-only launcher waits for the real process exit code.
     $PowerShell = Join-Path $env:SystemRoot 'System32/WindowsPowerShell/v1.0/powershell.exe'
     & $PowerShell -NoProfile -ExecutionPolicy Bypass -File `
         (Join-Path $ProjectDir 'packaging/windows/Smoke.ps1') -Application $App `
-        -DataDir "$env:KYLINLIST_DATA_DIR" -WorkDir $BuildDir
+        -DataDir "$env:KYLINMEMO_DATA_DIR" -WorkDir $BuildDir
     if ($LASTEXITCODE -ne 0) { throw "GUI smoke helper failed: $LASTEXITCODE" }
-    if (-not (Test-Path -LiteralPath (Join-Path $env:KYLINLIST_DATA_DIR 'kylinlist.db'))) {
+    if (-not (Test-Path -LiteralPath (Join-Path $env:KYLINMEMO_DATA_DIR 'kylinmemo.db'))) {
         throw 'Deployed app did not initialize its SQLite database'
     }
     if (-not $SkipArchive) {
@@ -234,14 +234,14 @@ try {
         Write-Output "Portable archive: $ZipFile"
     }
     if (-not $SkipInstaller) {
-        # Setup identity is staged outside StageDir; KylinList.iss excludes the
+        # Setup identity is staged outside StageDir; KylinMemo.iss excludes the
         # portable copy and installs this one to {app}\install-info.json.
         $InstallerInfoDir = Join-Path $OutputDir 'installer-info'
         Write-InstallInfo $InstallerInfoDir 'setup'
-        $InstallerScript = Join-Path $ProjectDir 'packaging/windows/KylinList.iss'
+        $InstallerScript = Join-Path $ProjectDir 'packaging/windows/KylinMemo.iss'
         Invoke-Checked $InnoSetupCompiler @("/DAppVersion=$Version", "/DSourceDir=$StageDir",
             "/DOutputDir=$OutputDir", "/DSetupInfoDir=$InstallerInfoDir", $InstallerScript)
-        $Installer = Join-Path $OutputDir "KylinList-$Version-Windows-x64-Setup.exe"
+        $Installer = Join-Path $OutputDir "KylinMemo-$Version-Windows-x64-Setup.exe"
         if (-not (Test-Path -LiteralPath $Installer)) { throw "Installer was not generated: $Installer" }
         Write-Output "Current-user offline installer: $Installer"
     }
@@ -249,7 +249,7 @@ try {
     # the artifacts this run actually produced.
     $UpdateArtifacts = [System.Collections.Generic.List[string]]::new()
     if (-not $SkipInstaller) {
-        $UpdateArtifacts.Add(('{{"kind": "setup", "file": "KylinList-{0}-Windows-x64-Setup.exe"}}' -f $Version))
+        $UpdateArtifacts.Add(('{{"kind": "setup", "file": "KylinMemo-{0}-Windows-x64-Setup.exe"}}' -f $Version))
     }
     if (-not $SkipArchive) {
         $UpdateArtifacts.Add(('{{"kind": "portable", "file": "{0}.zip"}}' -f $PackageName))
@@ -265,6 +265,6 @@ try {
     $env:TMP = $OriginalTmp
     $env:QT_PLUGIN_PATH = $OriginalPluginPath
     $env:QT_QPA_PLATFORM_PLUGIN_PATH = $OriginalPlatformPluginPath
-    $env:KYLINLIST_DATA_DIR = $OriginalDataDir
+    $env:KYLINMEMO_DATA_DIR = $OriginalDataDir
     $env:QT_QPA_PLATFORM = $OriginalPlatform
 }

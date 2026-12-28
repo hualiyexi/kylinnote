@@ -1,5 +1,5 @@
-#ifndef KYLINLIST_ATTACHMENTSTORE_H
-#define KYLINLIST_ATTACHMENTSTORE_H
+#ifndef KYLINMEMO_ATTACHMENTSTORE_H
+#define KYLINMEMO_ATTACHMENTSTORE_H
 
 #include "../domain/AttachmentCodec.h"
 
@@ -121,4 +121,4 @@ private:
 
 } // namespace kl
 
-#endif // KYLINLIST_ATTACHMENTSTORE_H
+#endif // KYLINMEMO_ATTACHMENTSTORE_H

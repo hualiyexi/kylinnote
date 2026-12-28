@@ -1,3 +1,4 @@
+#include "QtCompat.h"
 #include "Branding.h"
 
 #include <QBuffer>
@@ -44,19 +45,41 @@ State &state()
     return cache;
 }
 
+// 主线程专用：是否已向当前应用生命周期注册静态图标缓存清理回调。
+bool iconCleanupRegistered = false;
+
+// QCoreApplication/QApplication 析构开头会执行 post routines，早于进程级静态
+// 析构和 Qt 插件卸载。自定义 QIcon 可能由 qsvgicon 等可卸载插件引擎支撑，
+// 必须先在这里释放静态缓存，避免退出时 QIcon 析构调用已卸载插件代码。
+void clearIconCacheAtApplicationExit()
+{
+    State &s = state();
+    s.icon = QIcon();
+    s.iconResolved = false;
+    iconCleanupRegistered = false;
+}
+
+void ensureIconCleanupRegistered()
+{
+    if (iconCleanupRegistered)
+        return;
+    iconCleanupRegistered = true;
+    qAddPostRoutine(clearIconCacheAtApplicationExit);
+}
+
 // 按优先级返回第一个存在 branding.json 的目录；都没有则返回空串。
 // 某个候选目录缺文件不算错误，继续找下一个；全部未命中走默认。
 QString resolveConfigDirectory()
 {
     QStringList candidates;
-    const QString overrideDir = qEnvironmentVariable("KYLINLIST_BRANDING_DIR").trimmed();
+    const QString overrideDir = kl::envString("KYLINMEMO_BRANDING_DIR").trimmed();
     if (!overrideDir.isEmpty())
         candidates << QDir(overrideDir).absolutePath();
     candidates << QDir(dataDirPath() + QStringLiteral("/branding")).absolutePath();
     if (QCoreApplication::instance())
         candidates << QDir(QCoreApplication::applicationDirPath() + QStringLiteral("/branding")).absolutePath();
 #ifdef Q_OS_LINUX
-    candidates << QStringLiteral("/etc/kylinlist/branding");
+    candidates << QStringLiteral("/etc/kylinmemo/branding");
 #endif
     for (const QString &candidate : candidates) {
         if (candidate.isEmpty()) continue;
@@ -70,16 +93,16 @@ QString resolveConfigDirectory()
 void applyDisplayName(const QString &manifestPath, const QJsonValue &value)
 {
     if (!value.isString()) {
-        qWarning() << "[kylinlist] Branding: displayName 必须是字符串，保持默认:" << manifestPath;
+        qWarning() << "[kylinmemo] Branding: displayName 必须是字符串，保持默认:" << manifestPath;
         return;
     }
     const QString name = value.toString().trimmed();
     if (name.isEmpty()) {
-        qWarning() << "[kylinlist] Branding: displayName 不能为空白，保持默认:" << manifestPath;
+        qWarning() << "[kylinmemo] Branding: displayName 不能为空白，保持默认:" << manifestPath;
         return;
     }
     if (name.size() > kMaxDisplayNameLength) {
-        qWarning() << "[kylinlist] Branding: displayName 超过" << kMaxDisplayNameLength
+        qWarning() << "[kylinmemo] Branding: displayName 超过" << kMaxDisplayNameLength
                    << "个字符，保持默认:" << manifestPath;
         return;
     }
@@ -89,12 +112,12 @@ void applyDisplayName(const QString &manifestPath, const QJsonValue &value)
 void applyLogo(const QString &configDir, const QString &manifestPath, const QJsonValue &value)
 {
     if (!value.isString()) {
-        qWarning() << "[kylinlist] Branding: logo 必须是字符串，忽略自定义图标:" << manifestPath;
+        qWarning() << "[kylinmemo] Branding: logo 必须是字符串，忽略自定义图标:" << manifestPath;
         return;
     }
     const QString logo = value.toString().trimmed();
     if (logo.isEmpty()) {
-        qWarning() << "[kylinlist] Branding: logo 不能为空字符串，忽略自定义图标:" << manifestPath;
+        qWarning() << "[kylinmemo] Branding: logo 不能为空字符串，忽略自定义图标:" << manifestPath;
         return;
     }
     // 相对路径相对配置目录解析；也允许指向本机任意绝对路径。
@@ -114,7 +137,7 @@ QIcon buildDefaultIcon()
     for (const detail::EmbeddedIconPng &entry : detail::kBrandIconPngs) {
         const QImage image = QImage::fromData(entry.data, static_cast<int>(entry.byteSize), "PNG");
         if (image.isNull()) {
-            qWarning() << "[kylinlist] Branding: 内嵌品牌图标解码失败，跳过尺寸:" << entry.size;
+            qWarning() << "[kylinmemo] Branding: 内嵌品牌图标解码失败，跳过尺寸:" << entry.size;
             continue;
         }
         const QPixmap pixmap = QPixmap::fromImage(image);
@@ -143,7 +166,7 @@ void load()
     const QString manifestPath = QDir(configDir).filePath(kManifestName);
     QFile file(manifestPath);
     if (!file.open(QIODevice::ReadOnly)) {
-        qWarning() << "[kylinlist] Branding: 无法读取配置，使用默认品牌:" << manifestPath
+        qWarning() << "[kylinmemo] Branding: 无法读取配置，使用默认品牌:" << manifestPath
                    << ":" << file.errorString();
         return;
     }
@@ -151,12 +174,12 @@ void load()
     const QJsonDocument doc = QJsonDocument::fromJson(file.readAll(), &parseError);
     file.close();
     if (parseError.error != QJsonParseError::NoError) {
-        qWarning() << "[kylinlist] Branding: 配置不是合法 JSON，使用默认品牌:" << manifestPath
+        qWarning() << "[kylinmemo] Branding: 配置不是合法 JSON，使用默认品牌:" << manifestPath
                    << ":" << parseError.errorString();
         return;
     }
     if (!doc.isObject()) {
-        qWarning() << "[kylinlist] Branding: 配置根节点必须是 JSON 对象，使用默认品牌:" << manifestPath;
+        qWarning() << "[kylinmemo] Branding: 配置根节点必须是 JSON 对象，使用默认品牌:" << manifestPath;
         return;
     }
     const QJsonObject object = doc.object();
@@ -185,15 +208,16 @@ QIcon appIcon()
         if (!s.logoPath.isEmpty()) {
             const QFileInfo info(s.logoPath);
             if (!info.isFile()) {
-                qWarning() << "[kylinlist] Branding: logo 文件不存在，使用默认图标:" << s.logoPath;
+                qWarning() << "[kylinmemo] Branding: logo 文件不存在，使用默认图标:" << s.logoPath;
             } else {
                 // QIcon 对损坏文件不会主动报错，必须真实解码一次才能判断
                 // 是否为可用图片（png/svg/ico 等交给 QIcon 引擎处理）。
                 const QIcon candidate(info.absoluteFilePath());
                 if (candidate.pixmap(QSize(32, 32)).isNull()) {
-                    qWarning() << "[kylinlist] Branding: logo 无法解码为图标，使用默认图标:" << s.logoPath;
+                    qWarning() << "[kylinmemo] Branding: logo 无法解码为图标，使用默认图标:" << s.logoPath;
                 } else {
                     s.icon = candidate;
+                    ensureIconCleanupRegistered();
                 }
             }
         }

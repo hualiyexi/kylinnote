@@ -250,7 +250,7 @@ function dragStart(segment: TaskDaySegment, event: DragEvent) {
   if (event.dataTransfer) {
     event.dataTransfer.effectAllowed = 'move'
     event.dataTransfer.setData('text/plain', segment.task.id)
-    event.dataTransfer.setData('text/x-kylinlist-day', segment.day)
+    event.dataTransfer.setData('text/x-kylinmemo-day', segment.day)
   }
 }
 
@@ -259,7 +259,7 @@ async function drop(day: string, event: DragEvent) {
   const task = id && store.tasks.get(id)
   if (!task || !canDrag(task)) return
   event.preventDefault()
-  const sourceDay = event.dataTransfer?.getData('text/x-kylinlist-day') || day
+  const sourceDay = event.dataTransfer?.getData('text/x-kylinmemo-day') || day
   await store.change(task, rescheduleTaskFromDay(task, sourceDay, day))
 }
 

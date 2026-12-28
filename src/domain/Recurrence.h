@@ -1,5 +1,5 @@
-#ifndef KYLINLIST_RECURRENCE_H
-#define KYLINLIST_RECURRENCE_H
+#ifndef KYLINMEMO_RECURRENCE_H
+#define KYLINMEMO_RECURRENCE_H
 
 #include "ChineseHolidaysGenerated.h"
 
@@ -47,4 +47,4 @@ bool nextDate(const QDate &current, const Rule &rule, int anchorDay, const QDate
 } // namespace recurrence
 } // namespace kl
 
-#endif // KYLINLIST_RECURRENCE_H
+#endif // KYLINMEMO_RECURRENCE_H

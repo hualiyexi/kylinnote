@@ -1,5 +1,5 @@
-#ifndef KYLINLIST_TASKPANEL_H
-#define KYLINLIST_TASKPANEL_H
+#ifndef KYLINMEMO_TASKPANEL_H
+#define KYLINMEMO_TASKPANEL_H
 
 #include <QMainWindow>
 #include <QHash>
@@ -146,4 +146,4 @@ private:
 };
 }  // namespace kl
 
-#endif // KYLINLIST_TASKPANEL_H
+#endif // KYLINMEMO_TASKPANEL_H

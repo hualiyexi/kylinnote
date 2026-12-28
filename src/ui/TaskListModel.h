@@ -1,5 +1,5 @@
-#ifndef KYLINLIST_TASKLISTMODEL_H
-#define KYLINLIST_TASKLISTMODEL_H
+#ifndef KYLINMEMO_TASKLISTMODEL_H
+#define KYLINMEMO_TASKLISTMODEL_H
 
 #include <QAbstractListModel>
 #include "../domain/ViewSpec.h"
@@ -83,4 +83,4 @@ private:
 };
 }  // namespace kl
 
-#endif // KYLINLIST_TASKLISTMODEL_H
+#endif // KYLINMEMO_TASKLISTMODEL_H

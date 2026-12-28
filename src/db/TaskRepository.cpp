@@ -107,7 +107,7 @@ TaskRepository::TaskRepository(const QSqlDatabase &database) : m_database(databa
 bool TaskRepository::ready(QString *error) const
 {
     return m_database.isValid() && m_database.isOpen()
-        ? true : entitycodec::fail(error, QStringLiteral("KylinList 数据库未打开"));
+        ? true : entitycodec::fail(error, QStringLiteral("KylinMemo 数据库未打开"));
 }
 
 bool TaskRepository::readSnapshot(EntitySnapshot *out, QString *error) const

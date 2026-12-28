@@ -1,5 +1,5 @@
-#ifndef KYLINLIST_UPDATE_SERVICE_H
-#define KYLINLIST_UPDATE_SERVICE_H
+#ifndef KYLINMEMO_UPDATE_SERVICE_H
+#define KYLINMEMO_UPDATE_SERVICE_H
 
 #include <QCryptographicHash>
 #include <QDateTime>
@@ -51,7 +51,7 @@ public:
     bool enabled() const { return m_state != State::Disabled; }
     bool identityValid() const { return m_identity.isValid(); }
     QString identityError() const { return m_identityError; }
-    // 安装身份携带的当前版本（区别于编译期 KYLINLIST_VERSION）。
+    // 安装身份携带的当前版本（区别于编译期 KYLINMEMO_VERSION）。
     QString currentVersion() const { return m_identity.version; }
     QString installVariant() const { return m_identity.variant; }
 
@@ -129,4 +129,4 @@ private:
 } // namespace updates
 } // namespace kl
 
-#endif // KYLINLIST_UPDATE_SERVICE_H
+#endif // KYLINMEMO_UPDATE_SERVICE_H

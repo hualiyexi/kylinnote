@@ -575,7 +575,7 @@ void TaskDetailWidget::buildUi() {
         dirty(QStringLiteral("body"));
     });
     const auto combo = [this](QComboBox* box, const QString& field) {
-        connect(box, QOverload<int>::of(&QComboBox::currentIndexChanged), this, [this, field]() {
+        connect(box, static_cast<void (QComboBox::*)(int)>(&QComboBox::currentIndexChanged), this, [this, field]() {
             dirty(field);
         });
     };

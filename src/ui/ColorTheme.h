@@ -1,5 +1,5 @@
-#ifndef KYLINLIST_COLORTHEME_H
-#define KYLINLIST_COLORTHEME_H
+#ifndef KYLINMEMO_COLORTHEME_H
+#define KYLINMEMO_COLORTHEME_H
 
 #include "../Common.h"
 
@@ -35,4 +35,4 @@ public:
 
 } // namespace kl
 
-#endif // KYLINLIST_COLORTHEME_H
+#endif // KYLINMEMO_COLORTHEME_H

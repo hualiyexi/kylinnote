@@ -7,9 +7,9 @@
 int main(int argc, char *argv[])
 {
     QCoreApplication app(argc, argv);
-    QCoreApplication::setApplicationName(QStringLiteral("kylinlist-updater"));
-    QCoreApplication::setApplicationVersion(QStringLiteral(KYLINLIST_VERSION));
-    QCoreApplication::setOrganizationName(QStringLiteral("kylinlist"));
+    QCoreApplication::setApplicationName(QStringLiteral("kylinmemo-updater"));
+    QCoreApplication::setApplicationVersion(QStringLiteral(KYLINMEMO_VERSION));
+    QCoreApplication::setOrganizationName(QStringLiteral("kylinmemo"));
 
     QCommandLineParser parser;
     parser.setApplicationDescription(QStringLiteral("麒麟备忘录独立安装助手"));

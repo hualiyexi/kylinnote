@@ -1,3 +1,4 @@
+#include "QtCompat.h"
 #include <QtTest/QtTest>
 
 #include <cstdio>
@@ -12,19 +13,21 @@
 #include <QImageReader>
 #include <QJsonDocument>
 #include <QJsonObject>
+#include <QSettings>
 #include <QTemporaryDir>
 
 #include "Common.h"
 #include "app/Branding.h"
+#include "app/TrayIconPreference.h"
 #include "platform/DesktopBranding.h"
 
 // 品牌定制单元测试：只用临时目录与合成的 SVG/PNG 素材，
-// 通过 KYLINLIST_BRANDING_DIR / KYLINLIST_DATA_DIR 隔离，不接触
+// 通过 KYLINMEMO_BRANDING_DIR / KYLINMEMO_DATA_DIR 隔离，不接触
 // 真实用户配置，也不访问网络。QIcon/QPixmap 需要 QApplication，
 // 因此用 QTEST_MAIN 并链接 Qt5::Widgets。
 //
 // DesktopBranding（安装阶段系统桌面覆盖）同样只落在临时目录：
-// KYLINLIST_DESKTOP_BRANDING_ROOT / KYLINLIST_DESKTOP_ENTRY_SOURCE
+// KYLINMEMO_DESKTOP_BRANDING_ROOT / KYLINMEMO_DESKTOP_ENTRY_SOURCE
 // 都在 init() 指向临时路径、cleanup() 恢复，绝不写真实 /usr/local
 // 或 /usr/share/applications。
 
@@ -74,7 +77,7 @@ bool svgSupportAvailable()
     return QImageReader::supportedImageFormats().contains(QByteArrayLiteral("svg"));
 }
 
-// 与 packaging/KylinList.desktop 保持一致的测试源入口。
+// 与 packaging/KylinMemo.desktop 保持一致的测试源入口。
 const QString kDefaultSourceDesktop = QStringLiteral(
     "[Desktop Entry]\n"
     "Type=Application\n"
@@ -85,9 +88,9 @@ const QString kDefaultSourceDesktop = QStringLiteral(
     "GenericName[zh_CN]=任务清单\n"
     "Comment=Manage local tasks, checklists, schedules and reminders\n"
     "Comment[zh_CN]=管理本地任务、清单、日程与提醒，并可贴到桌面\n"
-    "Exec=kylinlist\n"
-    "TryExec=kylinlist\n"
-    "Icon=kylinlist\n"
+    "Exec=kylinmemo\n"
+    "TryExec=kylinmemo\n"
+    "Icon=kylinmemo\n"
     "Terminal=false\n"
     "Categories=Utility;Office;\n"
     "Keywords=task;checklist;todo;note;sticky;任务;清单;待办;便签;\n"
@@ -119,6 +122,13 @@ private slots:
     void identityDoesNotFollowDisplayName();
     void brandingLogoPathTracksManifest();
 
+    // 默认「角勾」图标与原生托盘黑白单色 opt-in 偏好。
+    void defaultBrandIconIsCinnabarHorn();
+    void trayIconPreferenceDefaultsAndIds();
+    void trayIconPreferencePersistsAndBuildsMonochrome();
+    void trayIconPreferenceInvalidValueFallsBack();
+    void trayIconPreferenceHonorsWhiteLabelInDefault();
+
     // DesktopBranding：安装阶段的系统桌面品牌覆盖。
     void desktopRefreshWithoutCustomizationKeepsDefault();
     void desktopRefreshWithNameAndSvgLogo();
@@ -145,11 +155,11 @@ private:
 
     QString desktopRoot() const { return m_desktopRoot->path(); }
     QString sourceDesktopPath() const
-    { return QDir(m_sourceDesktopDir->path()).filePath(QStringLiteral("KylinList.desktop")); }
+    { return QDir(m_sourceDesktopDir->path()).filePath(QStringLiteral("KylinMemo.desktop")); }
     QString targetDesktopPath() const
-    { return desktopRoot() + QStringLiteral("/share/applications/KylinList.desktop"); }
+    { return desktopRoot() + QStringLiteral("/share/applications/KylinMemo.desktop"); }
     QString iconBrandingDir() const
-    { return desktopRoot() + QStringLiteral("/share/kylinlist/branding"); }
+    { return desktopRoot() + QStringLiteral("/share/kylinmemo/branding"); }
     QString activeIconPath(const QString &extension) const
     { return iconBrandingDir() + QStringLiteral("/active.") + extension; }
 
@@ -170,7 +180,7 @@ void BrandingTest::initTestCase()
 {
     std::setvbuf(stdout, nullptr, _IONBF, 0);
     // CTest 已通过环境变量设置 offscreen；手动运行时兜底。
-    if (qEnvironmentVariableIsEmpty("QT_QPA_PLATFORM"))
+    if (kl::envIsEmpty("QT_QPA_PLATFORM"))
         qputenv("QT_QPA_PLATFORM", QByteArrayLiteral("offscreen"));
 }
 
@@ -184,20 +194,23 @@ void BrandingTest::init()
     QVERIFY2(m_brandingDir->isValid(), "临时品牌目录创建失败");
     QVERIFY2(m_desktopRoot->isValid(), "临时桌面输出根目录创建失败");
     QVERIFY2(m_sourceDesktopDir->isValid(), "临时源 desktop 目录创建失败");
-    qputenv("KYLINLIST_DATA_DIR", m_dataDir->path().toUtf8());
-    qputenv("KYLINLIST_BRANDING_DIR", m_brandingDir->path().toUtf8());
+    qputenv("KYLINMEMO_DATA_DIR", m_dataDir->path().toUtf8());
+    qputenv("KYLINMEMO_BRANDING_DIR", m_brandingDir->path().toUtf8());
+    // 托盘偏好使用 QSettings：重定向到临时数据目录，绝不读写真实用户配置。
+    QSettings::setPath(QSettings::IniFormat, QSettings::UserScope,
+                       m_dataDir->path() + QStringLiteral("/settings"));
     // DesktopBranding 全部重定向到临时目录，绝不写真实 /usr/local。
-    qputenv("KYLINLIST_DESKTOP_BRANDING_ROOT", desktopRoot().toUtf8());
+    qputenv("KYLINMEMO_DESKTOP_BRANDING_ROOT", desktopRoot().toUtf8());
     writeDefaultSourceDesktop();
-    qputenv("KYLINLIST_DESKTOP_ENTRY_SOURCE", sourceDesktopPath().toUtf8());
+    qputenv("KYLINMEMO_DESKTOP_ENTRY_SOURCE", sourceDesktopPath().toUtf8());
 }
 
 void BrandingTest::cleanup()
 {
-    qunsetenv("KYLINLIST_DATA_DIR");
-    qunsetenv("KYLINLIST_BRANDING_DIR");
-    qunsetenv("KYLINLIST_DESKTOP_BRANDING_ROOT");
-    qunsetenv("KYLINLIST_DESKTOP_ENTRY_SOURCE");
+    qunsetenv("KYLINMEMO_DATA_DIR");
+    qunsetenv("KYLINMEMO_BRANDING_DIR");
+    qunsetenv("KYLINMEMO_DESKTOP_BRANDING_ROOT");
+    qunsetenv("KYLINMEMO_DESKTOP_ENTRY_SOURCE");
     m_dataDir.reset();
     m_brandingDir.reset();
     m_desktopRoot.reset();
@@ -346,7 +359,7 @@ void BrandingTest::invalidValuesFallBack()
 void BrandingTest::dataDirUsedWhenEnvMissing()
 {
     // 环境变量未设置时回退到 <数据目录>/branding。
-    qunsetenv("KYLINLIST_BRANDING_DIR");
+    qunsetenv("KYLINMEMO_BRANDING_DIR");
     QVERIFY(writeManifest(dataBrandingDir(), QStringLiteral("{\"displayName\":\"数据目录品牌\"}")));
     Branding::load();
     QCOMPARE(Branding::displayName(), QStringLiteral("数据目录品牌"));
@@ -382,11 +395,11 @@ void BrandingTest::identityDoesNotFollowDisplayName()
     Branding::load();
     QCOMPARE(Branding::displayName(), QStringLiteral("完全不同的品牌"));
     // 内部产品标识与数据目录不随显示名改变。
-    QCOMPARE(productId(), QStringLiteral("kylinlist"));
-    QCOMPARE(productName(), QStringLiteral("KylinList"));
-    QCOMPARE(productEnvironmentPrefix(), QStringLiteral("KYLINLIST"));
+    QCOMPARE(productId(), QStringLiteral("kylinmemo"));
+    QCOMPARE(productName(), QStringLiteral("KylinMemo"));
+    QCOMPARE(productEnvironmentPrefix(), QStringLiteral("KYLINMEMO"));
     QCOMPARE(dataDirPath(), QDir(m_dataDir->path()).absolutePath());
-    QCOMPARE(databasePath(), QDir(m_dataDir->path()).absolutePath() + QStringLiteral("/kylinlist.db"));
+    QCOMPARE(databasePath(), QDir(m_dataDir->path()).absolutePath() + QStringLiteral("/kylinmemo.db"));
 }
 
 // ---- DesktopBranding 辅助 ----
@@ -490,11 +503,11 @@ void BrandingTest::desktopRefreshWithNameAndSvgLogo()
     QCOMPARE(desktopValue(content, QStringLiteral("Name")), QStringLiteral("单位办事实务清单"));
     QCOMPARE(desktopValue(content, QStringLiteral("Name[zh_CN]")), QStringLiteral("单位办事实务清单"));
     QCOMPARE(desktopValue(content, QStringLiteral("Icon")), activeIconPath(QStringLiteral("svg")));
-    QCOMPARE(desktopValue(content, QStringLiteral("X-KylinList-Managed-Branding")),
+    QCOMPARE(desktopValue(content, QStringLiteral("X-KylinMemo-Managed-Branding")),
              QStringLiteral("true"));
     // Exec/TryExec 等无关键保持源文件内容。
-    QCOMPARE(desktopValue(content, QStringLiteral("Exec")), QStringLiteral("kylinlist"));
-    QCOMPARE(desktopValue(content, QStringLiteral("TryExec")), QStringLiteral("kylinlist"));
+    QCOMPARE(desktopValue(content, QStringLiteral("Exec")), QStringLiteral("kylinmemo"));
+    QCOMPARE(desktopValue(content, QStringLiteral("TryExec")), QStringLiteral("kylinmemo"));
     QCOMPARE(desktopValue(content, QStringLiteral("GenericName")), QStringLiteral("Task List"));
     QCOMPARE(desktopValue(content, QStringLiteral("GenericName[zh_CN]")), QStringLiteral("任务清单"));
 
@@ -517,7 +530,7 @@ void BrandingTest::desktopRefreshWithNameAndPngLogo()
     QCOMPARE(desktopValue(content, QStringLiteral("Name")), QStringLiteral("单位台账清单"));
     QCOMPARE(desktopValue(content, QStringLiteral("Name[zh_CN]")), QStringLiteral("单位台账清单"));
     QCOMPARE(desktopValue(content, QStringLiteral("Icon")), activeIconPath(QStringLiteral("png")));
-    QCOMPARE(desktopValue(content, QStringLiteral("X-KylinList-Managed-Branding")),
+    QCOMPARE(desktopValue(content, QStringLiteral("X-KylinMemo-Managed-Branding")),
              QStringLiteral("true"));
     QCOMPARE(listActiveIcons(), QStringList() << QStringLiteral("active.png"));
     QVERIFY(!QImageReader(activeIconPath(QStringLiteral("png"))).read().isNull());
@@ -537,7 +550,7 @@ void BrandingTest::desktopRefreshLogoOnlyKeepsName()
     QCOMPARE(desktopValue(content, QStringLiteral("Name")), QStringLiteral("麒麟备忘录"));
     QCOMPARE(desktopValue(content, QStringLiteral("Name[zh_CN]")), QStringLiteral("麒麟备忘录"));
     QCOMPARE(desktopValue(content, QStringLiteral("Icon")), activeIconPath(QStringLiteral("png")));
-    QCOMPARE(desktopValue(content, QStringLiteral("X-KylinList-Managed-Branding")),
+    QCOMPARE(desktopValue(content, QStringLiteral("X-KylinMemo-Managed-Branding")),
              QStringLiteral("true"));
 }
 
@@ -556,8 +569,8 @@ void BrandingTest::desktopRefreshBadLogoKeepsNameAndDefaultIcon()
     QVERIFY2(readTargetDesktop(&content), "目标 desktop 未生成");
     QCOMPARE(desktopValue(content, QStringLiteral("Name")), QStringLiteral("坏图名称"));
     QCOMPARE(desktopValue(content, QStringLiteral("Name[zh_CN]")), QStringLiteral("坏图名称"));
-    QCOMPARE(desktopValue(content, QStringLiteral("Icon")), QStringLiteral("kylinlist"));
-    QCOMPARE(desktopValue(content, QStringLiteral("X-KylinList-Managed-Branding")),
+    QCOMPARE(desktopValue(content, QStringLiteral("Icon")), QStringLiteral("kylinmemo"));
+    QCOMPARE(desktopValue(content, QStringLiteral("X-KylinMemo-Managed-Branding")),
              QStringLiteral("true"));
     QVERIFY(listActiveIcons().isEmpty());
 }
@@ -639,8 +652,8 @@ void BrandingTest::desktopRefreshAfterLogoRemovalDropsIconOverride()
     QString content;
     QVERIFY2(readTargetDesktop(&content), "目标 desktop 未生成");
     QCOMPARE(desktopValue(content, QStringLiteral("Name")), QStringLiteral("仅名称"));
-    QCOMPARE(desktopValue(content, QStringLiteral("Icon")), QStringLiteral("kylinlist"));
-    QCOMPARE(desktopValue(content, QStringLiteral("X-KylinList-Managed-Branding")),
+    QCOMPARE(desktopValue(content, QStringLiteral("Icon")), QStringLiteral("kylinmemo"));
+    QCOMPARE(desktopValue(content, QStringLiteral("X-KylinMemo-Managed-Branding")),
              QStringLiteral("true"));
     QVERIFY(listActiveIcons().isEmpty());
 }
@@ -649,7 +662,7 @@ void BrandingTest::desktopRefreshAddsMissingKeys()
 {
     // 源 desktop 缺 Name/Name[zh_CN]/Icon：有自定义时补齐键而不是放弃。
     QVERIFY(writeSourceDesktopContent(QStringLiteral(
-        "[Desktop Entry]\nType=Application\nExec=kylinlist\nTerminal=false\n")));
+        "[Desktop Entry]\nType=Application\nExec=kylinmemo\nTerminal=false\n")));
     QVERIFY(writePngLogo(QDir(envBrandingDir()).filePath(QStringLiteral("mark.png"))));
     QVERIFY(writeManifest(envBrandingDir(),
                           QStringLiteral("{\"displayName\":\"补齐名称\",\"logo\":\"mark.png\"}")));
@@ -662,8 +675,8 @@ void BrandingTest::desktopRefreshAddsMissingKeys()
     QCOMPARE(desktopValue(content, QStringLiteral("Name")), QStringLiteral("补齐名称"));
     QCOMPARE(desktopValue(content, QStringLiteral("Name[zh_CN]")), QStringLiteral("补齐名称"));
     QCOMPARE(desktopValue(content, QStringLiteral("Icon")), activeIconPath(QStringLiteral("png")));
-    QCOMPARE(desktopValue(content, QStringLiteral("Exec")), QStringLiteral("kylinlist"));
-    QCOMPARE(desktopValue(content, QStringLiteral("X-KylinList-Managed-Branding")),
+    QCOMPARE(desktopValue(content, QStringLiteral("Exec")), QStringLiteral("kylinmemo"));
+    QCOMPARE(desktopValue(content, QStringLiteral("X-KylinMemo-Managed-Branding")),
              QStringLiteral("true"));
 }
 
@@ -671,7 +684,7 @@ void BrandingTest::desktopRefreshOnlyTouchesEntryGroup()
 {
     // [Desktop Action] 组里的 Name/Exec 不允许被改写。
     QVERIFY(writeSourceDesktopContent(kDefaultSourceDesktop + QStringLiteral(
-        "\n[Desktop Action new-task]\nName=New Task\nName[zh_CN]=新建任务\nExec=kylinlist --new\n")));
+        "\n[Desktop Action new-task]\nName=New Task\nName[zh_CN]=新建任务\nExec=kylinmemo --new\n")));
     QVERIFY(writeManifest(envBrandingDir(), QStringLiteral("{\"displayName\":\"主组名称\"}")));
 
     QString error;
@@ -682,7 +695,7 @@ void BrandingTest::desktopRefreshOnlyTouchesEntryGroup()
     QCOMPARE(desktopValue(content, QStringLiteral("Name")), QStringLiteral("主组名称"));
     QVERIFY(content.contains(QStringLiteral("\nName=New Task\n")));
     QVERIFY(content.contains(QStringLiteral("Name[zh_CN]=新建任务\n")));
-    QVERIFY(content.contains(QStringLiteral("Exec=kylinlist --new\n")));
+    QVERIFY(content.contains(QStringLiteral("Exec=kylinmemo --new\n")));
 }
 
 void BrandingTest::desktopRefreshFallsBackWhenCustomizationGone()
@@ -737,7 +750,7 @@ void BrandingTest::desktopRefreshKeepsUnmanagedTargetWhenFallingBack()
 void BrandingTest::desktopRefreshFailsWhenSourceMissing()
 {
     // 找不到源 desktop：报错退出，且不产生任何输出。
-    qputenv("KYLINLIST_DESKTOP_ENTRY_SOURCE",
+    qputenv("KYLINMEMO_DESKTOP_ENTRY_SOURCE",
             (m_sourceDesktopDir->path() + QStringLiteral("/no-such.desktop")).toUtf8());
     QVERIFY(writeManifest(envBrandingDir(), QStringLiteral("{\"displayName\":\"无源名称\"}")));
 
@@ -795,6 +808,156 @@ void BrandingTest::desktopClearOnEmptyRootSucceeds()
     QVERIFY2(DesktopBranding::clearSystem(&error), qPrintable(error));
     QVERIFY(!QFileInfo::exists(targetDesktopPath()));
     QVERIFY(!QFileInfo::exists(iconBrandingDir()));
+}
+
+namespace {
+
+int countMatchingPixels(const QIcon &icon, int size, bool (*predicate)(const QColor &))
+{
+    const QImage image = icon.pixmap(QSize(size, size)).toImage().convertToFormat(QImage::Format_ARGB32);
+    if (image.isNull()) return -1;
+    int count = 0;
+    for (int y = 0; y < image.height(); ++y) {
+        for (int x = 0; x < image.width(); ++x) {
+            const QColor c = image.pixelColor(x, y);
+            if (predicate(c)) ++count;
+        }
+    }
+    return count;
+}
+
+bool isCinnabarInk(const QColor &c)
+{
+    return c.alpha() > 200 && qAbs(c.red() - 0xD9) < 32 && qAbs(c.green() - 0x38) < 32
+        && qAbs(c.blue() - 0x29) < 32;
+}
+
+bool isCreamNote(const QColor &c)
+{
+    return c.alpha() > 200 && c.red() > 245 && c.green() > 230 && c.blue() > 215;
+}
+
+bool isOpaqueBlackInk(const QColor &c)
+{
+    return c.alpha() > 200 && c.red() < 40 && c.green() < 40 && c.blue() < 40;
+}
+
+bool isOpaqueWhiteInk(const QColor &c)
+{
+    return c.alpha() > 200 && c.red() > 215 && c.green() > 215 && c.blue() > 215;
+}
+
+QByteArray readStoredTrayKey()
+{
+    QSettings store(QSettings::IniFormat, QSettings::UserScope,
+                    QStringLiteral("kylinmemo"), QStringLiteral("kylinmemo"));
+    return store.value(TrayIconPreference::settingsKey(), QString()).toString().toUtf8();
+}
+
+} // namespace
+
+void BrandingTest::defaultBrandIconIsCinnabarHorn()
+{
+    Branding::load();
+    const QIcon icon = Branding::defaultAppIcon();
+    QVERIFY(!icon.isNull());
+    for (int size : {16, 24, 32, 48, 64, 128, 256})
+        QVERIFY(icon.availableSizes().contains(QSize(size, size)));
+    // 新「角勾」朱砂红主图标，不再是旧珊瑚红底 + 米白便签笑脸。
+    QVERIFY(countMatchingPixels(icon, 32, isCinnabarInk) > 60);
+    QCOMPARE(countMatchingPixels(icon, 32, isCreamNote), 0);
+    // 无自定义白标 logo 时 WebUI 仍返回空 logoPng，由前端使用打包的 logo.svg 默认产品图。
+    const QJsonObject profile = Branding::webProfile();
+    QCOMPARE(profile.value(QStringLiteral("logoPng")).toString(), QString());
+}
+
+void BrandingTest::trayIconPreferenceDefaultsAndIds()
+{
+    Branding::load();
+    QCOMPARE(TrayIconPreference::settingsKey(), QStringLiteral("tray/iconVariant"));
+    QCOMPARE(TrayIconPreference::idForVariant(TrayIconPreference::Variant::Default), QStringLiteral("default"));
+    QCOMPARE(TrayIconPreference::idForVariant(TrayIconPreference::Variant::Black), QStringLiteral("black"));
+    QCOMPARE(TrayIconPreference::idForVariant(TrayIconPreference::Variant::White), QStringLiteral("white"));
+    QCOMPARE(TrayIconPreference::variantFromId(QStringLiteral("black")), TrayIconPreference::Variant::Black);
+    QCOMPARE(TrayIconPreference::variantFromId(QStringLiteral("white")), TrayIconPreference::Variant::White);
+    QCOMPARE(TrayIconPreference::variantFromId(QStringLiteral("default")), TrayIconPreference::Variant::Default);
+
+    QCOMPARE(TrayIconPreference::variant(), TrayIconPreference::Variant::Default);
+    QCOMPARE(TrayIconPreference::icon().cacheKey(), Branding::defaultAppIcon().cacheKey());
+    // 首次显式保存前键尚未写入文件，读取回退为 default。
+    QVERIFY(readStoredTrayKey().isEmpty());
+}
+
+void BrandingTest::trayIconPreferencePersistsAndBuildsMonochrome()
+{
+    Branding::load();
+    QVERIFY(TrayIconPreference::setVariant(TrayIconPreference::Variant::Black));
+    QCOMPARE(readStoredTrayKey(), QByteArray("black"));
+    QCOMPARE(TrayIconPreference::variant(), TrayIconPreference::Variant::Black);
+    const QIcon blackIcon = TrayIconPreference::icon();
+    QVERIFY(!blackIcon.isNull());
+    for (int size : {16, 24, 32, 48, 64})
+        QVERIFY(blackIcon.availableSizes().contains(QSize(size, size)));
+    QVERIFY(countMatchingPixels(blackIcon, 32, isOpaqueBlackInk) > 60);
+
+    QVERIFY(TrayIconPreference::setVariant(TrayIconPreference::Variant::White));
+    QCOMPARE(readStoredTrayKey(), QByteArray("white"));
+    QCOMPARE(TrayIconPreference::variant(), TrayIconPreference::Variant::White);
+    const QIcon whiteIcon = TrayIconPreference::icon();
+    QVERIFY(!whiteIcon.isNull());
+    QVERIFY(countMatchingPixels(whiteIcon, 32, isOpaqueWhiteInk) > 60);
+    QVERIFY(blackIcon.cacheKey() != whiteIcon.cacheKey());
+
+    // 模拟重新读取持久化值：直接新建 QSettings 核对落盘 ID。
+    QSettings reloaded(QSettings::IniFormat, QSettings::UserScope,
+                       QStringLiteral("kylinmemo"), QStringLiteral("kylinmemo"));
+    QCOMPARE(TrayIconPreference::variantFromId(
+                 reloaded.value(QStringLiteral("tray/iconVariant")).toString()),
+             TrayIconPreference::Variant::White);
+
+    QVERIFY(TrayIconPreference::setVariant(TrayIconPreference::Variant::Default));
+    QCOMPARE(readStoredTrayKey(), QByteArray("default"));
+    QCOMPARE(TrayIconPreference::variant(), TrayIconPreference::Variant::Default);
+    QCOMPARE(TrayIconPreference::icon().cacheKey(), Branding::defaultAppIcon().cacheKey());
+}
+
+void BrandingTest::trayIconPreferenceInvalidValueFallsBack()
+{
+    Branding::load();
+    QSettings store(QSettings::IniFormat, QSettings::UserScope,
+                    QStringLiteral("kylinmemo"), QStringLiteral("kylinmemo"));
+    store.setValue(QStringLiteral("tray/iconVariant"), QStringLiteral("rainbow"));
+    store.sync();
+    QCOMPARE(TrayIconPreference::variant(), TrayIconPreference::Variant::Default);
+    QCOMPARE(TrayIconPreference::icon().cacheKey(), Branding::defaultAppIcon().cacheKey());
+
+    store.setValue(QStringLiteral("tray/iconVariant"), 123);
+    store.sync();
+    QCOMPARE(TrayIconPreference::variant(), TrayIconPreference::Variant::Default);
+
+    store.remove(QStringLiteral("tray/iconVariant"));
+    store.sync();
+    QCOMPARE(TrayIconPreference::variant(), TrayIconPreference::Variant::Default);
+}
+
+void BrandingTest::trayIconPreferenceHonorsWhiteLabelInDefault()
+{
+    QVERIFY(writePngLogo(QDir(envBrandingDir()).filePath(QStringLiteral("custom.png"))));
+    QVERIFY(writeManifest(envBrandingDir(), QStringLiteral("{\"logo\":\"custom.png\"}")));
+    Branding::load();
+    QVERIFY(!Branding::appIcon().isNull());
+
+    // 默认托盘图标仍跟随白标自定义图标。
+    QVERIFY(TrayIconPreference::setVariant(TrayIconPreference::Variant::Default));
+    QCOMPARE(TrayIconPreference::icon().cacheKey(), Branding::appIcon().cacheKey());
+    QVERIFY(!Branding::webProfile().value(QStringLiteral("logoPng")).toString().isEmpty());
+
+    // 用户显式选择托盘单色只改变原生托盘图标，不改变白标 logo 或 WebUI logoPng。
+    QVERIFY(TrayIconPreference::setVariant(TrayIconPreference::Variant::Black));
+    QVERIFY(!TrayIconPreference::icon().isNull());
+    QVERIFY(TrayIconPreference::icon().cacheKey() != Branding::appIcon().cacheKey());
+    QVERIFY(!Branding::webProfile().value(QStringLiteral("logoPng")).toString().isEmpty());
+    QVERIFY(TrayIconPreference::setVariant(TrayIconPreference::Variant::Default));
 }
 
 QTEST_MAIN(BrandingTest)

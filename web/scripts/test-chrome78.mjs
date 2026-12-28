@@ -245,7 +245,7 @@ export function createSyntheticState(todayIso) {
   for (const task of tasks) normalizeSyntheticTask(task)
   const settings = {
     autostart: false, autostartWritable: true, showCompleted: false,
-    showDetails: false, sidebarHidden: false, calendarWeeks: 5,
+    showDetails: false, sidebarHidden: false, calendarWeeks: 5, avatarChoice: 'custom',
   }
   return { lists, tasks, folders: [], sections: [], filters: [], inboxId: 'inbox', settings, nextSerial: 1000,
     dropVersion: makeDropClock(),
@@ -342,8 +342,8 @@ export function startGateServer(distDir) {
       }
       // Record parsed JSON or synthetic binary evidence, never authorization/session headers.
       apiLog.push({ method: req.method, path: p, body: binary ? { binaryHex: rawBody.toString('hex') } : body,
-        ...(binary ? { uploadName: Buffer.from(String(req.headers['x-kylinlist-file-name'] || ''), 'base64').toString('utf8'),
-          uploadRevision: String(req.headers['x-kylinlist-revision'] || '') } : {}) })
+        ...(binary ? { uploadName: Buffer.from(String(req.headers['x-kylinmemo-file-name'] || ''), 'base64').toString('utf8'),
+          uploadRevision: String(req.headers['x-kylinmemo-revision'] || '') } : {}) })
 
       if (p === '/api/v1/profile/brand' && req.method === 'GET') {
         sendJson(res, 200, state.brand)
@@ -356,9 +356,13 @@ export function startGateServer(distDir) {
           res.end(state.avatar)
           return
         }
-        if (req.method === 'PUT' && req.headers['content-type'] === 'image/png' && rawBody[0] === 137) state.avatar = rawBody
-        else if (req.method === 'DELETE') state.avatar = null
-        else { sendJson(res, 415, { error: '门禁仅接受 PNG 图像夹具。' }); return }
+        if (req.method === 'PUT' && req.headers['content-type'] === 'image/png' && rawBody[0] === 137) {
+          state.avatar = rawBody
+          state.settings.avatarChoice = 'custom'
+        } else if (req.method === 'DELETE') {
+          state.avatar = null
+          state.settings.avatarChoice = 'custom'
+        } else { sendJson(res, 415, { error: '门禁仅接受 PNG 图像夹具。' }); return }
         sendJson(res, 200, { ok: true })
         return
       }
@@ -508,12 +512,14 @@ export function startGateServer(distDir) {
       if (p === '/api/v1/settings') {
         if (req.method === 'GET') { sendJson(res, 200, { settings: { ...state.settings } }); return }
         if (req.method === 'PUT') {
-          const allowed = ['autostart', 'showCompleted', 'showDetails', 'sidebarHidden', 'calendarWeeks']
+          const allowed = ['autostart', 'showCompleted', 'showDetails', 'sidebarHidden', 'calendarWeeks', 'avatarChoice']
           for (const k of Object.keys(body)) {
             if (!allowed.includes(k)) { sendJson(res, 400, { error: '设置包含不支持的字段。' }); return }
           }
           for (const [k, v] of Object.entries(body)) {
-            if (k === 'calendarWeeks') {
+            if (k === 'avatarChoice') {
+              if (!['custom', 'black', 'white', 'cinnabar'].includes(v)) { sendJson(res, 400, { error: '头像选项无效。' }); return }
+            } else if (k === 'calendarWeeks') {
               if (!Number.isInteger(v) || ![4, 5, 6].includes(v)) { sendJson(res, 400, { error: '日历显示周数必须为 4、5 或 6。' }); return }
             } else if (typeof v !== 'boolean') {
               sendJson(res, 400, { error: `字段 ${k} 类型错误` })
@@ -781,9 +787,9 @@ export function startGateServer(distDir) {
 
         if (op === 'attachments' && !subId && req.method === 'POST') {
           if (!Buffer.isBuffer(body) || body.length < 1 || body.length > 2 * 1024 * 1024) { sendJson(res, 400, { error: '附件内容或大小无效。' }); return }
-          if (String(req.headers['x-kylinlist-revision'] || '') !== task.revision) { sendJson(res, 409, { error: '任务已被修改。' }); return }
+          if (String(req.headers['x-kylinmemo-revision'] || '') !== task.revision) { sendJson(res, 409, { error: '任务已被修改。' }); return }
           if (task.deleted || listArchived(task.listId)) { sendJson(res, 409, { error: '当前项目不能添加附件。' }); return }
-          const originalName = Buffer.from(String(req.headers['x-kylinlist-file-name'] || ''), 'base64').toString('utf8')
+          const originalName = Buffer.from(String(req.headers['x-kylinmemo-file-name'] || ''), 'base64').toString('utf8')
           if (!originalName) { sendJson(res, 400, { error: '附件文件名无效。' }); return }
           const extension = originalName.includes('.') ? originalName.split('.').pop().toLowerCase() : ''
           const mime = extension === 'xlsx' ? 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet'
@@ -1203,7 +1209,7 @@ export async function runChrome78Gate(options = {}) {
   }
 
   const server = await startGateServer(distDir)
-  const profile = mkdtempSync(join(tmpdir(), 'kylinlist-c78-profile-'))
+  const profile = mkdtempSync(join(tmpdir(), 'kylinmemo-c78-profile-'))
   // Chrome 78's headless mode does not expose the forced dark preference.
   const headless = options.headless ?? !options.dark
   const args = [
@@ -2515,7 +2521,7 @@ export async function runChrome78Gate(options = {}) {
       const dt = new DataTransfer();
       srcEntry.dispatchEvent(new DragEvent('dragstart', { bubbles: true, cancelable: true, dataTransfer: dt }));
       const types = Array.from(dt.types || []);
-      if (types.indexOf('text/plain') === -1 || types.indexOf('text/x-kylinlist-day') === -1)
+      if (types.indexOf('text/plain') === -1 || types.indexOf('text/x-kylinmemo-day') === -1)
         throw new Error('dragstart did not populate expected dataTransfer types: ' + types.join(','));
       dstCell.dispatchEvent(new DragEvent('dragover', { bubbles: true, cancelable: true, dataTransfer: dt }));
       dstCell.dispatchEvent(new DragEvent('drop', { bubbles: true, cancelable: true, dataTransfer: dt }));
@@ -5444,30 +5450,161 @@ export async function runChrome78Gate(options = {}) {
     await until('Default avatar loads the bundled logo and Chrome 78 receives a PNG favicon', `(() => {
       const image = document.querySelector('nav.rail .profile-avatar');
       const icon = document.querySelector('link[rel=icon]');
-      return image.naturalWidth > 0 && !image.src.startsWith('blob:') && /\\.png$/.test(icon.href) && document.title === '麒麟备忘录';
+      return image.naturalWidth > 0 && !image.src.startsWith('blob:') && image.classList.contains('default-avatar') &&
+        getComputedStyle(image).backgroundColor === 'rgb(233, 236, 240)' && /\\.png$/.test(icon.href) && document.title === '麒麟备忘录';
     })()`)
     await realClick('.avatar-trigger', 'Open avatar settings from the rail')
     await until('The avatar settings dialog takes focus', `document.activeElement.textContent === '更换头像'`)
     record(await evaluate(`!document.querySelector('.avatar-settings input[type=file]').getClientRects().length`),
       'Avatar settings show only the app button, not the native Choose File input')
-    const tree = await cdp.send('DOM.getDocument')
-    const input = await cdp.send('DOM.querySelector', { nodeId: tree.root.nodeId, selector: '.avatar-settings input[type=file]' })
-    await cdp.send('DOM.setFileInputFiles', { nodeId: input.nodeId, files: [avatarFile] })
-    await until('Avatar upload loads a protected PNG through a blob URL in both locations', `Array.from(document.querySelectorAll('.profile-avatar')).filter(i => i.src.startsWith('blob:') && i.naturalWidth > 0).length === 2`)
-    await screenshotRegion('.avatar-settings', 'custom-avatar')
+    await until('Built-in avatar swatches load their local SVGs', `(() => {
+      const buttons = Array.from(document.querySelectorAll('.avatar-choices .avatar-choice'));
+      return buttons.length === 3 && buttons.every(b => {
+        const img = b.querySelector('.avatar-choice-swatch img');
+        return img && img.naturalWidth > 0 && img.src.includes('/assets/qilin-memo-');
+      });
+    })()`)
+    const swatches = await evaluate(`(() => {
+      const result = {};
+      for (const button of document.querySelectorAll('.avatar-choices .avatar-choice')) {
+        const choice = button.getAttribute('data-choice');
+        const swatch = button.querySelector('.avatar-choice-swatch');
+        const img = swatch && swatch.querySelector('img');
+        result[choice] = { background: swatch ? getComputedStyle(swatch).backgroundColor : '',
+          naturalWidth: img ? img.naturalWidth : 0, src: img ? img.getAttribute('src') : '',
+          pressed: button.getAttribute('aria-pressed'), label: button.textContent.trim() };
+      }
+      return result;
+    })()`)
+    record(swatches.black && swatches.white && swatches.cinnabar && !swatches.custom &&
+      swatches.black.background === 'rgb(233, 236, 240)' &&
+      swatches.white.background === 'rgb(52, 55, 60)' &&
+      swatches.cinnabar.background === 'rgb(233, 236, 240)' &&
+      swatches.black.label === '黑色' && swatches.white.label === '白色' && swatches.cinnabar.label === '朱砂红' &&
+      [swatches.black, swatches.white, swatches.cinnabar].every(s => s.naturalWidth > 0 && s.pressed === 'false'),
+      'Built-in avatar choices load local SVGs with light/dark contrast swatches', JSON.stringify(swatches))
+
+    const settingsPuts = () => server.apiLog.filter(e => e.method === 'PUT' && e.path === '/api/v1/settings')
+    let putsBefore = settingsPuts().length
+    await realClick('.avatar-choice[data-choice="black"]', 'Select the black built-in avatar')
+    await until('The black built-in avatar displays in both locations', `(() => {
+      const images = Array.from(document.querySelectorAll('.profile-avatar'));
+      const button = document.querySelector('.avatar-choice[data-choice="black"]');
+      return images.length === 2 && images.every(i => i.src.includes('qilin-memo-black') && i.naturalWidth > 0) &&
+        button && button.getAttribute('aria-pressed') === 'true' && button.classList.contains('selected');
+    })()`)
+    record(server.state.settings.avatarChoice === 'black' && settingsPuts().length === putsBefore + 1 &&
+      settingsPuts().at(-1).body && settingsPuts().at(-1).body.avatarChoice === 'black',
+      'Selecting a built-in avatar persists one avatarChoice setting', JSON.stringify(settingsPuts().at(-1).body))
+    await screenshotRegion('.avatar-settings', 'avatar-variant-black')
+
+    await realClick('.avatar-choice[data-choice="white"]', 'Select the white built-in avatar')
+    await until('The white built-in avatar displays in both locations', `(() => {
+      const images = Array.from(document.querySelectorAll('.profile-avatar'));
+      const button = document.querySelector('.avatar-choice[data-choice="white"]');
+      return images.length === 2 && images.every(i => i.src.includes('qilin-memo-white') && i.naturalWidth > 0) &&
+        button && button.getAttribute('aria-pressed') === 'true' && button.classList.contains('selected');
+    })()`)
+    record(server.state.settings.avatarChoice === 'white', 'Selecting white updates the stored avatar choice')
+    await screenshotRegion('.avatar-settings', 'avatar-variant-white')
+
     await realClick('.app-settings footer .primary', 'Close the avatar settings')
     const previousDocument = await evaluate('performance.timeOrigin')
     await cdp.send('Page.reload')
-    await until('Reload restores both column widths and the avatar', `(() => {
+    await until('Reload restores both column widths and the white built-in avatar', `(() => {
       if (performance.timeOrigin === ${previousDocument}) return false;
+      const nav = document.querySelector('#sidebar'); const detail = document.querySelector('#workspace-detail');
+      const avatar = document.querySelector('nav.rail .profile-avatar');
+      return nav && detail && avatar && Math.round(nav.getBoundingClientRect().width) === ${savedNav} &&
+        Math.round(detail.getBoundingClientRect().width) === ${savedDetail - 8} &&
+        avatar.src.includes('qilin-memo-white') && avatar.naturalWidth > 0 && !avatar.src.startsWith('blob:');
+    })()`)
+    record(server.state.settings.avatarChoice === 'white', 'Built-in avatar choice persists across reload')
+    await realClick('.avatar-trigger', 'Reopen avatar settings after reload')
+    await until('The avatar settings dialog takes focus after reload', `document.activeElement.textContent === '更换头像'`)
+    await until('The white swatch stays selected after reload', `document.querySelector('.avatar-choice[data-choice="white"]').getAttribute('aria-pressed') === 'true'`)
+    record(await evaluate(`!document.querySelector('.avatar-choice[data-choice="custom"]')`),
+      'Uploaded avatar choice is hidden until a custom avatar exists')
+
+    const avatarDeletes = () => server.apiLog.filter(e => e.method === 'DELETE' && e.path === '/api/v1/profile/avatar')
+    const deletesBefore = avatarDeletes().length
+    await realClick('.avatar-setting-actions .text-action', 'Restore the product logo from a built-in choice')
+    await until('Reset from a built-in choice shows the product logo again', `(() => {
+      const image = document.querySelector('nav.rail .profile-avatar');
+      return image && image.naturalWidth > 0 && !image.src.startsWith('blob:') && !image.src.includes('qilin-memo-') &&
+        image.classList.contains('default-avatar') && getComputedStyle(image).backgroundColor === 'rgb(233, 236, 240)';
+    })()`)
+    record(server.state.settings.avatarChoice === 'custom' && server.state.avatar === null &&
+      avatarDeletes().length === deletesBefore + 1 && !(await evaluate(`!!document.querySelector('.avatar-choice[data-choice="custom"]')`)),
+      'Reset clears a built-in choice with one DELETE request')
+
+    await realClick('.avatar-choice[data-choice="white"]', 'Select the white avatar before uploading')
+    await until('White is active again before upload', `(() => {
+      const image = document.querySelector('nav.rail .profile-avatar');
+      return image && image.src.includes('qilin-memo-white') && image.naturalWidth > 0;
+    })()`)
+    const tree = await cdp.send('DOM.getDocument')
+    const input = await cdp.send('DOM.querySelector', { nodeId: tree.root.nodeId, selector: '.avatar-settings input[type=file]' })
+    await cdp.send('DOM.setFileInputFiles', { nodeId: input.nodeId, files: [avatarFile] })
+    await until('Avatar upload loads a protected PNG through a blob URL and resets the choice to custom', `(() => {
+      const images = Array.from(document.querySelectorAll('.profile-avatar'));
+      const custom = document.querySelector('.avatar-choice[data-choice="custom"]');
+      const white = document.querySelector('.avatar-choice[data-choice="white"]');
+      return images.length === 2 && images.every(i => i.src.startsWith('blob:') && i.naturalWidth > 0) &&
+        custom && custom.getAttribute('aria-pressed') === 'true' && custom.classList.contains('selected') &&
+        white && white.getAttribute('aria-pressed') === 'false';
+    })()`)
+    record(server.state.settings.avatarChoice === 'custom' && server.state.avatar !== null,
+      'Custom upload resets the stored avatar choice to custom')
+    await screenshotRegion('.avatar-settings', 'custom-avatar')
+
+    await realClick('.avatar-choice[data-choice="black"]', 'Select black while a custom upload is preserved')
+    await until('The black variant displays while the upload stays stored', `(() => {
+      const image = document.querySelector('nav.rail .profile-avatar');
+      const custom = document.querySelector('.avatar-choice[data-choice="custom"]');
+      return image && image.src.includes('qilin-memo-black') && image.naturalWidth > 0 &&
+        custom && custom.getAttribute('aria-pressed') === 'false' &&
+        document.querySelector('.avatar-choice[data-choice="black"]').getAttribute('aria-pressed') === 'true';
+    })()`)
+    record(server.state.avatar !== null && server.state.settings.avatarChoice === 'black',
+      'Choosing a built-in variant keeps the uploaded avatar file')
+    await screenshotRegion('.avatar-settings', 'avatar-variant-black-with-upload')
+    await realClick('.avatar-choice[data-choice="custom"]', 'Return to the uploaded avatar')
+    await until('The uploaded avatar returns through its own choice', `(() => {
+      const images = Array.from(document.querySelectorAll('.profile-avatar'));
+      const custom = document.querySelector('.avatar-choice[data-choice="custom"]');
+      return images.length === 2 && images.every(i => i.src.startsWith('blob:') && i.naturalWidth > 0) &&
+        custom && custom.getAttribute('aria-pressed') === 'true' &&
+        document.querySelector('.avatar-choice[data-choice="black"]').getAttribute('aria-pressed') === 'false';
+    })()`)
+    record(server.state.settings.avatarChoice === 'custom' && server.state.avatar !== null,
+      '已上传 choice restores the preserved upload without deleting it')
+    await screenshotRegion('.avatar-settings', 'avatar-uploaded-restored')
+
+    await realClick('.app-settings footer .primary', 'Close the avatar settings')
+    const previousDocumentAfterUpload = await evaluate('performance.timeOrigin')
+    await cdp.send('Page.reload')
+    await until('Reload restores both column widths and the avatar', `(() => {
+      if (performance.timeOrigin === ${previousDocumentAfterUpload}) return false;
       const nav = document.querySelector('#sidebar'); const detail = document.querySelector('#workspace-detail');
       const avatar = document.querySelector('nav.rail .profile-avatar');
       return nav && detail && avatar && Math.round(nav.getBoundingClientRect().width) === ${savedNav} &&
         Math.round(detail.getBoundingClientRect().width) === ${savedDetail - 8} && avatar.src.startsWith('blob:') && avatar.naturalWidth > 0;
     })()`)
     await realClick('.avatar-trigger', 'Reopen avatar settings after reload')
+    await until('The uploaded avatar choice is selected after reload', `(() => {
+      const custom = document.querySelector('.avatar-choice[data-choice="custom"]');
+      return custom && custom.getAttribute('aria-pressed') === 'true' &&
+        !document.querySelector('.avatar-setting-actions .text-action').disabled;
+    })()`)
     await realClick('.avatar-setting-actions .text-action', 'Restore the product logo')
-    await until('Reset shows the product logo again', `!document.querySelector('nav.rail .profile-avatar').src.startsWith('blob:')`)
+    await until('Reset shows the product logo again', `(() => {
+      const image = document.querySelector('nav.rail .profile-avatar');
+      return image && image.naturalWidth > 0 && !image.src.startsWith('blob:') && !image.src.includes('qilin-memo-') &&
+        image.classList.contains('default-avatar');
+    })()`)
+    record(server.state.avatar === null && server.state.settings.avatarChoice === 'custom',
+      'Reset clears both the uploaded avatar and its stored preference')
     await realClick('.app-settings footer .primary', 'Close settings after reset')
 
     await realClick('.task-row .task-title', 'Open a task to verify the detail footer')

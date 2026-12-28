@@ -1,10 +1,12 @@
 #include "TrayController.h"
 #include <QAction>
+#include <QActionGroup>
 #include <QApplication>
 #include <QGuiApplication>
 #include <QPainter>
 #include "NoteManager.h"
 #include "Branding.h"
+#include "TrayIconPreference.h"
 #include "../ui/AppIcons.h"
 #include "../ui/PopupMenu.h"
 #include "../ui/design/ThemeManager.h"
@@ -87,7 +89,7 @@ protected:
 };
 }  // namespace
 TrayController::TrayController(NoteManager* manager, QObject* parent) : QObject(parent), m_manager(manager) {
-    m_tray = new QSystemTrayIcon(trayIcon(), this);
+    m_tray = new QSystemTrayIcon(TrayIconPreference::icon(), this);
     m_tray->setToolTip(Branding::displayName() + QStringLiteral(" · 我的待办"));
     auto* menu = new TrayMenu;
     m_menu = menu;
@@ -114,6 +116,42 @@ TrayController::TrayController(NoteManager* manager, QObject* parent) : QObject(
     connect(restore, &QAction::triggered, this, &TrayController::restoreRequested);
     QAction* update = menu->addItem(QStringLiteral("refresh"), QStringLiteral("检查更新…"));
     connect(update, &QAction::triggered, this, &TrayController::updateRequested);
+
+    // 原生托盘图标外观（opt-in）：复用 PopupMenu 子菜单与 QMenu 原生键盘/勾选行为，
+    // 只切换 QSystemTrayIcon 自身的图标并落盘到 tray/iconVariant，不改窗口图标或白标默认值。
+    auto* trayIconMenu = new PopupMenu(QStringLiteral("托盘图标"), menu);
+    trayIconMenu->setObjectName(QStringLiteral("TrayIconMenu"));
+    trayIconMenu->setWindowFlags(trayIconMenu->windowFlags() | Qt::WindowStaysOnTopHint);
+    QAction* trayIconEntry = menu->addMenu(trayIconMenu);
+    trayIconEntry->setObjectName(QStringLiteral("TrayIconMenuEntry"));
+    trayIconEntry->setProperty("trayIcon", QStringLiteral("color"));
+    auto* trayIconGroup = new QActionGroup(trayIconMenu);
+    trayIconGroup->setExclusive(true);
+    const TrayIconPreference::Variant currentTrayVariant = TrayIconPreference::variant();
+    const auto addTrayIconOption = [trayIconMenu, trayIconGroup, currentTrayVariant](
+                                       TrayIconPreference::Variant variantValue,
+                                       const QString& objectName,
+                                       const QString& text) {
+        QAction* action = trayIconMenu->addAction(text);
+        action->setObjectName(objectName);
+        action->setCheckable(true);
+        action->setChecked(currentTrayVariant == variantValue);
+        action->setData(TrayIconPreference::idForVariant(variantValue));
+        trayIconGroup->addAction(action);
+    };
+    addTrayIconOption(TrayIconPreference::Variant::Default,
+                      QStringLiteral("TrayIconDefault"), QStringLiteral("默认品牌图标"));
+    addTrayIconOption(TrayIconPreference::Variant::Black,
+                      QStringLiteral("TrayIconBlack"), QStringLiteral("黑色单色（浅色任务栏）"));
+    addTrayIconOption(TrayIconPreference::Variant::White,
+                      QStringLiteral("TrayIconWhite"), QStringLiteral("白色单色（深色任务栏）"));
+    connect(trayIconGroup, &QActionGroup::triggered, this, [this](QAction* action) {
+        const TrayIconPreference::Variant variantValue =
+            TrayIconPreference::variantFromId(action->data().toString());
+        TrayIconPreference::setVariant(variantValue);
+        m_tray->setIcon(TrayIconPreference::icon());
+    });
+
     m_menu->addSeparator();
     QAction* quit = menu->addItem(IconId::Close, QStringLiteral("退出"));
     connect(quit, &QAction::triggered, this, &TrayController::quitRequested);
@@ -160,7 +198,8 @@ void TrayController::notifyReminder(QString entityId, const QString& title) {
         m_tray->showMessage(QStringLiteral("待办提醒"), title, QSystemTrayIcon::Information, 15000);
 }
 QIcon TrayController::trayIcon() {
-    // 白标自定义图标优先；未配置或失效时回退内置原创笑脸便签图标（珊瑚红圆角底 + 米白折角便签，多尺寸、不依赖 qsvgicon）。
+    // 应用窗口与提醒弹窗图标：白标自定义图标优先；未配置或失效时回退内置「角勾」朱砂红品牌图标
+    // （多尺寸、不依赖 qsvgicon）。原生托盘自身的黑白单色选择不改变这里的窗口图标。
     return Branding::effectiveAppIcon();
 }
 }  // namespace kl

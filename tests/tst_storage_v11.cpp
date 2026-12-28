@@ -314,7 +314,7 @@ private slots:
     void backupPinnedOrderV6AndOldCompatibility();
 
 private:
-    QString dbPath() const { return m_directory->filePath(QStringLiteral("kylinlist.db")); }
+    QString dbPath() const { return QDir(m_directory->path()).filePath(QStringLiteral("kylinmemo.db")); }
     std::unique_ptr<QTemporaryDir> m_directory;
 };
 
@@ -667,7 +667,7 @@ void StorageV11Tests::v9MigrationFailureRollsBack()
     QCOMPARE(inspectAt(dbPath(), QStringLiteral("SELECT COUNT(*) FROM entities WHERE id='%1'").arg(entityId)).toInt(), 1);
 
     // 失败后仍可正常打开其他有效库（连接与 PRAGMA 未残留异常）。
-    const QString otherPath = m_directory->filePath(QStringLiteral("other.db"));
+    const QString otherPath = QDir(m_directory->path()).filePath(QStringLiteral("other.db"));
     QVERIFY2(Database::instance().openAt(otherPath, &error), qPrintable(error));
     QCOMPARE(scalar(QStringLiteral("PRAGMA user_version")).toInt(), 11);
     QCOMPARE(scalar(QStringLiteral("PRAGMA foreign_keys")).toInt(), 1);
@@ -675,7 +675,7 @@ void StorageV11Tests::v9MigrationFailureRollsBack()
 
 void StorageV11Tests::rejectsLegacyV10AndFuture()
 {
-    const QString legacy = m_directory->filePath(QStringLiteral("legacy-v10.db"));
+    const QString legacy = QDir(m_directory->path()).filePath(QStringLiteral("legacy-v10.db"));
     QVERIFY(seed(legacy, {QStringLiteral("CREATE TABLE legacy_data(id TEXT PRIMARY KEY,value TEXT)"),
                           QStringLiteral("INSERT INTO legacy_data VALUES('a','keep')"),
                           QStringLiteral("PRAGMA user_version=10"),
@@ -697,7 +697,7 @@ void StorageV11Tests::rejectsLegacyV10AndFuture()
     QVERIFY(!QFile::exists(legacy + QStringLiteral("-wal")));
     QVERIFY(!QFile::exists(legacy + QStringLiteral("-shm")));
 
-    const QString future = m_directory->filePath(QStringLiteral("future-v12.db"));
+    const QString future = QDir(m_directory->path()).filePath(QStringLiteral("future-v12.db"));
     QVERIFY(seed(future, {QStringLiteral("CREATE TABLE future_data(id TEXT PRIMARY KEY,value TEXT)"),
                           QStringLiteral("INSERT INTO future_data VALUES('b','keep')"),
                           QStringLiteral("PRAGMA user_version=12"),
@@ -758,7 +758,7 @@ void StorageV11Tests::backupPinnedOrderV6AndOldCompatibility()
     EntitySnapshot source;
     QVERIFY2(repository.load(&source, &error), qPrintable(error));
     const QJsonObject root = backupcodec::toJson(source);
-    QCOMPARE(root.value(QStringLiteral("format")).toString(), QStringLiteral("KylinList.Entities"));
+    QCOMPARE(root.value(QStringLiteral("format")).toString(), QStringLiteral("KylinMemo.Entities"));
     QCOMPARE(root.value(QStringLiteral("version")).toInt(), 6);
     QCOMPARE(entityBackupObject(root, id).value(QStringLiteral("pinnedOrder")).toInt(), 7);
 

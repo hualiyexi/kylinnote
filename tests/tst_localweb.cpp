@@ -113,8 +113,8 @@ class LocalWebTest : public QObject
     {
         return head("POST", target) + origin + auth
             + "Content-Type: " + type + "\r\nContent-Length: " + QByteArray::number(data.size())
-            + "\r\nX-KylinList-File-Name: " + fileName
-            + "\r\nX-KylinList-Revision: " + revision + "\r\n\r\n" + data;
+            + "\r\nX-KylinMemo-File-Name: " + fileName
+            + "\r\nX-KylinMemo-Revision: " + revision + "\r\n\r\n" + data;
     }
 
     QByteArray avatarPutFrame(const QByteArray &data,
@@ -129,7 +129,7 @@ private slots:
     void initTestCase()
     {
         QVERIFY(dir.isValid());
-        const auto root = dir.filePath("dist");
+        const auto root = QDir(dir.path()).filePath("dist");
         QVERIFY(QDir().mkpath(root + "/assets"));
         QString error;
         QVERIFY(!server.start(root, &error));
@@ -143,9 +143,9 @@ private slots:
         QVERIFY(putFile(root + "/other.js", "private"));
         QVERIFY(QDir().mkpath(root + "/profile"));
         QVERIFY(putFile(root + "/profile/avatar.png", "STATIC_DECOY_MUST_NEVER_BE_SERVED"));
-        QVERIFY(putFile(dir.filePath("secret.js"), "private"));
+        QVERIFY(putFile(QDir(dir.path()).filePath("secret.js"), "private"));
 #ifdef Q_OS_UNIX
-        QVERIFY(QFile::link(dir.filePath("secret.js"), root + "/assets/link.js"));
+        QVERIFY(QFile::link(QDir(dir.path()).filePath("secret.js"), root + "/assets/link.js"));
         QVERIFY(QFile::link(dir.path(), root + "/assets/linked"));
 #endif
         QVERIFY2(server.start(root, &error), qPrintable(error));
@@ -211,7 +211,7 @@ private slots:
         QCOMPARE(fragment.queryItemValue("task", QUrl::FullyDecoded), id);
         QCOMPARE(fragment.queryItemValue("token"), QUrlQuery(server.launchUrl().fragment()).queryItemValue("token"));
         LocalWebServer other;
-        QVERIFY(other.start(dir.filePath("dist")));
+        QVERIFY(other.start(QDir(dir.path()).filePath("dist")));
         const auto stale = QUrlQuery(other.launchUrl().fragment()).queryItemValue("token").toLatin1();
         QCOMPARE(statusOf(get("/api/v1/tasks", "Authorization: Bearer " + stale + "\r\n")), 401);
         QCOMPARE(calls, 0);
@@ -395,7 +395,7 @@ private slots:
         QCOMPARE(statusOf(exchange(uploadFrame(target, one, QByteArray("Zg=="), QByteArray("1"),
                                                 QByteArray("application/octet-stream; charset=utf-8")))), 415);
         const QByteArray noType = head("POST", target) + origin + auth
-            + "Content-Length: 1\r\nX-KylinList-File-Name: Zg==\r\nX-KylinList-Revision: 1\r\n\r\nx";
+            + "Content-Length: 1\r\nX-KylinMemo-File-Name: Zg==\r\nX-KylinMemo-Revision: 1\r\n\r\nx";
         QCOMPARE(statusOf(exchange(noType)), 415);
         QCOMPARE(statusOf(exchange(uploadFrame(target, QByteArray(), QByteArray("Zg=="), QByteArray("1")))), 400);
         QCOMPARE(uploadCalls, 0);
@@ -416,11 +416,11 @@ private slots:
         const QByteArray over = head("POST", target) + origin + auth
             + "Content-Type: application/octet-stream\r\nContent-Length: "
             + QByteArray::number(2 * 1024 * 1024 + 1)
-            + "\r\nX-KylinList-File-Name: Zg==\r\nX-KylinList-Revision: 3\r\n\r\n";
+            + "\r\nX-KylinMemo-File-Name: Zg==\r\nX-KylinMemo-Revision: 3\r\n\r\n";
         QCOMPARE(statusOf(exchange(over)), 413);
         const QByteArray overflow = head("POST", target) + origin + auth
             + "Content-Type: application/octet-stream\r\nContent-Length: " + QByteArray(40, '9')
-            + "\r\nX-KylinList-File-Name: Zg==\r\nX-KylinList-Revision: 3\r\n\r\n";
+            + "\r\nX-KylinMemo-File-Name: Zg==\r\nX-KylinMemo-Revision: 3\r\n\r\n";
         QCOMPARE(statusOf(exchange(overflow)), 413);
         QCOMPARE(uploadCalls, 2);
 
@@ -453,15 +453,15 @@ private slots:
         const QByteArray base = head("POST", target) + origin + auth
             + "Content-Type: application/octet-stream\r\nContent-Length: 1\r\n";
         QCOMPARE(statusOf(exchange(base + "\r\nx")), 400);
-        QCOMPARE(statusOf(exchange(base + "X-KylinList-File-Name: Zg==\r\n\r\nx")), 400);
-        QCOMPARE(statusOf(exchange(base + "X-KylinList-Revision: 1\r\n\r\nx")), 400);
-        QCOMPARE(statusOf(exchange(base + "X-KylinList-File-Name: \r\nX-KylinList-Revision: 1\r\n\r\nx")), 400);
-        QCOMPARE(statusOf(exchange(base + "X-KylinList-File-Name: Zg==\r\nX-KylinList-Revision: \r\n\r\nx")), 400);
-        QCOMPARE(statusOf(exchange(base + "X-KylinList-File-Name: Zg==\r\nX-KylinList-File-Name: Zg==\r\n"
-                                         "X-KylinList-Revision: 1\r\n\r\nx")), 400);
-        QCOMPARE(statusOf(exchange(base + "X-KylinList-File-Name Zg==\r\nX-KylinList-Revision: 1\r\n\r\nx")), 400);
-        const QByteArray nonAscii = base + "X-KylinList-File-Name: " + QByteArray("\xff", 1)
-            + "\r\nX-KylinList-Revision: 1\r\n\r\nx";
+        QCOMPARE(statusOf(exchange(base + "X-KylinMemo-File-Name: Zg==\r\n\r\nx")), 400);
+        QCOMPARE(statusOf(exchange(base + "X-KylinMemo-Revision: 1\r\n\r\nx")), 400);
+        QCOMPARE(statusOf(exchange(base + "X-KylinMemo-File-Name: \r\nX-KylinMemo-Revision: 1\r\n\r\nx")), 400);
+        QCOMPARE(statusOf(exchange(base + "X-KylinMemo-File-Name: Zg==\r\nX-KylinMemo-Revision: \r\n\r\nx")), 400);
+        QCOMPARE(statusOf(exchange(base + "X-KylinMemo-File-Name: Zg==\r\nX-KylinMemo-File-Name: Zg==\r\n"
+                                         "X-KylinMemo-Revision: 1\r\n\r\nx")), 400);
+        QCOMPARE(statusOf(exchange(base + "X-KylinMemo-File-Name Zg==\r\nX-KylinMemo-Revision: 1\r\n\r\nx")), 400);
+        const QByteArray nonAscii = base + "X-KylinMemo-File-Name: " + QByteArray("\xff", 1)
+            + "\r\nX-KylinMemo-Revision: 1\r\n\r\nx";
         QCOMPARE(statusOf(exchange(nonAscii)), 400);
         QCOMPARE(statusOf(exchange(uploadFrame(target, QByteArray("x"), QByteArray(4097, 'A'),
                                                 QByteArray("1")))), 400);
@@ -491,7 +491,7 @@ private slots:
         const QByteArray raw = syntheticBytes();
         const QByteArray bodyHeaders = "Content-Type: application/octet-stream\r\nContent-Length: "
             + QByteArray::number(raw.size())
-            + "\r\nX-KylinList-File-Name: Zg==\r\nX-KylinList-Revision: 1\r\n\r\n";
+            + "\r\nX-KylinMemo-File-Name: Zg==\r\nX-KylinMemo-Revision: 1\r\n\r\n";
         const QByteArray wrongOrigin = head("POST", target) + auth
             + "Origin: http://localhost\r\n" + bodyHeaders + raw;
         QCOMPARE(statusOf(exchange(wrongOrigin)), 403);
@@ -809,7 +809,7 @@ private slots:
                                    QByteArray *mime, int *status) {
             *status = 500;
             *mime = "application/json; charset=utf-8";
-            return QByteArray("{\"error\":\"private /home/user/.local/share/kylinlist\"}");
+            return QByteArray("{\"error\":\"private /home/user/.local/share/kylinmemo\"}");
         });
         const QByteArray privateErr = get(api, auth);
         QCOMPARE(statusOf(privateErr), 500);

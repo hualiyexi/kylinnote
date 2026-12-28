@@ -1,5 +1,5 @@
-#ifndef KYLINLIST_PROFILEAVATARSTORE_H
-#define KYLINLIST_PROFILEAVATARSTORE_H
+#ifndef KYLINMEMO_PROFILEAVATARSTORE_H
+#define KYLINMEMO_PROFILEAVATARSTORE_H
 
 #include "../Common.h"
 
@@ -41,6 +41,15 @@ constexpr qint64 kMaxStoredBytes = 512 * 1024;      // sanity cap for a 256x256 
 
 inline QString apiPath() { return QStringLiteral("/api/v1/profile/avatar"); }
 
+// 本机头像偏好：custom 表示已上传头像优先、否则回退产品 Logo；其余为内置变体。
+// 只保存稳定标识，拒绝未知值，避免把任意外部字符串写入设置。
+inline QString defaultChoice() { return QStringLiteral("custom"); }
+inline bool isValidChoice(const QString &choice)
+{
+    return choice == QLatin1String("custom") || choice == QLatin1String("black")
+        || choice == QLatin1String("white") || choice == QLatin1String("cinnabar");
+}
+
 } // namespace profileavatar
 
 // 仅管理 <dataDir>/profile/avatar.png：固定本地 profile 目录 + 服务数据路径。
@@ -48,7 +57,7 @@ inline QString apiPath() { return QStringLiteral("/api/v1/profile/avatar"); }
 class ProfileAvatarStore
 {
 public:
-    // 默认使用 kl::dataDirPath()（含 KYLINLIST_DATA_DIR 隔离覆盖）；显式 dataDir 仅供隔离测试。
+    // 默认使用 kl::dataDirPath()（含 KYLINMEMO_DATA_DIR 隔离覆盖）；显式 dataDir 仅供隔离测试。
     explicit ProfileAvatarStore(const QString &dataDir = QString())
         : m_dataDir(dataDir.trimmed().isEmpty() ? QString() : QDir(dataDir).absolutePath())
     {
@@ -511,4 +520,4 @@ private:
 
 } // namespace kl
 
-#endif // KYLINLIST_PROFILEAVATARSTORE_H
+#endif // KYLINMEMO_PROFILEAVATARSTORE_H

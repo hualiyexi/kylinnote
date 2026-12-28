@@ -1,3 +1,4 @@
+#include <functional>
 #include "WindowChrome.h"
 
 #include <QHBoxLayout>

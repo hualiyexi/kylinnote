@@ -1,3 +1,4 @@
+#include "UiCompat.h"
 #include "ColorTheme.h"
 
 #include "design/DesignTokens.h"
@@ -225,7 +226,7 @@ void ColorTheme::apply(QWidget *window, NoteColor c) {
     palette.setColor(QPalette::ButtonText, text);
     palette.setColor(QPalette::Highlight, QColor(s.selection));
     palette.setColor(QPalette::HighlightedText, text);
-    palette.setColor(QPalette::PlaceholderText, QColor(s.barText));
+    kl::setPlaceholderTextColor(palette, QColor(s.barText));
     window->setPalette(palette);
 }
 

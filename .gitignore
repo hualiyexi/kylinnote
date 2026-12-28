@@ -23,7 +23,7 @@ __pycache__/
 /data/
 滴答清单前端图片/
 /tmp*/
-kylinlist-smoke-data/
+*-smoke-data/
 
 # Qt Creator / IDE
 CMakeLists.txt.user
@@ -40,12 +40,13 @@ Thumbs.db
 # 工具生成的会话文件
 .zcode/
 
-# 内网更新服务的本机配置、运行数据与部署产物不入库
+# 内网更新服务的本机配置、运行数据与部署产物不入库（覆盖新旧部署目录名）
 server/.env
 server/data/*
 !server/data/README.md
-kylinlist-deploy/.env.prod
-kylinlist-deploy/SHA256SUMS
-kylinlist-deploy/images/SHA256SUMS
-kylinlist-deploy/data/*
-!kylinlist-deploy/data/README.md
+/*-deploy/.env
+/*-deploy/.env.prod
+/*-deploy/SHA256SUMS
+/*-deploy/images/SHA256SUMS
+/*-deploy/data/*
+!/*-deploy/data/README.md

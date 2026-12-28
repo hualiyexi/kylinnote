@@ -64,7 +64,7 @@ DisplaySettingsDialog::DisplaySettingsDialog(bool countdownDates, bool popupDeta
     const auto emitOptions = [this]() {
         emit optionsChanged(this->countdownDates(), this->popupDetail());
     };
-    connect(m_dateDisplay, QOverload<int>::of(&QComboBox::currentIndexChanged),
+    connect(m_dateDisplay, static_cast<void (QComboBox::*)(int)>(&QComboBox::currentIndexChanged),
             this, emitOptions);
     connect(m_sidebar, &QRadioButton::toggled, this, emitOptions);
     applyTheme();

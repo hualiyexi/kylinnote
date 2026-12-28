@@ -1,12 +1,12 @@
-#ifndef KYLINLIST_DATABASE_H
-#define KYLINLIST_DATABASE_H
+#ifndef KYLINMEMO_DATABASE_H
+#define KYLINMEMO_DATABASE_H
 
 #include <QSqlDatabase>
 #include <QString>
 
 namespace kl {
 
-// 主线程专用 QSQLITE 连接。只接受空库或 KylinList application_id + user_version∈{5,6,7,8,9,11}；
+// 主线程专用 QSQLITE 连接。只接受空库或 KylinMemo application_id + user_version∈{5,6,7,8,9,11}；
 // 旧版在打开时于各自单事务内逐级升级到 v11（v5: lists 增加 icon/color/archived_at_utc_ms；
 // v5/v6 均再给 folders 增加 icon；v7: entities 增加可空的 all_day_end_date；
 // v8: 增加 lists.pinned、entities.continuous_reminder/recurrence_cycle、
@@ -50,4 +50,4 @@ private:
 
 } // namespace kl
 
-#endif // KYLINLIST_DATABASE_H
+#endif // KYLINMEMO_DATABASE_H

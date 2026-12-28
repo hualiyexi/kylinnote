@@ -1,3 +1,4 @@
+#include <functional>
 #include "WebTaskApi.h"
 
 #include "AttachmentStore.h"
@@ -1047,7 +1048,7 @@ WebTaskApi::WebTaskApi(TaskStore *store, QObject *parent) : QObject(parent), m_s
         connect(store, &TaskStore::taskChanged, this, &WebTaskApi::snapshotChanged);
         connect(store, &TaskStore::tasksReset, this, &WebTaskApi::snapshotChanged);
     }
-    // KylinListApp 以 new WebTaskApi(m_store, m_web) 构造：挂到 LocalWebServer 专用二进制
+    // KylinMemoApp 以 new WebTaskApi(m_store, m_web) 构造：挂到 LocalWebServer 专用二进制
     // 分派上，绕开外层 setHandler/setUploadHandler 的 flushAll 与 m_updateBusy 包装。
     if (auto *server = qobject_cast<LocalWebServer *>(parent)) attachAvatarHandler(server);
 }
@@ -1106,6 +1107,8 @@ QByteArray WebTaskApi::handleAvatar(const QByteArray &method, const QByteArray &
         if (mime) *mime = "image/png";
         return outcome.png;
     }
+    if (outcome.status == 200 && (method == "PUT" || method == "DELETE") && m_avatarChoiceResetHandler)
+        m_avatarChoiceResetHandler();
     if (status) *status = outcome.status;
     if (mime) *mime = "application/json; charset=utf-8";
     const QJsonObject json = outcome.status == 200
@@ -1122,6 +1125,11 @@ void WebTaskApi::setDesktopHandler(std::function<bool(const QString &, bool)> ha
 void WebTaskApi::setSettingsHandler(std::function<QJsonObject(const QByteArray &, const QJsonObject &, int *)> handler)
 {
     m_settingsHandler = std::move(handler);
+}
+
+void WebTaskApi::setAvatarChoiceResetHandler(std::function<void()> handler)
+{
+    m_avatarChoiceResetHandler = std::move(handler);
 }
 
 QJsonObject WebTaskApi::handle(const QByteArray &method, const QString &path, const QJsonObject &body, int *status)
@@ -1216,11 +1224,11 @@ QJsonObject WebTaskApi::handle(const QByteArray &method, const QString &path, co
         if (method != "GET" && method != "PUT") return wrongMethod();
         const QStringList fields{QStringLiteral("autostart"), QStringLiteral("showCompleted"),
                                  QStringLiteral("showDetails"), QStringLiteral("sidebarHidden"),
-                                 QStringLiteral("calendarWeeks")};
+                                 QStringLiteral("calendarWeeks"), QStringLiteral("avatarChoice")};
         if (method == "PUT" && (body.isEmpty() || !onlyFields(body, fields))) return failure(status, 400, QStringLiteral("设置包含不支持的字段。"));
         if (method == "PUT") {
             for (const QString &field : fields) {
-                if (field == QStringLiteral("calendarWeeks")) continue;
+                if (field == QStringLiteral("calendarWeeks") || field == QStringLiteral("avatarChoice")) continue;
                 if (body.contains(field) && !body.value(field).isBool())
                     return failure(status, 400, QStringLiteral("设置开关必须为布尔值。"));
             }
@@ -1228,6 +1236,10 @@ QJsonObject WebTaskApi::handle(const QByteArray &method, const QString &path, co
             if (!weeks.isUndefined() && (!weeks.isDouble() || weeks.toDouble() != weeks.toInt()
                                          || weeks.toInt() < 4 || weeks.toInt() > 6))
                 return failure(status, 400, QStringLiteral("日历显示周数必须为 4、5 或 6。"));
+            const QJsonValue avatarChoice = body.value(QStringLiteral("avatarChoice"));
+            if (!avatarChoice.isUndefined()
+                && (!avatarChoice.isString() || !profileavatar::isValidChoice(avatarChoice.toString())))
+                return failure(status, 400, QStringLiteral("头像选项无效。"));
         }
         if (!m_settingsHandler) return failure(status, 503, QStringLiteral("设置服务暂不可用。"));
         return m_settingsHandler(method, body, status);

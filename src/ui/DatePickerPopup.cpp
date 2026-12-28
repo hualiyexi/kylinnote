@@ -1,3 +1,4 @@
+#include "UiCompat.h"
 #include "DatePickerPopup.h"
 
 #include <QAbstractButton>
@@ -137,7 +138,7 @@ QIcon quickIcon(int index)
 int configuredFirstDay()
 {
     QSettings settings(QSettings::IniFormat, QSettings::UserScope,
-                       QStringLiteral("kylinlist"), QStringLiteral("kylinlist"));
+                       QStringLiteral("kylinmemo"), QStringLiteral("kylinmemo"));
     const int value = settings.value(QStringLiteral("ui/weekFirstDay"), static_cast<int>(Qt::Monday)).toInt();
     return value >= static_cast<int>(Qt::Monday) && value <= static_cast<int>(Qt::Sunday)
         ? value : static_cast<int>(Qt::Monday);
@@ -355,7 +356,7 @@ QWidget* DatePickerPopup::buildMainPage(QWidget* parent)
     m_rangeButton->setObjectName(QStringLiteral("DatePickerSegment"));
     m_rangeButton->setCheckable(true);
     // 考据只证明两个入口可见；范围结果的写入/撤销没有实测依据。
-    m_rangeButton->setToolTip(QStringLiteral("时间段（KylinList 自定）：范围写入与撤销未实现"));
+    m_rangeButton->setToolTip(QStringLiteral("时间段（KylinMemo 自定）：范围写入与撤销未实现"));
     segment->addWidget(m_dateButton, 1);
     segment->addWidget(m_rangeButton, 1);
     layout->addWidget(segmentHost);
@@ -497,7 +498,7 @@ QWidget* DatePickerPopup::buildMainPage(QWidget* parent)
     rangePage->setObjectName(QStringLiteral("DatePickerRangePage"));
     auto* rangeLayout = new QVBoxLayout(rangePage);
     rangeLayout->setContentsMargins(12, 12, 12, 12);
-    auto* rangeNotice = new QLabel(QStringLiteral("时间段（KylinList 自定）\n\n范围写入与撤销未实现"), rangePage);
+    auto* rangeNotice = new QLabel(QStringLiteral("时间段（KylinMemo 自定）\n\n范围写入与撤销未实现"), rangePage);
     rangeNotice->setProperty("muted", true);
     rangeNotice->setAlignment(Qt::AlignCenter);
     rangeNotice->setWordWrap(true);
@@ -982,7 +983,7 @@ QWidget* DatePickerPopup::buildTimePage(QWidget* parent)
         if (!item) return;
         const QTime time = QTime(0, 0).addSecs(item->data(Qt::UserRole).toInt() * 60);
         applyTime(time);
-        // 子层草稿交互为 KylinList 自定；考据未执行选择或保存。
+        // 子层草稿交互为 KylinMemo 自定；考据未执行选择或保存。
         if (m_scheduleMode) {
             m_timeSnapshotValid = false;
             clearScheduleMessage();
@@ -1218,9 +1219,9 @@ QWidget* DatePickerPopup::buildScheduleReminderPage(QWidget* parent)
     connect(m_scheduleReminderAdd, &QPushButton::clicked, this, [this]() {
         addScheduleCustomReminder();
     });
-    connect(m_scheduleReminderAmount, QOverload<int>::of(&QSpinBox::valueChanged), this,
+    connect(m_scheduleReminderAmount, static_cast<void (QSpinBox::*)(int)>(&QSpinBox::valueChanged), this,
             [this](int) { updateScheduleReminderPreview(); });
-    connect(m_scheduleReminderUnit, QOverload<int>::of(&QComboBox::currentIndexChanged), this,
+    connect(m_scheduleReminderUnit, static_cast<void (QComboBox::*)(int)>(&QComboBox::currentIndexChanged), this,
             [this](int) { updateScheduleReminderPreview(); });
     connect(m_scheduleReminderList, &QListWidget::currentRowChanged, this, [this](int row) {
         if (m_scheduleReminderRemove) m_scheduleReminderRemove->setEnabled(row >= 0);
@@ -1340,7 +1341,7 @@ QWidget* DatePickerPopup::buildRecurrencePage(QWidget* parent)
             m_recurrenceSnapshotValid = false;
             clearScheduleMessage();
         }
-        // 单击返回主层为 KylinList 自定草稿交互，不代表已经写入任务。
+        // 单击返回主层为 KylinMemo 自定草稿交互，不代表已经写入任务。
         showMainPage();
     };
     connect(m_recurrenceList, &QListWidget::itemClicked, this, chooseItem);
@@ -1653,7 +1654,7 @@ QComboBox#NoteScheduleReminderUnit::drop-down { border: none; width: 14px; }
     const auto edits = m_card->findChildren<QLineEdit*>();
     for (QLineEdit* edit : edits) {
         QPalette palette = edit->palette();
-        palette.setColor(QPalette::PlaceholderText, ThemeManager::instance().color(ds::ColorToken::TextTertiary));
+        kl::setPlaceholderTextColor(palette, ThemeManager::instance().color(ds::ColorToken::TextTertiary));
         edit->setPalette(palette);
     }
     if (auto* effect = qobject_cast<QGraphicsDropShadowEffect*>(m_card->graphicsEffect())) {
@@ -1908,7 +1909,7 @@ void DatePickerPopup::applyTime(const QTime& time)
 
 bool DatePickerPopup::applyCustomTime()
 {
-    // 自定义输入的校验与提交方式是 KylinList 自定；考据没有执行输入校验。
+    // 自定义输入的校验与提交方式是 KylinMemo 自定；考据没有执行输入校验。
     static const QRegularExpression format(QStringLiteral("^(?:[01][0-9]|2[0-3]):[0-5][0-9]$"));
     const QString text = m_timeEdit->text().trimmed();
     const QTime time = QTime::fromString(text, QStringLiteral("HH:mm"));
@@ -1930,7 +1931,7 @@ bool DatePickerPopup::applyReminder()
         const int offset = m_reminderList->item(row)->data(Qt::UserRole).toInt();
         m_reminder = fromAppTime(QDateTime(selectedDate().addDays(offset), QTime(9, 0)));
     } else {
-        // 自定义提醒表单与校验为 KylinList 自定；现场研究未进入该深层表单。
+        // 自定义提醒表单与校验为 KylinMemo 自定；现场研究未进入该深层表单。
         static const QRegularExpression format(
             QStringLiteral("^[0-9]{4}-[0-9]{2}-[0-9]{2} (?:[01][0-9]|2[0-3]):[0-5][0-9]$"));
         const QString text = m_customReminderEdit->text().trimmed();
@@ -2837,7 +2838,7 @@ QRect DatePickerPopup::scheduleCardRect() const
 QRect DatePickerPopup::scheduleAvailableArea() const
 {
     QScreen* screen = nullptr;
-    if (m_scheduleAnchorValid) screen = QGuiApplication::screenAt(m_scheduleAnchorRect.center());
+    if (m_scheduleAnchorValid) screen = kl::screenAt(m_scheduleAnchorRect.center());
     if (!screen) screen = QGuiApplication::primaryScreen();
     return screen ? screen->availableGeometry() : QRect();
 }
@@ -2977,7 +2978,7 @@ void DatePickerPopup::popupAt(const QRect& globalAnchor)
         buildCalendarGrid();
     }
 
-    QScreen* screen = QGuiApplication::screenAt(globalAnchor.center());
+    QScreen* screen = kl::screenAt(globalAnchor.center());
     if (!screen) screen = QGuiApplication::primaryScreen();
     if (m_scheduleMode) {
         positionScheduleWindow(scheduleClampedCardHeight(schedulePreferredCardHeight(0)));

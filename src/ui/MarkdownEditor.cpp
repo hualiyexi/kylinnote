@@ -1,3 +1,4 @@
+#include "UiCompat.h"
 #include "MarkdownEditor.h"
 #include "../app/TextStatistics.h"
 #include <QAbstractScrollArea>
@@ -489,7 +490,7 @@ QRect linePlusVisibleGlobalRect(QWidget* widget) {
 }
 
 QRect linePlusAvailableGeometry(const QPoint& globalPoint) {
-    QScreen* screen = QGuiApplication::screenAt(globalPoint);
+    QScreen* screen = kl::screenAt(globalPoint);
     if (!screen) screen = QGuiApplication::primaryScreen();
     return screen ? screen->availableGeometry() : QRect(0, 0, 1024, 768);
 }

@@ -16,7 +16,7 @@ concurrency:
 
 jobs:
   linux:
-    name: Linux ${{ matrix.arch }} / Qt 5.12.8 / glibc 2.23 bundle + 2.31 system Qt
+    name: Linux ${{ matrix.arch }} / Xenial Qt 5.5.1 system package + user bundle
     runs-on: ${{ matrix.runner }}
     strategy:
       fail-fast: false
@@ -66,92 +66,87 @@ jobs:
           test -n "$release_version" || { echo 'Cannot parse a strict X.Y.Z version from CMakeLists.txt' >&2; exit 1; }
           echo "releaseVersion=$release_version" >> "$GITHUB_OUTPUT"
 
-      - name: Cache legacy Qt 5.12.8
-        uses: actions/cache@v4
-        with:
-          path: build-qt-legacy
-          key: kylinlist-legacy-qt-${{ matrix.arch }}-${{ hashFiles('packaging/build-legacy-qt.sh', 'packaging/ci-build-legacy.sh') }}
-
-      - name: Native ${{ matrix.arch }} system-Qt build and CTest in Ubuntu 20.04
+      - name: Native ${{ matrix.arch }} Xenial Qt 5.5.1 build (deb + user bundle)
         env:
           RELEASE_VERSION: ${{ steps.release-version.outputs.releaseVersion }}
         run: |
           docker run --rm --platform linux/${{ matrix.arch }} \
-            -e KYLINLIST_EXPECT_VERSION="$RELEASE_VERSION" \
-            -v "$PWD":/src -w /src ubuntu:20.04 \
-            bash packaging/ci-build.sh
-
-      - name: Build legacy-compatible Qt bundle in Ubuntu 16.04 (glibc 2.23)
-        env:
-          RELEASE_VERSION: ${{ steps.release-version.outputs.releaseVersion }}
-        run: |
-          docker run --rm --platform linux/${{ matrix.arch }} \
-            -e KYLINLIST_EXPECT_VERSION="$RELEASE_VERSION" \
+            -e KYLINMEMO_EXPECT_VERSION="$RELEASE_VERSION" \
             -e HOST_UID="$(id -u)" -e HOST_GID="$(id -g)" \
             -v "$PWD":/src -w /src ubuntu:16.04 \
-            bash packaging/ci-build-legacy.sh
+            bash packaging/ci-build.sh
 
-      - name: Install regular package with system Qt in a separate container
+      - name: Prepare clean Xenial runtime image (runtime deps only)
+        env:
+          RELEASE_VERSION: ${{ steps.release-version.outputs.releaseVersion }}
         run: |
-          docker run --rm --platform linux/${{ matrix.arch }} -v "$PWD":/src -w /src ubuntu:20.04 bash -eu -o pipefail -c '
-            bash packaging/prepare-ci-apt.sh
-            packages=(dist/kylinlist_*_${{ matrix.arch }}.deb)
-            test "${#packages[@]}" -eq 1
-            apt-get install -y --no-install-recommends "./${packages[0]}"
-            test -x /usr/bin/kylinlist
-            test "$(dpkg-query -W -f="\${Status}" kylinlist)" = "install ok installed"
-          '
-
-      - name: Prepare clean legacy runtime image (Ubuntu 16.04, no system Qt)
-        run: |
-          bundles=(dist/kylinlist_*_${{ matrix.arch }}_bundle.deb)
-          test "${#bundles[@]}" -eq 1
-          docker run --name kylinlist-legacy-runtime-base --platform linux/${{ matrix.arch }} \
+          debs=(dist/kylinmemo_*_${{ matrix.arch }}.deb)
+          test "${#debs[@]}" -eq 1
+          docker run --name kylinmemo-runtime-xenial --platform linux/${{ matrix.arch }} \
+            -e KYLINMEMO_EXPECT_VERSION="$RELEASE_VERSION" \
             -v "$PWD":/src:ro -w /src ubuntu:16.04 \
-            bash packaging/test-bundle.sh --prepare "${bundles[0]}"
-          docker commit kylinlist-legacy-runtime-base kylinlist-legacy-runtime:test
-          docker rm kylinlist-legacy-runtime-base
+            bash packaging/test-runtime.sh --prepare "${debs[0]}"
+          docker commit kylinmemo-runtime-xenial kylinmemo-runtime:xenial
+          docker rm kylinmemo-runtime-xenial
 
-      - name: Offline install, ELF closure and X11 smoke on legacy glibc 2.23
+      - name: Offline runtime verify on Xenial (Qt 5.5.1, glibc 2.23)
+        env:
+          RELEASE_VERSION: ${{ steps.release-version.outputs.releaseVersion }}
         run: |
-          bundles=(dist/kylinlist_*_${{ matrix.arch }}_bundle.deb)
-          test "${#bundles[@]}" -eq 1
+          debs=(dist/kylinmemo_*_${{ matrix.arch }}.deb)
+          test "${#debs[@]}" -eq 1
           docker run --rm --platform linux/${{ matrix.arch }} --network none \
-            -v "$PWD":/src:ro -w /src kylinlist-legacy-runtime:test \
-            bash packaging/test-bundle.sh "${bundles[0]}"
+            -e KYLINMEMO_EXPECT_VERSION="$RELEASE_VERSION" \
+            -v "$PWD":/src:ro -w /src kylinmemo-runtime:xenial \
+            bash packaging/test-runtime.sh --verify "${debs[0]}"
 
-      - name: Offline user install, upgrade and uninstall without root or system Qt
+      - name: Prepare clean Focal runtime image (runtime deps only)
+        env:
+          RELEASE_VERSION: ${{ steps.release-version.outputs.releaseVersion }}
         run: |
-          installers=(dist/kylinlist_*_${{ matrix.arch }}_user-bundle.tar.gz)
+          debs=(dist/kylinmemo_*_${{ matrix.arch }}.deb)
+          test "${#debs[@]}" -eq 1
+          docker run --name kylinmemo-runtime-focal --platform linux/${{ matrix.arch }} \
+            -e KYLINMEMO_EXPECT_VERSION="$RELEASE_VERSION" \
+            -v "$PWD":/src:ro -w /src ubuntu:20.04 \
+            bash packaging/test-runtime.sh --prepare "${debs[0]}"
+          docker commit kylinmemo-runtime-focal kylinmemo-runtime:focal
+          docker rm kylinmemo-runtime-focal
+
+      - name: Offline runtime verify on Focal (same deb, Qt 5.12.8)
+        env:
+          RELEASE_VERSION: ${{ steps.release-version.outputs.releaseVersion }}
+        run: |
+          debs=(dist/kylinmemo_*_${{ matrix.arch }}.deb)
+          test "${#debs[@]}" -eq 1
+          docker run --rm --platform linux/${{ matrix.arch }} --network none \
+            -e KYLINMEMO_EXPECT_VERSION="$RELEASE_VERSION" \
+            -v "$PWD":/src:ro -w /src kylinmemo-runtime:focal \
+            bash packaging/test-runtime.sh --verify "${debs[0]}"
+
+      - name: Offline user installer transaction on Xenial
+        run: |
+          installers=(dist/kylinmemo_*_${{ matrix.arch }}_user-bundle.tar.gz)
           test "${#installers[@]}" -eq 1
           docker run --rm --platform linux/${{ matrix.arch }} --user 1000:1000 --network none \
-            -v "$PWD":/src:ro -w /src kylinlist-legacy-runtime:test \
+            -v "$PWD":/src:ro -w /src kylinmemo-runtime:xenial \
             bash packaging/user-installer/test.sh "${installers[0]}"
 
-      - name: Prepare clean forward-compatibility runtime image (Ubuntu 20.04)
+      - name: Offline user installer transaction on Focal
         run: |
-          bundles=(dist/kylinlist_*_${{ matrix.arch }}_bundle.deb)
-          test "${#bundles[@]}" -eq 1
-          docker run --name kylinlist-runtime-base --platform linux/${{ matrix.arch }} \
-            -v "$PWD":/src:ro -w /src ubuntu:20.04 \
-            bash packaging/test-bundle.sh --prepare "${bundles[0]}"
-          docker commit kylinlist-runtime-base kylinlist-runtime:test
-          docker rm kylinlist-runtime-base
-
-      - name: Offline bundle install and X11 smoke on newer glibc
-        run: |
-          bundles=(dist/kylinlist_*_${{ matrix.arch }}_bundle.deb)
-          test "${#bundles[@]}" -eq 1
-          docker run --rm --platform linux/${{ matrix.arch }} --network none \
-            -v "$PWD":/src:ro -w /src kylinlist-runtime:test \
-            bash packaging/test-bundle.sh "${bundles[0]}"
+          installers=(dist/kylinmemo_*_${{ matrix.arch }}_user-bundle.tar.gz)
+          test "${#installers[@]}" -eq 1
+          docker run --rm --platform linux/${{ matrix.arch }} --user 1000:1000 --network none \
+            -v "$PWD":/src:ro -w /src kylinmemo-runtime:focal \
+            bash packaging/user-installer/test.sh "${installers[0]}"
 
       - name: Upload ${{ matrix.arch }} packages
         uses: actions/upload-artifact@v7.0.2
         with:
-          name: kylinlist-linux-${{ matrix.arch }}
+          name: kylinmemo-linux-${{ matrix.arch }}
           path: |
             dist/*.deb
+            dist/*.deb.sha256
             dist/*_user-bundle.tar.gz
             dist/*_user-bundle.tar.gz.sha256
           if-no-files-found: error
@@ -234,15 +229,15 @@ jobs:
         env:
           RELEASE_VERSION: ${{ steps.release-version.outputs.releaseVersion }}
         run: |
-          $target = "$env:RUNNER_TEMP/kylinlist-install-test"
-          $data = "$env:RUNNER_TEMP/kylinlist-data-test"
-          ./packaging/test-windows.ps1 -Installer "$PWD/dist/KylinList-$($env:RELEASE_VERSION)-Windows-x64-Setup.exe" `
+          $target = "$env:RUNNER_TEMP/kylinmemo-install-test"
+          $data = "$env:RUNNER_TEMP/kylinmemo-data-test"
+          ./packaging/test-windows.ps1 -Installer "$PWD/dist/KylinMemo-$($env:RELEASE_VERSION)-Windows-x64-Setup.exe" `
             -InstallDir $target -DataDir $data
 
       - name: Upload portable and installer packages
         uses: actions/upload-artifact@v7.0.2
         with:
-          name: kylinlist-windows-x64
+          name: kylinmemo-windows-x64
           path: |
             dist/*.zip
             dist/*-Setup.exe
@@ -267,10 +262,18 @@ jobs:
           test -n "$release_version" || { echo 'Cannot parse a strict X.Y.Z version from CMakeLists.txt' >&2; exit 1; }
           echo "releaseVersion=$release_version" >> "$GITHUB_OUTPUT"
 
+      - name: Run offline release contract unit tests
+        run: |
+          python3 -I packaging/test_update_manifest_generator.py
+          python3 -I server/tools/test_publish.py
+          python3 -I kylinmemo-deploy/tests/test_fetch_ci_release.py
+          python3 -I kylinmemo-deploy/tests/test_package_release.py
+          python3 -I server/stats/test_stats.py
+
       - name: Download all build artifacts
         uses: actions/download-artifact@v8.0.2
         with:
-          pattern: kylinlist-*
+          pattern: kylinmemo-*
           merge-multiple: true
           path: dist
 
@@ -291,13 +294,13 @@ jobs:
           python3 -I packaging/generate-update-manifest.py \
             --dist dist --version "$RELEASE_VERSION" \
             --git-sha "$GITHUB_SHA" --notes-file "$notes_file" --output release-stage
-          (cd release-stage && zip -qr "$PWD/../kylinlist-update-bundle.zip" .)
+          (cd release-stage && zip -qr "$PWD/../kylinmemo-update-bundle.zip" .)
 
       - name: Upload update bundle
         uses: actions/upload-artifact@v7.0.2
         with:
-          name: kylinlist-update-bundle
-          path: kylinlist-update-bundle.zip
+          name: kylinmemo-update-bundle
+          path: kylinmemo-update-bundle.zip
           if-no-files-found: error
           retention-days: 14
 
@@ -311,7 +314,7 @@ jobs:
     steps:
       - uses: actions/download-artifact@v8.0.2
         with:
-          pattern: kylinlist-*
+          pattern: kylinmemo-*
           merge-multiple: true
           path: dist
       - name: Release artifacts for this existing tag
@@ -320,5 +323,6 @@ jobs:
           GH_REPO: ${{ github.repository }}
           RELEASE_TAG: ${{ github.ref_name }}
         # Explicit globs keep the raw windows-update-artifacts.json sidecar out
-        # of the release assets while adding the kylinlist-update-bundle.zip.
-        run: gh release create "$RELEASE_TAG" dist/*.deb dist/*.zip dist/*-Setup.exe dist/*_user-bundle.tar.gz dist/*_user-bundle.tar.gz.sha256 --verify-tag --generate-notes
+        # of the release assets while adding the kylinmemo-update-bundle.zip and
+        # the per-deb/user-bundle SHA-256 sidecars.
+        run: gh release create "$RELEASE_TAG" dist/*.deb dist/*.deb.sha256 dist/*.zip dist/*-Setup.exe dist/*_user-bundle.tar.gz dist/*_user-bundle.tar.gz.sha256 --verify-tag --generate-notes

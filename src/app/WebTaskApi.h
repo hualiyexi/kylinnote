@@ -1,5 +1,5 @@
-#ifndef KYLINLIST_WEBTASKAPI_H
-#define KYLINLIST_WEBTASKAPI_H
+#ifndef KYLINMEMO_WEBTASKAPI_H
+#define KYLINMEMO_WEBTASKAPI_H
 
 #include <QJsonObject>
 #include <QObject>
@@ -22,6 +22,8 @@ public:
     ~WebTaskApi() override;
     void setDesktopHandler(std::function<bool(const QString &, bool)> handler);
     void setSettingsHandler(std::function<QJsonObject(const QByteArray &, const QJsonObject &, int *)> handler);
+    // 上传或删除自定义头像成功后，把本机头像偏好同步回 custom；由应用层写入设置。
+    void setAvatarChoiceResetHandler(std::function<void()> handler);
     QJsonObject handle(const QByteArray &method, const QString &path, const QJsonObject &body, int *status);
     QJsonObject handleUpload(const QString &path, const QByteArray &body,
                              const QByteArray &encodedFileName, const QByteArray &revision, int *status);
@@ -39,10 +41,11 @@ private:
     QPointer<TaskStore> m_store;
     QPointer<LocalWebServer> m_avatarServer;
     ProfileAvatarStore m_avatars;
+    std::function<void()> m_avatarChoiceResetHandler;
     std::function<bool(const QString &, bool)> m_desktopHandler;
     std::function<QJsonObject(const QByteArray &, const QJsonObject &, int *)> m_settingsHandler;
 };
 
 } // namespace kl
 
-#endif // KYLINLIST_WEBTASKAPI_H
+#endif // KYLINMEMO_WEBTASKAPI_H

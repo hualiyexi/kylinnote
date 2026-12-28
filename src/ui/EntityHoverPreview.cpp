@@ -1,3 +1,4 @@
+#include "UiCompat.h"
 #include "EntityHoverPreview.h"
 
 #include <QGuiApplication>
@@ -74,7 +75,7 @@ void EntityHoverPreview::showEntity(const QString& entityId, const QPoint& globa
     m_summary->setVisible(!summary.isEmpty());
     adjustSize();
     QPoint position = globalPosition + QPoint(12, 16);
-    if (QScreen* screen = QGuiApplication::screenAt(globalPosition)) {
+    if (QScreen* screen = kl::screenAt(globalPosition)) {
         const QRect available = screen->availableGeometry();
         if (position.x() + width() > available.right()) position.setX(available.right() - width());
         if (position.y() + height() > available.bottom()) position.setY(globalPosition.y() - height() - 12);

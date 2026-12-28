@@ -1,17 +1,17 @@
 #!/usr/bin/env python3
 # -*- coding: utf-8 -*-
-"""KylinList 内网更新发布工具（仅 Python 标准库）。
+"""KylinMemo 内网更新发布工具（仅 Python 标准库）。
 
 以隔离模式运行：python -I /tools/publish.py <命令> ...
 
 数据目录默认 /data（compose 挂载 server/data），可用环境变量
-KYLIN_UPDATE_DATA_DIR 覆盖（主要供测试使用）。
+KYLINMEMO_UPDATE_DATA_DIR 覆盖（主要供测试使用）。
 
 发布输入是 CI 产出的 release 目录，结构（见 server/README.md）：
 
     <release-dir>/
       updates/
-        v1/stable/manifest.json
+        v2/stable/manifest.json
         files/<版本>/<platform>-<arch>-<variant>/<原文件名>
       RELEASE-INFO.json        # 可选；只透传归档，不解析、不强依赖
 
@@ -24,7 +24,7 @@ stable 清单自带可选的 history 数组（每项 {version, publishedAt, note
 
 watch 命令轮询 incoming 目录自动发布 CI release：
 
-    <incoming>/kylinlist-<X.Y.Z>/     # 目录名必须严格匹配，隐藏目录忽略
+    <incoming>/kylinmemo-<X.Y.Z>/     # 目录名必须严格匹配，隐藏目录忽略
       READY                            # 就绪标记，缺了不处理
       SHA256SUMS                       # 标准 sha256sum 文本，覆盖目录内全部原始文件
       RELEASE-INFO.json                # 必须通过 CI 流程门禁（partial=false 等）
@@ -50,7 +50,7 @@ import time
 from pathlib import Path
 
 DEFAULT_DATA_DIR = "/data"
-ENV_DATA_DIR = "KYLIN_UPDATE_DATA_DIR"
+ENV_DATA_DIR = "KYLINMEMO_UPDATE_DATA_DIR"
 
 VERSION_RE = re.compile(r"^(?:0|[1-9]\d*)\.(?:0|[1-9]\d*)\.(?:0|[1-9]\d*)$")
 SHA256_RE = re.compile(r"^[0-9a-f]{64}$")
@@ -59,8 +59,9 @@ ARCHIVE_RE = re.compile(r"^manifest-(\d+\.\d+\.\d+)-(\d{8}T\d{6}Z)(?:-(\d+))?\.j
 
 PLATFORMS = ("linux", "windows")
 ARCHES = ("arm64", "amd64")
-VARIANTS = ("system-qt", "bundled-qt", "setup", "portable")
-# 顶层可选 userBundles：只允许 Linux 用户级离线安装包，variant 固定 user-bundle
+# 新命名空间只接受当前正式产物 variant；历史 bundled-qt 由旧部署继续提供。
+VARIANTS = ("system-qt", "setup", "portable")
+# 顶层 userBundles：只允许 Linux 用户级离线安装包，variant 固定 user-bundle
 USER_BUNDLE_PLATFORMS = ("linux",)
 USER_BUNDLE_ARCHES = ("arm64", "amd64")
 USER_BUNDLE_VARIANT = "user-bundle"
@@ -79,16 +80,17 @@ STATE_FAILED = "failed"
 STATE_SKIPPED = "skipped"
 TERMINAL_STATES = frozenset({STATE_SUCCEEDED, STATE_FAILED, STATE_SKIPPED})
 
-# watch 只认本仓库 build.yml 的完整产物：六个 target 精确齐全
-CI_REPOSITORY = "hualiyexi/kylinnote"
+# watch 只认本仓库 build.yml 的完整产物：当前正式产物为四个标准 target
+# （两个 Linux system-qt 与 Windows setup/portable）加两个用户版 target。
+# 容器内没有 git 远端可探测，必须显式配置 KYLINMEMO_CI_REPOSITORY（owner/repo）；
+# 未配置或形状非法时发布门禁失败关闭，不在可执行代码里写死任何远端 slug。
+CI_REPOSITORY_ENV = "KYLINMEMO_CI_REPOSITORY"
 CI_WORKFLOW_PATH = ".github/workflows/build.yml"
 CI_RUN_URL_TEMPLATE = "https://github.com/%s/actions/runs/%s"
 GIT_SHA_RE = re.compile(r"^(?:[0-9a-f]{40}|[0-9a-f]{64})$")
 REQUIRED_TARGETS = (
     "linux-arm64-system-qt",
-    "linux-arm64-bundled-qt",
     "linux-amd64-system-qt",
-    "linux-amd64-bundled-qt",
     "windows-amd64-setup",
     "windows-amd64-portable",
 )
@@ -99,13 +101,31 @@ REQUIRED_USER_BUNDLE_TARGETS = (
 # sha256sum 文本行：<64位小写hex><空格><空格|*><相对路径>
 SUMS_LINE_RE = re.compile(r"^([0-9a-f]{64}) ([ *])(.+)$")
 # SHA256SUMS 必须至少覆盖清单与 RELEASE-INFO
-SUMS_REQUIRED_ENTRIES = ("RELEASE-INFO.json", "updates/v1/stable/manifest.json")
+SUMS_REQUIRED_ENTRIES = ("RELEASE-INFO.json", "updates/v2/stable/manifest.json")
 # 状态文件与就绪标记不参与 SHA256SUMS 覆盖核对
 SUMS_EXCLUDED_FILES = frozenset({READY_FILENAME, SUMS_FILENAME, STATE_FILENAME})
 
 
 class PublishError(Exception):
     """可预期的发布错误，消息直接展示给用户。"""
+
+
+def expected_ci_repository(environ=None):
+    """返回发布门禁期望的 GitHub 仓库（owner/repo）。
+
+    容器内没有 git 远端可探测，必须显式配置 KYLINMEMO_CI_REPOSITORY。
+    缺失或形状非法时抛 PublishError，让发布/校验失败关闭，绝不静默接受
+    任意来源仓库。
+    """
+    env = os.environ if environ is None else environ
+    value = (env.get(CI_REPOSITORY_ENV) or "").strip()
+    if not value:
+        raise PublishError(
+            "未配置 %s（必须显式指定期望的 GitHub 仓库 owner/repo）" % CI_REPOSITORY_ENV)
+    if not re.match(r"^[^/\s]+/[^/\s]+$", value):
+        raise PublishError(
+            "%s 不是合法的 owner/repo：%r" % (CI_REPOSITORY_ENV, value))
+    return value
 
 
 # ---------------------------------------------------------------- 基础工具
@@ -246,8 +266,9 @@ def _validate_artifact_entries(entries, source, label, version, platforms, arche
                                variants, require_nonempty=True):
     """严格校验一组 artifact 形式条目，返回规范化副本。
 
-    原始 v1 的 artifacts 只允许六个标准 variant；可选的顶层 userBundles 复用
-    完全相同的字段与路径规则，但只允许 Linux 且 variant 固定为 user-bundle。
+    v2 artifacts 允许当前标准 Linux/Windows variant；可选的顶层 userBundles
+    复用完全相同的字段与路径规则，但只允许 Linux 且 variant 固定为 user-bundle。
+    历史 bundled-qt 不由新命名空间接受。
     """
 
     def err(msg):
@@ -318,9 +339,9 @@ def _validate_artifact_entries(entries, source, label, version, platforms, arche
 def validate_manifest_full(manifest, source="manifest.json"):
     """严格校验清单结构，返回 (version, artifacts, history, userBundles)。
 
-    artifacts 保持 v1 六目标规则；userBundles 是独立可选顶层字段，存在时
-    必须是数组（空数组表示无用户版包，与客户端解析器一致），非空条目仅限
-    Linux variant=user-bundle。history 同样是可选字段；任何不符合直接抛错。
+    artifacts 保持 v2 结构；userBundles 是独立顶层字段，存在时必须是数组
+    （空数组表示无用户版包，与客户端解析器一致），非空条目仅限 Linux
+    variant=user-bundle。history 同样是可选字段；任何不符合直接抛错。
     """
 
     def err(msg):
@@ -397,7 +418,7 @@ def validate_manifest(manifest, source="manifest.json"):
 def load_release_full(release_dir):
     """读取并校验 release 目录的清单，返回 (manifest, version, artifacts, userBundles)。"""
     release_dir = Path(release_dir)
-    manifest_path = release_dir / "updates" / "v1" / "stable" / "manifest.json"
+    manifest_path = release_dir / "updates" / "v2" / "stable" / "manifest.json"
     if not manifest_path.is_file():
         raise PublishError("未找到发布清单: %s" % manifest_path)
     try:
@@ -527,7 +548,7 @@ def _do_publish_locked(release_dir, data_dir):
     verify_release_files(release_dir, version, artifacts, user_bundles)
 
     updates_root = data_dir / "public" / "updates"
-    stable_path = updates_root / "v1" / "stable" / "manifest.json"
+    stable_path = updates_root / "v2" / "stable" / "manifest.json"
 
     # 1) 汇总版本公告，生成带完整 history 的最终清单字节。
     #    优先级：新 release > 当前 stable > 归档（按时间新->旧）。
@@ -535,7 +556,7 @@ def _do_publish_locked(release_dir, data_dir):
     stable_bytes = stable_path.read_bytes() if stable_path.is_file() else None
     stable_manifest = (_parse_manifest_bytes(stable_bytes, "当前 stable 清单")
                        if stable_bytes is not None else None)
-    archives = list_archives(updates_root / "v1" / "archive")
+    archives = list_archives(updates_root / "v2" / "archive")
     sources = [manifest]
     if stable_manifest is not None:
         sources.append(stable_manifest)
@@ -567,7 +588,7 @@ def _do_publish_locked(release_dir, data_dir):
     if stable_bytes == final_bytes:
         ts = utc_timestamp()
         recovered = _archive_release_info(release_dir, version,
-                                          updates_root / "v1" / "archive", ts)
+                                          updates_root / "v2" / "archive", ts)
         if recovered is not None:
             print("幂等恢复：补归档 RELEASE-INFO.json -> archive/%s" % recovered)
         print("stable 清单已是 %s（内容一致），发布幂等完成" % version)
@@ -577,7 +598,7 @@ def _do_publish_locked(release_dir, data_dir):
     ts = utc_timestamp()
     if stable_bytes is not None:
         old_version = stable_manifest["version"]
-        archive_dir = updates_root / "v1" / "archive"
+        archive_dir = updates_root / "v2" / "archive"
         dst = unique_archive_path(archive_dir, "manifest-%s" % old_version, ts, ".json")
         atomic_write_bytes(dst, stable_bytes)
         print("已归档原 stable 清单 %s -> archive/%s" % (old_version, dst.name))
@@ -589,7 +610,7 @@ def _do_publish_locked(release_dir, data_dir):
     # 6) RELEASE-INFO.json 透传归档：不解析、不强依赖，存在即原样归档
     #    （已存在同内容归档则不重复写，回退后重发同版本也不会翻倍）
     info_dst = _archive_release_info(release_dir, version,
-                                     updates_root / "v1" / "archive", ts)
+                                     updates_root / "v2" / "archive", ts)
     if info_dst is not None:
         print("已透传归档 RELEASE-INFO.json -> archive/%s" % info_dst)
 
@@ -688,7 +709,7 @@ def _do_rollback_locked(data_dir, to_version=None):
     """do_rollback 的实现体；调用方必须已持有发布锁。"""
     data_dir = Path(data_dir)
     updates_root = data_dir / "public" / "updates"
-    stable_path = updates_root / "v1" / "stable" / "manifest.json"
+    stable_path = updates_root / "v2" / "stable" / "manifest.json"
 
     current_version = None
     stable_manifest = None
@@ -696,7 +717,7 @@ def _do_rollback_locked(data_dir, to_version=None):
         stable_manifest = _parse_manifest_bytes(stable_path.read_bytes(), "当前 stable 清单")
         current_version = stable_manifest["version"]
 
-    archives = list_archives(updates_root / "v1" / "archive")
+    archives = list_archives(updates_root / "v2" / "archive")
     if not archives:
         raise PublishError("没有可用的归档清单，无法回退")
 
@@ -744,7 +765,7 @@ def _do_rollback_locked(data_dir, to_version=None):
 def do_status(data_dir):
     data_dir = Path(data_dir)
     updates_root = data_dir / "public" / "updates"
-    stable_path = updates_root / "v1" / "stable" / "manifest.json"
+    stable_path = updates_root / "v2" / "stable" / "manifest.json"
     print("数据目录: %s" % data_dir)
     if stable_path.is_file():
         try:
@@ -766,7 +787,7 @@ def do_status(data_dir):
                       % (len(ordered), ", ".join(h["version"] for h in ordered)))
     else:
         print("当前 stable 版本: （尚未发布）")
-    archives = list_archives(updates_root / "v1" / "archive")
+    archives = list_archives(updates_root / "v2" / "archive")
     print("归档清单 (%d 份):" % len(archives))
     for _, version, ts, _, p in reversed(archives):
         print("  %s  %s  %s" % (version, ts, p.name))
@@ -795,7 +816,7 @@ def setup_watch_logging(stream=None):
 def scan_incoming_candidates(incoming_dir):
     """扫描 incoming 目录，返回按版本数值升序的候选 [(版本元组, 版本串, 路径)]。
 
-    只认非隐藏、目录名严格为 kylinlist-<X.Y.Z> 的目录；READY 与 SHA256SUMS
+    只认非隐藏、目录名严格为 kylinmemo-<X.Y.Z> 的目录；READY 与 SHA256SUMS
     由调用方在处理时检查（缺了不处理也不报错，等 CI 写完再来）。
     """
     incoming_dir = Path(incoming_dir)
@@ -806,7 +827,7 @@ def scan_incoming_candidates(incoming_dir):
         name = entry.name
         if name.startswith(".") or not entry.is_dir():
             continue
-        m = re.match(r"^kylinlist-(\d+\.\d+\.\d+)$", name)
+        m = re.match(r"^kylinmemo-(\d+\.\d+\.\d+)$", name)
         if not m or not VERSION_RE.match(m.group(1)):
             continue
         candidates.append((version_tuple(m.group(1)), m.group(1), entry))
@@ -906,16 +927,17 @@ def load_release_info(release_dir):
 def validate_ci_release(info, dir_version, manifest_version, artifacts, user_bundles=None):
     """watch 的 CI 流程门禁：只认本仓库 build.yml 完整产出的 release。
 
-    检查 RELEASE-INFO 的 partial/gitSha/ci 元数据、六个标准 target（以及清单
-    带 userBundles 时的两个用户版 target）精确齐全、manifest 与 release 版本
-    等于目录版本。这只是流程一致性检查：RELEASE-INFO 随产物一起生成与传输，
-    不构成来源签名。
-    user_bundles 是 manifest 规范化的可选 userBundles 列表（缺省为空）。
+    当前正式 release 必须恰好覆盖四个标准 target（Linux system-qt arm64/amd64
+    与 Windows setup/portable）以及两个用户版 user-bundle target；manifest 与
+    RELEASE-INFO 的 target 集合必须完全一致，版本等于目录版本。这只是流程
+    一致性检查：RELEASE-INFO 随产物一起生成与传输，不构成来源签名。
+    user_bundles 是 manifest 规范化的 userBundles 列表。
     """
 
     def err(msg):
         raise PublishError("RELEASE-INFO 门禁: %s" % msg)
 
+    repository = expected_ci_repository()
     user_bundles = list(user_bundles or ())
     if not isinstance(info, dict):
         err("必须是 JSON 对象")
@@ -924,8 +946,9 @@ def validate_ci_release(info, dir_version, manifest_version, artifacts, user_bun
     ci = info.get("ci")
     if not isinstance(ci, dict):
         err("缺少 ci 来源信息（需为 JSON 对象）")
-    if ci.get("repository") != CI_REPOSITORY:
-        err("ci.repository 必须为 %s（实际 %r）" % (CI_REPOSITORY, ci.get("repository")))
+    if ci.get("repository") != repository:
+        err("ci.repository 必须为 %s（实际 %r）"
+            % (repository, ci.get("repository")))
     if ci.get("workflowPath") != CI_WORKFLOW_PATH:
         err("ci.workflowPath 必须为 %s（实际 %r）"
             % (CI_WORKFLOW_PATH, ci.get("workflowPath")))
@@ -938,7 +961,7 @@ def validate_ci_release(info, dir_version, manifest_version, artifacts, user_bun
             or (isinstance(run_id, str) and run_id.isdigit() and int(run_id) > 0)):
         err("ci.runId 必须是正整数（实际 %r）" % (run_id,))
     run_id_text = run_id if isinstance(run_id, str) else str(run_id)
-    expected_url = CI_RUN_URL_TEMPLATE % (CI_REPOSITORY, run_id_text)
+    expected_url = CI_RUN_URL_TEMPLATE % (repository, run_id_text)
     if ci.get("runUrl") != expected_url:
         err("ci.runUrl 必须为 %s（实际 %r）" % (expected_url, ci.get("runUrl")))
     head_sha = ci.get("headSha")
@@ -952,16 +975,20 @@ def validate_ci_release(info, dir_version, manifest_version, artifacts, user_bun
     if manifest_version != dir_version:
         err("manifest 版本必须等于目录版本 %s（实际 %s）" % (dir_version, manifest_version))
 
-    expected_targets = list(REQUIRED_TARGETS)
-    if user_bundles:
-        manifest_bundle_targets = sorted(
-            "%s-%s-%s" % (a["platform"], a["arch"], a["variant"])
-            for a in user_bundles)
-        if manifest_bundle_targets != sorted(REQUIRED_USER_BUNDLE_TARGETS):
-            err("manifest userBundles 必须恰好覆盖两个用户版 target: %s（实际 %s）"
-                % (", ".join(REQUIRED_USER_BUNDLE_TARGETS),
-                   ", ".join(manifest_bundle_targets)))
-        expected_targets.extend(REQUIRED_USER_BUNDLE_TARGETS)
+    manifest_targets = sorted(
+        "%s-%s-%s" % (a["platform"], a["arch"], a["variant"]) for a in artifacts)
+    if manifest_targets != sorted(REQUIRED_TARGETS):
+        err("manifest artifacts 必须恰好覆盖四个当前 target（实际 %s）"
+            % ", ".join(manifest_targets))
+
+    manifest_bundle_targets = sorted(
+        "%s-%s-%s" % (a["platform"], a["arch"], a["variant"])
+        for a in user_bundles)
+    if manifest_bundle_targets != sorted(REQUIRED_USER_BUNDLE_TARGETS):
+        err("manifest userBundles 必须恰好覆盖两个用户版 target: %s（实际 %s）"
+            % (", ".join(REQUIRED_USER_BUNDLE_TARGETS),
+               ", ".join(manifest_bundle_targets)))
+    expected_targets = list(REQUIRED_TARGETS) + list(REQUIRED_USER_BUNDLE_TARGETS)
 
     info_artifacts = info.get("artifacts")
     if not isinstance(info_artifacts, list):
@@ -973,18 +1000,10 @@ def validate_ci_release(info, dir_version, manifest_version, artifacts, user_bun
         info_targets.append(art.get("target"))
     if sorted(t for t in info_targets if isinstance(t, str)) != sorted(expected_targets) \
             or len(info_targets) != len(expected_targets):
-        if user_bundles:
-            desc = "八个 target（六个标准 + 两个用户版 user-bundle）"
-        else:
-            desc = "六个 target"
-        err("artifacts 必须恰好覆盖%s: %s（实际 %s）"
-            % (desc, ", ".join(expected_targets),
+        err("artifacts 必须恰好覆盖六个 target（四个标准 + 两个用户版 user-bundle）: %s"
+            "（实际 %s）"
+            % (", ".join(expected_targets),
                ", ".join(str(t) for t in info_targets)))
-    manifest_targets = sorted(
-        "%s-%s-%s" % (a["platform"], a["arch"], a["variant"]) for a in artifacts)
-    if manifest_targets != sorted(REQUIRED_TARGETS):
-        err("manifest artifacts 必须恰好覆盖六个 target（实际 %s）"
-            % ", ".join(manifest_targets))
 
 
 def read_publish_state(release_dir):
@@ -1024,7 +1043,7 @@ def write_publish_state(release_dir, state, version, *, error=None, reason=None,
 
 def current_stable_version(data_dir):
     """当前 stable 版本；尚未发布返回 None，清单损坏抛 PublishError。"""
-    stable_path = Path(data_dir) / "public" / "updates" / "v1" / "stable" / "manifest.json"
+    stable_path = Path(data_dir) / "public" / "updates" / "v2" / "stable" / "manifest.json"
     if not stable_path.is_file():
         return None
     manifest = _parse_manifest_bytes(stable_path.read_bytes(), "当前 stable 清单")
@@ -1052,7 +1071,7 @@ def _process_watch_candidate(release_dir, version, data_dir, log):
         if current is not None and version_tuple(version) < version_tuple(current):
             write_publish_state(release_dir, STATE_SKIPPED, version,
                                 reason="低于当前 stable 版本 %s" % current)
-            log.info("跳过 kylinlist-%s（低于当前 stable %s）", version, current)
+            log.info("跳过 kylinmemo-%s（低于当前 stable %s）", version, current)
             return STATE_SKIPPED
         write_publish_state(release_dir, STATE_PUBLISHING, version, increment=True)
         try:
@@ -1061,14 +1080,14 @@ def _process_watch_candidate(release_dir, version, data_dir, log):
             message = str(e) if isinstance(e, PublishError) \
                 else "%s: %s" % (type(e).__name__, e)
             write_publish_state(release_dir, STATE_FAILED, version, error=message)
-            log.error("发布失败 kylinlist-%s: %s", version, message)
+            log.error("发布失败 kylinmemo-%s: %s", version, message)
             return STATE_FAILED
         write_publish_state(release_dir, STATE_SUCCEEDED, version)
-        log.info("发布成功 kylinlist-%s", version)
+        log.info("发布成功 kylinmemo-%s", version)
         return STATE_SUCCEEDED
     except PublishError as e:
         write_publish_state(release_dir, STATE_FAILED, version, error=str(e))
-        log.error("候选 kylinlist-%s 无效: %s", version, e)
+        log.error("候选 kylinmemo-%s 无效: %s", version, e)
         return STATE_FAILED
 
 
@@ -1097,7 +1116,7 @@ def do_watch_round(incoming_dir, data_dir, log=None):
             try:
                 outcome = _process_watch_candidate(candidate, version, data_dir, log)
             except Exception as e:  # 单目录意外异常不杀死整轮
-                log.error("处理 kylinlist-%s 时发生未预期异常: %s: %s",
+                log.error("处理 kylinmemo-%s 时发生未预期异常: %s: %s",
                           version, type(e).__name__, e)
                 try:
                     write_publish_state(candidate, STATE_FAILED, version,
@@ -1179,7 +1198,7 @@ def positive_int(value):
 def main(argv=None):
     parser = argparse.ArgumentParser(
         prog="publish.py",
-        description="KylinList 内网更新发布工具（仅标准库；数据目录默认 /data）")
+        description="KylinMemo 内网更新发布工具（仅标准库；数据目录默认 /data）")
     sub = parser.add_subparsers(dest="command", metavar="命令", required=True)
 
     p = sub.add_parser("publish", help="校验并发布一个 release 目录")
@@ -1197,7 +1216,7 @@ def main(argv=None):
 
     p = sub.add_parser("watch", help="常驻轮询 incoming 目录，自动发布就绪的 CI release")
     p.add_argument("incoming_dir", metavar="incoming目录",
-                   help="存放 kylinlist-<X.Y.Z> 候选目录的目录（容器内如 /data/incoming）")
+                   help="存放 kylinmemo-<X.Y.Z> 候选目录的目录（容器内如 /data/incoming）")
     p.add_argument("--interval", metavar="秒", type=positive_int,
                    default=DEFAULT_WATCH_INTERVAL,
                    help="轮询间隔秒数（默认 %d）；SIGINT/SIGTERM 优雅停止"

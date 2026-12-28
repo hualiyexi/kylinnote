@@ -1,5 +1,5 @@
-#ifndef KYLINLIST_ATTACHMENTCODEC_H
-#define KYLINLIST_ATTACHMENTCODEC_H
+#ifndef KYLINMEMO_ATTACHMENTCODEC_H
+#define KYLINMEMO_ATTACHMENTCODEC_H
 
 #include "Attachment.h"
 #include "EntityCodec.h"
@@ -271,7 +271,7 @@ inline bool readBackupContainer(QIODevice *device, QByteArray *metadataJson,
     if (!device->seek(0)) return entitycodec::fail(error, QStringLiteral("无法定位备份头"));
     quint32 magic = 0, version = 0, metadataSize = 0, frameCount = 0;
     if (!readU32(device, &magic) || !readU32(device, &version) || magic != kBackupContainerMagic)
-        return entitycodec::fail(error, QStringLiteral("不是 KylinList KLB1 备份"));
+        return entitycodec::fail(error, QStringLiteral("不是 KylinMemo KLB1 备份"));
     if (version != kBackupContainerVersion) return entitycodec::fail(error, QStringLiteral("不支持的备份容器版本 %1").arg(version));
     if (!readU32(device, &metadataSize) || metadataSize == 0 || metadataSize > kMaximumBackupMetadataBytes
         || metadataSize > totalSize - device->pos() - 4)
@@ -304,4 +304,4 @@ inline bool readBackupContainer(QIODevice *device, QByteArray *metadataJson,
 } // namespace attachmentcodec
 } // namespace kl
 
-#endif // KYLINLIST_ATTACHMENTCODEC_H
+#endif // KYLINMEMO_ATTACHMENTCODEC_H

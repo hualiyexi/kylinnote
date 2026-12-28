@@ -8,7 +8,7 @@
 #include <QJsonDocument>
 #include <QNetworkProxy>
 #include <QPointer>
-#include <QRandomGenerator>
+#include "SecureRandom.h"
 #include <QTcpServer>
 #include <QTcpSocket>
 #include <QTimer>
@@ -234,7 +234,8 @@ struct LocalWebServer::Request {
         if ((write || headers.contains("origin")) && headers.value("origin") != "http://" + host) return 403;
         const auto site = headers.value("sec-fetch-site");
         if (!site.isEmpty() && site != "same-origin" && site != "none") return 403;
-        if (isApi() && headers.value("authorization") == "Bearer " + token)
+        if (isApi() && token.size() == 64
+            && headers.value("authorization") == "Bearer " + token)
             authenticatedSession = token;
 
         length = 0;
@@ -254,8 +255,8 @@ struct LocalWebServer::Request {
             const auto type = headers.value("content-type").toLower().split(';');
             if (type.size() != 1 || type.first().trimmed() != "application/octet-stream") return 415;
             // Metadata stays encoded/raw here; the business layer validates it.
-            const QByteArray name = headers.value("x-kylinlist-file-name");
-            const QByteArray rev = headers.value("x-kylinlist-revision");
+            const QByteArray name = headers.value("x-kylinmemo-file-name");
+            const QByteArray rev = headers.value("x-kylinmemo-revision");
             if (name.isEmpty() || name.size() > MaxEncodedFileNameBytes
                 || rev.isEmpty() || rev.size() > MaxRevisionBytes) return 400;
             upload = true;
@@ -363,6 +364,11 @@ bool LocalWebServer::start(const QString &webRoot, QString *error)
         return false;
     }
     rotateSession();
+    if (m_token.size() != 64) {
+        m_listener->close();
+        if (error) *error = QStringLiteral("无法生成会话随机数");
+        return false;
+    }
     m_host = "127.0.0.1:" + QByteArray::number(m_listener->serverPort());
     m_webRoot = root;
     return true;
@@ -370,14 +376,13 @@ bool LocalWebServer::start(const QString &webRoot, QString *error)
 
 void LocalWebServer::rotateSession()
 {
-    quint32 random[8];
-    QRandomGenerator::system()->fillRange(random);
-    m_token = QByteArray(reinterpret_cast<const char *>(random), sizeof(random)).toHex();
+    const QByteArray randomBytes = kl::secureRandomBytes(32);
+    m_token = randomBytes.size() == 32 ? randomBytes.toHex() : QByteArray();
 }
 
 QUrl LocalWebServer::launchUrl(const QString &taskId) const
 {
-    if (!m_listener->isListening()) return {};
+    if (!m_listener->isListening() || m_token.size() != 64) return {};
     QByteArray url = "http://" + m_host + "/#token=" + m_token;
     if (!taskId.isEmpty()) url += "&task=" + QUrl::toPercentEncoding(taskId);
     return QUrl::fromEncoded(url);

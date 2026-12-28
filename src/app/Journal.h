@@ -1,5 +1,5 @@
-#ifndef KYLINLIST_JOURNAL_H
-#define KYLINLIST_JOURNAL_H
+#ifndef KYLINMEMO_JOURNAL_H
+#define KYLINMEMO_JOURNAL_H
 
 #include "../domain/Entity.h"
 
@@ -32,4 +32,4 @@ private:
 
 } // namespace kl
 
-#endif // KYLINLIST_JOURNAL_H
+#endif // KYLINMEMO_JOURNAL_H

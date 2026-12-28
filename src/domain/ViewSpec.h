@@ -1,5 +1,5 @@
-#ifndef KYLINLIST_VIEWSPEC_H
-#define KYLINLIST_VIEWSPEC_H
+#ifndef KYLINMEMO_VIEWSPEC_H
+#define KYLINMEMO_VIEWSPEC_H
 
 #include "Entity.h"
 
@@ -54,4 +54,4 @@ QString recurrenceLabel(const QString &recurrence);
 
 } // namespace kl
 
-#endif // KYLINLIST_VIEWSPEC_H
+#endif // KYLINMEMO_VIEWSPEC_H

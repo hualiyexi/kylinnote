@@ -1,3 +1,4 @@
+#include "UiCompat.h"
 #include "app/TaskStore.h"
 #include "db/Database.h"
 #include "ui/AppIcons.h"
@@ -127,7 +128,7 @@ private slots:
         QVERIFY(m_settings.isValid());
         QSettings::setPath(QSettings::IniFormat, QSettings::UserScope, m_settings.path());
         QSettings settings(QSettings::IniFormat, QSettings::UserScope,
-                           QStringLiteral("kylinlist"), QStringLiteral("kylinlist"));
+                           QStringLiteral("kylinmemo"), QStringLiteral("kylinmemo"));
         settings.setValue(QStringLiteral("appearance/theme"), QStringLiteral("light"));
         ThemeManager::instance().applyBootstrap(*qApp);
     }
@@ -135,9 +136,9 @@ private slots:
     void init() {
         m_dir.reset(new QTemporaryDir);
         QVERIFY(m_dir->isValid());
-        QVERIFY(qputenv("KYLINLIST_DATA_DIR", m_dir->path().toUtf8()));
+        QVERIFY(qputenv("KYLINMEMO_DATA_DIR", m_dir->path().toUtf8()));
         QString error;
-        QVERIFY2(Database::instance().openAt(m_dir->filePath(QStringLiteral("today.db")), &error),
+        QVERIFY2(Database::instance().openAt(QDir(m_dir->path()).filePath(QStringLiteral("today.db")), &error),
                  qPrintable(error));
         m_store.reset(new TaskStore(Database::instance().connection()));
         QVERIFY2(m_store->load(&error), qPrintable(error));
@@ -147,7 +148,7 @@ private slots:
     void cleanup() {
         m_store.reset();
         Database::instance().close();
-        qunsetenv("KYLINLIST_DATA_DIR");
+        qunsetenv("KYLINMEMO_DATA_DIR");
         m_dir.reset();
     }
 
@@ -266,10 +267,10 @@ private slots:
         QCOMPARE(heading->text(), name);
         QVERIFY(heading->toolTip().contains(name));
         QVERIFY(heading->geometry().right() < more->geometry().left());
-        QVERIFY(heading->width() < heading->fontMetrics().horizontalAdvance(name));
+        QVERIFY(heading->width() < kl::textWidth(heading->fontMetrics(), name));
         const QTreeWidgetItem* item = itemById(tree, id);
         QVERIFY(item);
-        QVERIFY(tree->columnWidth(1) >= QFontMetrics(item->font(1)).horizontalAdvance(item->text(1)) + 10);
+        QVERIFY(tree->columnWidth(1) >= kl::textWidth(QFontMetrics(item->font(1)), item->text(1)) + 10);
         QVERIFY(add->isHidden());
 
         more->setFocus();

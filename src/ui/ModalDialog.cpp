@@ -1,3 +1,4 @@
+#include "UiCompat.h"
 #include "ModalDialog.h"
 
 #include <QGraphicsDropShadowEffect>
@@ -156,7 +157,7 @@ void ModalDialog::showEvent(QShowEvent* event)
     if (!testAttribute(Qt::WA_Resized)) adjustSize();
     QWidget* window = parentWidget() ? parentWidget()->window() : nullptr;
     QScreen* screen = nullptr;
-    if (window) screen = QGuiApplication::screenAt(window->frameGeometry().center());
+    if (window) screen = kl::screenAt(window->frameGeometry().center());
     if (!screen) screen = QGuiApplication::primaryScreen();
     if (!screen) return;
     const QRect area = screen->availableGeometry();

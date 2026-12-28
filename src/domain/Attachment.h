@@ -1,5 +1,5 @@
-#ifndef KYLINLIST_ATTACHMENT_H
-#define KYLINLIST_ATTACHMENT_H
+#ifndef KYLINMEMO_ATTACHMENT_H
+#define KYLINMEMO_ATTACHMENT_H
 
 #include <QDateTime>
 #include <QString>
@@ -42,4 +42,4 @@ struct Attachment {
 
 } // namespace kl
 
-#endif // KYLINLIST_ATTACHMENT_H
+#endif // KYLINMEMO_ATTACHMENT_H

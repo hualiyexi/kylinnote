@@ -1,5 +1,5 @@
-#ifndef KYLINLIST_ENTITYPICKER_H
-#define KYLINLIST_ENTITYPICKER_H
+#ifndef KYLINMEMO_ENTITYPICKER_H
+#define KYLINMEMO_ENTITYPICKER_H
 
 #include <QDialog>
 #include <QPointer>
@@ -24,4 +24,4 @@ private:
 };
 } // namespace kl
 
-#endif // KYLINLIST_ENTITYPICKER_H
+#endif // KYLINMEMO_ENTITYPICKER_H

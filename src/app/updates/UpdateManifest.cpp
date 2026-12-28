@@ -34,7 +34,7 @@ bool isHex64(const QString &text)
 bool variantAllowed(const QString &platform, const QString &variant)
 {
     if (platform == QStringLiteral("linux"))
-        return variant == QStringLiteral("system-qt") || variant == QStringLiteral("bundled-qt");
+        return variant == QStringLiteral("system-qt");
     if (platform == QStringLiteral("windows"))
         return variant == QStringLiteral("setup") || variant == QStringLiteral("portable");
     return false;
@@ -45,7 +45,8 @@ bool variantAllowed(const QString &platform, const QString &variant)
 const UpdateArtifact *UpdateManifest::findArtifact(const QString &platform, const QString &arch,
                                                    const QString &variant) const
 {
-    // user-bundle 只从独立的 userBundles 池里选，artifacts 只放四种传统安装形式。
+    // user-bundle 只从独立的 userBundles 池里选，artifacts 只放 linux system-qt
+    // 与 windows setup/portable；旧 bundled-qt 已退休，不接受也不回退。
     const QVector<UpdateArtifact> &pool =
         variant == QStringLiteral("user-bundle") ? userBundles : artifacts;
     for (const UpdateArtifact &artifact : pool) {

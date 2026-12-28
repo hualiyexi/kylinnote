@@ -1,5 +1,5 @@
-#ifndef KYLINLIST_AUTOSTART_H
-#define KYLINLIST_AUTOSTART_H
+#ifndef KYLINMEMO_AUTOSTART_H
+#define KYLINMEMO_AUTOSTART_H
 
 #include <QString>
 #include <QStringList>
@@ -7,8 +7,8 @@
 namespace kl {
 
 // 开机自启（当前用户，无需管理员权限）：
-//   Windows：HKCU\Software\Microsoft\Windows\CurrentVersion\Run 的 KylinList 值
-//   Linux  ：~/.config/autostart/kylinlist.desktop
+//   Windows：HKCU\Software\Microsoft\Windows\CurrentVersion\Run 的 KylinMemo 值
+//   Linux  ：~/.config/autostart/kylinmemo.desktop
 // 正式安装首次运行时由应用默认开启，用户可在设置中关闭；一次性初始化后尊重用户选择。
 class Autostart
 {
@@ -34,4 +34,4 @@ public:
 
 } // namespace kl
 
-#endif // KYLINLIST_AUTOSTART_H
+#endif // KYLINMEMO_AUTOSTART_H

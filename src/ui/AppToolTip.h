@@ -1,5 +1,5 @@
-#ifndef KYLINLIST_APPTOOLTIP_H
-#define KYLINLIST_APPTOOLTIP_H
+#ifndef KYLINMEMO_APPTOOLTIP_H
+#define KYLINMEMO_APPTOOLTIP_H
 
 #include <QPoint>
 #include <QRect>
@@ -23,4 +23,4 @@ QWidget* window();
 }  // namespace AppToolTip
 }  // namespace kl
 
-#endif  // KYLINLIST_APPTOOLTIP_H
+#endif  // KYLINMEMO_APPTOOLTIP_H

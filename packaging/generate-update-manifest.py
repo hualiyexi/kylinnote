@@ -15,13 +15,16 @@ channel.
 
 Output layout (inside --output):
 
-    updates/v1/stable/manifest.json
+    updates/v2/stable/manifest.json
     updates/files/<version>/<platform>-<arch>-<variant>/<original file name>
     RELEASE-INFO.json
 
-The stable manifest keeps the original v1 six-entry "artifacts" array. Linux
-user-level offline installers are listed separately in the optional top-level
-"userBundles" array, using the same artifact fields with variant "user-bundle".
+The stable manifest keeps the original v1 "artifacts" array with the four
+current production targets: Linux system-qt arm64/amd64 and Windows
+setup/portable. Legacy manifests containing bundled-qt stay with the unchanged
+legacy deployment; this generator no longer requires or emits them. The
+top-level "userBundles" array carries the two Linux user-level offline
+installers, using the same artifact fields with variant "user-bundle".
 
 manifest.json "path" values are relative to <server-base>/updates/. The Qt
 client downloads <server-base>/updates/<path> and verifies sha256.
@@ -51,15 +54,13 @@ from urllib.parse import unquote
 
 SCHEMA_VERSION = 1
 CHANNEL = "stable"
-PRODUCT = "kylinlist"
-UPDATE_SCHEMA_DIR = "v1"
+PRODUCT = "kylinmemo"
+UPDATE_SCHEMA_DIR = "v2"
 
 # (deb architecture, install-info variant, file-name suffix)
 LINUX_LAYOUT = (
     ("arm64", "system-qt", ""),
-    ("arm64", "bundled-qt", "_bundle"),
     ("amd64", "system-qt", ""),
-    ("amd64", "bundled-qt", "_bundle"),
 )
 
 WINDOWS_SIDECAR_NAME = "windows-update-artifacts.json"
@@ -70,8 +71,8 @@ USER_BUNDLE_CHECKSUM_SUFFIX = ".sha256"
 USER_BUNDLE_SHA256_LINE_RE = re.compile(r"^([0-9a-f]{64}) [ *](.+)$")
 
 INSTALL_INFO_LOOKUP_PATHS = (
-    "usr/share/kylinlist/install-info.json",
-    "usr/local/share/kylinlist/install-info.json",
+    "usr/share/kylinmemo/install-info.json",
+    "usr/local/share/kylinmemo/install-info.json",
 )
 
 PROJECT_VERSION_RE = re.compile(r"(?m)^\s*VERSION\s+(\S+)\s*$")
@@ -134,18 +135,18 @@ def parse_project_version(cmake_text):
 
 
 def linux_deb_filename(version, arch, suffix):
-    return "kylinlist_{0}_{1}{2}.deb".format(version, arch, suffix)
+    return "kylinmemo_{0}_{1}{2}.deb".format(version, arch, suffix)
 
 
 def windows_expected_files(version):
     return {
-        "setup": "KylinList-{0}-Windows-x64-Setup.exe".format(version),
-        "portable": "KylinList-{0}-Windows-x64.zip".format(version),
+        "setup": "KylinMemo-{0}-Windows-x64-Setup.exe".format(version),
+        "portable": "KylinMemo-{0}-Windows-x64.zip".format(version),
     }
 
 
 def user_bundle_filename(version, arch):
-    return "kylinlist_{0}_{1}_user-bundle.tar.gz".format(version, arch)
+    return "kylinmemo_{0}_{1}_user-bundle.tar.gz".format(version, arch)
 
 
 def target_directory(platform, arch, variant):
@@ -183,7 +184,7 @@ def parse_workflow_path(workflow_ref, repository):
     """Extract the workflow file path from GITHUB_WORKFLOW_REF.
 
     GITHUB_WORKFLOW_REF is '<owner>/<repo>/<percent-encoded path>@<ref>',
-    for example 'hualiyexi/kylinnote/.github/workflows/build.yml@refs/tags/v1.2.0'.
+    for example '<owner>/<repo>/.github/workflows/build.yml@refs/tags/v1.2.0'.
     """
     if "@" not in workflow_ref:
         raise UpdateError(
@@ -359,7 +360,7 @@ def load_install_info(source, extract_root):
                 raise UpdateError(
                     "{0}: cannot parse {1}: {2}".format(source, relative, error)) from error
     raise UpdateError(
-        "{0}: no /usr[/local]/share/kylinlist/install-info.json inside the package".format(
+        "{0}: no /usr[/local]/share/kylinmemo/install-info.json inside the package".format(
             source))
 
 
@@ -512,7 +513,7 @@ def inspect_user_bundles(dist_dir, version):
 
 def load_notes(notes_file, version):
     if not notes_file:
-        return "KylinList {0}。".format(version)
+        return "KylinMemo {0}。".format(version)
     try:
         text = Path(notes_file).read_text(encoding="utf-8")
     except (OSError, ValueError) as error:
@@ -606,14 +607,14 @@ def parse_args(argv):
     parser.add_argument("--dist", required=True, help="directory containing the CI artifacts")
     parser.add_argument("--version", required=True, help="strict X.Y.Z release version")
     parser.add_argument("--notes-file", default=None,
-                        help="plain-text release notes file (default: 'KylinList <version>。')")
+                        help="plain-text release notes file (default: 'KylinMemo <version>。')")
     parser.add_argument("--git-sha", default="",
                         help="commit SHA recorded in RELEASE-INFO.json (CI passes GITHUB_SHA)")
     parser.add_argument("--output", required=True, help="release directory to create")
     parser.add_argument("--allow-partial", choices=["linux"], default=None,
-                        help="local dry-run only: require just the four debs, skip Windows "
-                             "and userBundles; RELEASE-INFO.json is marked partial and must "
-                             "never be published")
+                        help="local dry-run only: require just the two Linux system-qt debs, "
+                             "skip Windows and userBundles; RELEASE-INFO.json is marked "
+                             "partial and must never be published")
     return parser.parse_args(argv)
 
 
@@ -649,7 +650,7 @@ def run(args):
     partial = not include_windows
     require_dist_files(dist_dir, expected_dist_names(args.version, include_windows))
     notes = load_notes(args.notes_file, args.version)
-    with tempfile.TemporaryDirectory(prefix="kylinlist-manifest-") as work:
+    with tempfile.TemporaryDirectory(prefix="kylinmemo-manifest-") as work:
         artifacts = collect_artifacts(dist_dir, args.version, Path(work), include_windows)
     user_bundles = inspect_user_bundles(dist_dir, args.version) if include_windows else []
     output = prepare_output(args.output)

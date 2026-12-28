@@ -30,18 +30,30 @@ public:
     void reject() override {}
 };
 
+QString transactionScriptPath()
+{
+    return QCoreApplication::applicationDirPath() + QStringLiteral("/bin/kylinmemo-setup.sh");
+}
+
 bool runTransaction(bool remove)
 {
     BusyDialog busy(remove);
     QProcess worker;
     worker.setProcessChannelMode(QProcess::MergedChannels);
-    const QString script = QCoreApplication::applicationDirPath() + QStringLiteral("/bin/kylinlist-setup.sh");
+    const QString script = transactionScriptPath();
     const QString action = remove ? QStringLiteral("uninstall") : QStringLiteral("install");
-    QObject::connect(&worker, QOverload<int, QProcess::ExitStatus>::of(&QProcess::finished),
+    QObject::connect(&worker,
+                     static_cast<void (QProcess::*)(int, QProcess::ExitStatus)>(&QProcess::finished),
                      &busy, [&busy](int code, QProcess::ExitStatus status) {
         busy.done(status == QProcess::NormalExit && code == 0 ? QDialog::Accepted : QDialog::Rejected);
     });
+#if QT_VERSION >= QT_VERSION_CHECK(5, 6, 0)
     QObject::connect(&worker, &QProcess::errorOccurred, &busy, [&busy](QProcess::ProcessError error) {
+#else
+    QObject::connect(&worker,
+                     static_cast<void (QProcess::*)(QProcess::ProcessError)>(&QProcess::error),
+                     &busy, [&busy](QProcess::ProcessError error) {
+#endif
         if (error == QProcess::FailedToStart)
             busy.done(QDialog::Rejected);
     });
@@ -65,20 +77,22 @@ bool runTransaction(bool remove)
 
 int main(int argc, char **argv)
 {
-    // qt.conf and the executable's $ORIGIN RPATH select the bundled Qt. Don't
-    // import an incompatible platform plugin from another desktop application.
+    // The installer links the target desktop's system Qt. Don't import an
+    // incompatible platform plugin from another desktop application.
     qunsetenv("QT_PLUGIN_PATH");
     qunsetenv("QT_QPA_PLATFORM_PLUGIN_PATH");
     qputenv("QT_QPA_PLATFORM", "xcb");
+#if QT_VERSION >= QT_VERSION_CHECK(5, 6, 0)
     QApplication::setAttribute(Qt::AA_EnableHighDpiScaling);
+#endif
     QApplication app(argc, argv);
     app.setQuitOnLastWindowClosed(false);
     const bool check = argc == 2 && qstrcmp(argv[1], "--check-ui") == 0;
     const bool uninstall = argc == 2 && qstrcmp(argv[1], "--uninstall") == 0;
     if (argc != 1 && !uninstall && !check)
         return 2;
-    const QString root = QDir::homePath() + QStringLiteral("/.local/opt/kylinlist");
-    const QString entry = root + QStringLiteral("/current/bin/kylinlist");
+    const QString root = QDir::homePath() + QStringLiteral("/.local/opt/kylinmemo");
+    const QString entry = root + QStringLiteral("/current/bin/kylinmemo");
     const bool installed = QFileInfo(root + QStringLiteral("/current")).isSymLink();
     if (!uninstall) {
         QMessageBox confirm(QMessageBox::Question, title,
@@ -87,7 +101,7 @@ int main(int argc, char **argv)
         confirm.setTextFormat(Qt::PlainText);
         QString info = QStringLiteral("只为当前用户安装到：\n%1\n\n请先从托盘退出麒麟备忘录。需要已配置的系统浏览器。")
                            .arg(root);
-        if (QFileInfo::exists(QStringLiteral("/usr/bin/kylinlist")))
+        if (QFileInfo::exists(QStringLiteral("/usr/bin/kylinmemo")))
             info += QStringLiteral("\n已检测到系统版。本次安装不会替换它；两者使用同一份本地数据。");
         if (installed)
             info += QStringLiteral("\n更新前请先备份任务和附件。旧版本将在新版本测试启动成功后才切换。");
@@ -98,8 +112,12 @@ int main(int argc, char **argv)
             confirm.addButton(QStringLiteral("卸载…"), QMessageBox::DestructiveRole);
         auto *cancel = confirm.addButton(QStringLiteral("取消"), QMessageBox::RejectRole);
         confirm.setDefaultButton(install);
-        if (check) // CI exercises the same dialog and platform plugin, never the transaction.
+        if (check) { // CI exercises the same dialog, platform plugin and script path, never the transaction.
+            const QFileInfo script(transactionScriptPath());
+            if (!script.isFile() || !script.isReadable())
+                return 1;
             QTimer::singleShot(0, cancel, &QPushButton::click);
+        }
         confirm.exec();
         if (check)
             return confirm.clickedButton() == cancel && app.platformName() == QStringLiteral("xcb") ? 0 : 1;

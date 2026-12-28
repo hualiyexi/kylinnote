@@ -11,13 +11,15 @@
 ## 运行
 
 ```bash
-docker build -t kylinlist-stats server/stats
-docker run -d --name kylinlist-stats \
+docker build -t kylinmemo-stats server/stats
+docker run -d --name kylinmemo-stats \
   -p 8000:8000 \
-  -v /srv/kylinnote/stats-data:/data \
-  -v /srv/kylinnote/logs:/logs:ro \
-  kylinlist-stats
+  -v /srv/kylinmemo/stats-data:/data \
+  -v /srv/kylinmemo/logs:/logs:ro \
+  kylinmemo-stats
 ```
+
+生产环境由 `kylinmemo-deploy/docker-compose-prod.yml` 编排，并使用全新的独立数据根；本栈只提供新的 `/updates/v2/`，对旧 `/updates/v1` 返回 404，旧程序继续由旧栈服务。
 
 环境变量（均有默认值）：`STATS_DB`（默认 `/data/stats.sqlite3`）、`STATS_LOGS_DIR`
 （默认 `/logs`）、`STATS_HOST`（默认 `0.0.0.0`）、`STATS_PORT`（默认 `8000`）、
@@ -43,7 +45,7 @@ log_format stats_json escape=json
   '{"request_id":"$request_id","time":"$time_iso8601","ip":"$remote_addr",'
   '"method":"$request_method","uri":"$request_uri","status":$status,'
   '"bytes_sent":$bytes_sent}';
-access_log /srv/kylinnote/logs/stats.access.log stats_json;
+access_log /srv/kylinmemo/logs/stats.access.log stats_json;
 
 # 反代统计服务：覆盖写入真实 IP 头
 location /api/v1/stats/ {

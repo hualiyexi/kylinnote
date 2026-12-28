@@ -1,5 +1,5 @@
-#ifndef KYLINLIST_TITLEBAR_H
-#define KYLINLIST_TITLEBAR_H
+#ifndef KYLINMEMO_TITLEBAR_H
+#define KYLINMEMO_TITLEBAR_H
 
 #include "../Common.h"
 
@@ -64,4 +64,4 @@ private:
 
 }  // namespace kl
 
-#endif  // KYLINLIST_TITLEBAR_H
+#endif  // KYLINMEMO_TITLEBAR_H

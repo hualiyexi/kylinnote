@@ -1,5 +1,5 @@
-#ifndef KYLINLIST_TASKREPOSITORY_H
-#define KYLINLIST_TASKREPOSITORY_H
+#ifndef KYLINMEMO_TASKREPOSITORY_H
+#define KYLINMEMO_TASKREPOSITORY_H
 
 #include "../domain/Attachment.h"
 #include "../domain/Entity.h"
@@ -147,4 +147,4 @@ private:
 
 } // namespace kl
 
-#endif // KYLINLIST_TASKREPOSITORY_H
+#endif // KYLINMEMO_TASKREPOSITORY_H

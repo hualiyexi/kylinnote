@@ -1,6 +1,6 @@
-const key = 'kylinlist.session'
+const key = 'kylinmemo.session'
 
-const draftKey = 'kylinlist.pending'
+const draftKey = 'kylinmemo.pending'
 interface PendingEdit {
   id: string
   revision: string

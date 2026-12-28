@@ -11,9 +11,9 @@
 namespace kl {
 
 namespace {
-const char *kService   = "org.kylin.KylinList";
-const char *kPath      = "/KylinList";
-const char *kInterface = "org.kylin.KylinList";
+const char *kService   = "org.kylin.KylinMemo";
+const char *kPath      = "/KylinMemo";
+const char *kInterface = "org.kylin.KylinMemo";
 }
 
 const char *DbusAdapter::serviceName()

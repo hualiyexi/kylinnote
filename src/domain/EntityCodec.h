@@ -1,5 +1,5 @@
-#ifndef KYLINLIST_ENTITYCODEC_H
-#define KYLINLIST_ENTITYCODEC_H
+#ifndef KYLINMEMO_ENTITYCODEC_H
+#define KYLINMEMO_ENTITYCODEC_H
 
 #include "Entity.h"
 
@@ -348,4 +348,4 @@ inline bool fromJson(const QJsonObject &object, Entity *out, QString *error)
 } // namespace entitycodec
 } // namespace kl
 
-#endif // KYLINLIST_ENTITYCODEC_H
+#endif // KYLINMEMO_ENTITYCODEC_H

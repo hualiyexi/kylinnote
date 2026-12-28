@@ -61,7 +61,7 @@ QString InstanceChannel::defaultServerName()
 #endif
     const QString suffix = QString::fromLatin1(QCryptographicHash::hash(
         dataPath.toUtf8(), QCryptographicHash::Sha256).toHex().left(16));
-    return QStringLiteral("kylinlist-") + user.left(24) + QLatin1Char('-')
+    return QStringLiteral("kylinmemo-") + user.left(24) + QLatin1Char('-')
            + suffix + QStringLiteral(".ipc");
 }
 

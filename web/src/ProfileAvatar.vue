@@ -7,7 +7,7 @@ defineProps<{ size: number; decorative?: boolean }>()
 </script>
 
 <template>
-  <img class="profile-avatar" :class="{ 'custom-avatar': store.customAvatar }" :src="store.avatarUrl || logo"
-       :width="size" :height="size" :alt="decorative ? '' : store.customAvatar ? '自定义头像' : store.productName"
+  <img class="profile-avatar" :class="store.avatarClasses" :src="store.avatarUrl || logo"
+       :width="size" :height="size" :alt="decorative ? '' : store.avatarAlt"
        draggable="false">
 </template>

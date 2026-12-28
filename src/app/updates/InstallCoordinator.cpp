@@ -2,7 +2,7 @@
 
 #include <QCoreApplication>
 #include <QDateTime>
-#include <QRandomGenerator>
+#include "SecureRandom.h"
 
 namespace kl {
 namespace updates {
@@ -20,7 +20,7 @@ QJsonObject errorJson(const QString &message)
 InstallCoordinator::InstallCoordinator(QObject *parent)
     : QObject(parent)
 {
-    const QByteArray envTimeout = qgetenv("KYLINLIST_UPDATE_HANDSHAKE_TIMEOUT_MS");
+    const QByteArray envTimeout = qgetenv("KYLINMEMO_UPDATE_HANDSHAKE_TIMEOUT_MS");
     if (!envTimeout.isEmpty()) {
         bool ok = false;
         const int parsed = QString::fromLatin1(envTimeout).toInt(&ok);
@@ -184,10 +184,10 @@ bool InstallCoordinator::beginInstall(const QString &packagePath, const UpdateAr
             m_participants.insert(it.key());
     }
 
-    quint32 randomWords[4] = {0, 0, 0, 0};
-    QRandomGenerator::system()->fillRange(randomWords, 4);
-    m_handshakeId = QString::fromLatin1(
-        QByteArray(reinterpret_cast<const char *>(randomWords), sizeof(randomWords)).toHex());
+    const QByteArray randomBytes = kl::secureRandomBytes(16);
+    if (randomBytes.size() != 16)
+        return fail(QStringLiteral("无法生成安装握手随机数"));
+    m_handshakeId = QString::fromLatin1(randomBytes.toHex());
 
     m_phase = Phase::Saving;
     m_deadlineMs = now + m_timeoutMs;
@@ -604,7 +604,7 @@ void InstallCoordinator::runCommit()
     if (m_kind == PackageKind::WindowsZip) {
         m_message = QStringLiteral(
                         "压缩包已校验完成，并已打开所在位置：%1\n"
-                        "请先手动保存并退出麒麟清单，再解压覆盖程序目录；本程序不会自动退出或替换文件。")
+                        "请先手动保存并退出麒麟备忘录，再解压覆盖程序目录；本程序不会自动退出或替换文件。")
                         .arg(m_packagePath);
     } else {
         m_message = QStringLiteral(

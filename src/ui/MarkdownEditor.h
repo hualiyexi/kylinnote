@@ -1,5 +1,5 @@
-#ifndef KYLINLIST_MARKDOWNEDITOR_H
-#define KYLINLIST_MARKDOWNEDITOR_H
+#ifndef KYLINMEMO_MARKDOWNEDITOR_H
+#define KYLINMEMO_MARKDOWNEDITOR_H
 
 #include <QPointer>
 #include <QStringList>
@@ -165,4 +165,4 @@ private:
 };
 }  // namespace kl
 
-#endif // KYLINLIST_MARKDOWNEDITOR_H
+#endif // KYLINMEMO_MARKDOWNEDITOR_H

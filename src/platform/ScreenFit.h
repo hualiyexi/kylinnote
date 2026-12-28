@@ -1,5 +1,5 @@
-#ifndef KYLINLIST_SCREENFIT_H
-#define KYLINLIST_SCREENFIT_H
+#ifndef KYLINMEMO_SCREENFIT_H
+#define KYLINMEMO_SCREENFIT_H
 
 #include <QRect>
 
@@ -23,4 +23,4 @@ public:
 
 } // namespace kl
 
-#endif // KYLINLIST_SCREENFIT_H
+#endif // KYLINMEMO_SCREENFIT_H

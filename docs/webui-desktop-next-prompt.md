@@ -1,5 +1,7 @@
 # 下一个 agent 的交接提示词
 
+> **历史文档（2026-12-28 标记，请勿再复制使用）**：下面的提示词针对更名前“麒麟清单 / KylinList”WebUI 重构阶段，引用的分支 `refactor/webui-desktop`、旧构建路线与旧身份均已过时。新会话应直接阅读根目录 `AGENTS.md` 与 `README.md`，不要把这段提示词交给 agent。正文保持原样，仅供追溯。
+
 直接复制下面整段给新会话即可（同样内容也已附在 `webui-desktop-handoff.md` 末尾）：
 
 ```text

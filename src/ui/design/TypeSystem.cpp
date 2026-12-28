@@ -1,3 +1,4 @@
+#include "QtCompat.h"
 #include "TypeSystem.h"
 #include <QApplication>
 #include <QDir>
@@ -26,13 +27,13 @@ int loadBundledFonts() {
 QString bundledEmojiFamily() {
     static const QString family = [] {
         QStringList candidates;
-        const QString override = qEnvironmentVariable("KYLINLIST_EMOJI_FONT");
+        const QString override = kl::envString("KYLINMEMO_EMOJI_FONT");
         if (!override.isEmpty()) candidates.append(QFileInfo(override).absoluteFilePath());
         candidates.append(QCoreApplication::applicationDirPath()
                           + QStringLiteral("/fonts/NotoEmoji-Regular.ttf"));
 #ifdef Q_OS_LINUX
-        candidates.append(QStringLiteral("/usr/share/kylinlist/fonts/NotoEmoji-Regular.ttf"));
-        candidates.append(QStringLiteral("/usr/local/share/kylinlist/fonts/NotoEmoji-Regular.ttf"));
+        candidates.append(QStringLiteral("/usr/share/kylinmemo/fonts/NotoEmoji-Regular.ttf"));
+        candidates.append(QStringLiteral("/usr/local/share/kylinmemo/fonts/NotoEmoji-Regular.ttf"));
 #endif
         for (const QString& path : candidates) {
             const int id = QFontDatabase::addApplicationFont(path);

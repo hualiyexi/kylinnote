@@ -1,5 +1,5 @@
-#ifndef KYLINLIST_COLORPICKERPOPUP_H
-#define KYLINLIST_COLORPICKERPOPUP_H
+#ifndef KYLINMEMO_COLORPICKERPOPUP_H
+#define KYLINMEMO_COLORPICKERPOPUP_H
 
 #include <QDialog>
 #include <QVector>
@@ -75,4 +75,4 @@ private:
 
 } // namespace kl
 
-#endif // KYLINLIST_COLORPICKERPOPUP_H
+#endif // KYLINMEMO_COLORPICKERPOPUP_H

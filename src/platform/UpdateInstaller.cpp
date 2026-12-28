@@ -1,3 +1,4 @@
+#include "QtCompat.h"
 #include "UpdateInstaller.h"
 
 #include <QCryptographicHash>
@@ -34,7 +35,7 @@ QString sha256OfFile(const QString &path)
 }
 
 #ifdef Q_OS_LINUX
-// 通过 /usr/bin/env -u 清除随包 Qt/LD_LIBRARY_PATH 后再调系统工具，避免 bundle 库污染系统程序。
+// 通过 /usr/bin/env -u 清除继承的 LD_LIBRARY_PATH/Qt 插件环境后再调系统工具，避免污染系统程序。
 bool startCleanDetached(const QString &program, const QStringList &args)
 {
     static const char *cleanKeys[] = {
@@ -101,7 +102,7 @@ bool handOffToInstaller(const QString &filePath, QString *error)
     if (!info.exists() || !info.isFile())
         return fail(QStringLiteral("找不到安装包：%1").arg(filePath));
 
-    const QString fakeInstaller = qEnvironmentVariable("KYLINLIST_UPDATE_FAKE_INSTALLER");
+    const QString fakeInstaller = kl::envString("KYLINMEMO_UPDATE_FAKE_INSTALLER");
     if (!fakeInstaller.isEmpty()) {
         // 测试钩子：用指定脚本代替真实系统安装器。脚本以安装包路径作为唯一参数。
 #ifdef Q_OS_WIN
@@ -177,7 +178,7 @@ bool launchStandaloneHelper(const UpdateJob &job, const QString &jobFilePath, QS
         if (error) *error = message;
         return false;
     };
-    const QString overridePath = qEnvironmentVariable("KYLINLIST_UPDATE_HELPER_PATH");
+    const QString overridePath = kl::envString("KYLINMEMO_UPDATE_HELPER_PATH");
     if (!overridePath.isEmpty()) {
         const QString canonical = QFileInfo(overridePath).canonicalFilePath();
         if (canonical.isEmpty() || !QFileInfo::exists(canonical))
@@ -200,14 +201,14 @@ bool launchStandaloneHelper(const UpdateJob &job, const QString &jobFilePath, QS
     }
 
 #ifdef Q_OS_WIN
-    const QString expectedName = QStringLiteral("kylinlist-updater.exe");
+    const QString expectedName = QStringLiteral("kylinmemo-updater.exe");
 #else
-    const QString expectedName = QStringLiteral("kylinlist-updater");
+    const QString expectedName = QStringLiteral("kylinmemo-updater");
 #endif
     const QString appDir = QCoreApplication::applicationDirPath();
     QStringList candidates{appDir + QLatin1Char('/') + expectedName};
 #ifdef Q_OS_LINUX
-    candidates.append(appDir + QStringLiteral("/../lib/kylinlist/") + expectedName);
+    candidates.append(appDir + QStringLiteral("/../lib/kylinmemo/") + expectedName);
 #endif
     QString source;
     for (const QString &candidate : candidates) {
@@ -226,12 +227,12 @@ bool launchStandaloneHelper(const UpdateJob &job, const QString &jobFilePath, QS
         return true;
     return fail(QStringLiteral("无法启动独立安装助手：%1").arg(source));
 #else
-    // Windows 必须把正在运行的助手放到 {app} 之外，否则 Inno 覆盖 kylinlist-updater.exe 时文件被占用。
+    // Windows 必须把正在运行的助手放到 {app} 之外，否则 Inno 覆盖 kylinmemo-updater.exe 时文件被占用。
     // 同时复制其所需 DLL 到助手工作目录，保证脱离 {app} 后独立可运行。
     const QString destDir = QDir(job.helperWorkDir).absolutePath();
     if (destDir.isEmpty() || !QDir().mkpath(destDir))
         return fail(QStringLiteral("无法创建助手工作目录"));
-    const QString destExe = QDir(destDir).filePath(QStringLiteral("kylinlist-updater.exe"));
+    const QString destExe = QDir(destDir).filePath(QStringLiteral("kylinmemo-updater.exe"));
     if (QFileInfo::exists(destExe) && !QFile::remove(destExe))
         return fail(QStringLiteral("无法替换旧的助手副本"));
     if (!QFile::copy(source, destExe))

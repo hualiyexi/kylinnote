@@ -26,7 +26,7 @@ try {
     $Setup.Refresh()
     Write-Output "Installer exit: $($Setup.ExitCode)"
     if ($Setup.ExitCode -ne 0) { throw "Installer failed: $($Setup.ExitCode)" }
-    $App = Join-Path $InstallDir 'kylinlist.exe'
+    $App = Join-Path $InstallDir 'kylinmemo.exe'
     if (-not (Test-Path -LiteralPath $App)) { throw 'Installed application missing' }
     $WebRoot = Join-Path $InstallDir 'web'
     if (-not (Test-Path -LiteralPath (Join-Path $WebRoot 'index.html') -PathType Leaf)) {
@@ -42,18 +42,18 @@ try {
     & $PowerShell -NoProfile -ExecutionPolicy Bypass -File (Join-Path $PSScriptRoot 'windows/Smoke.ps1') `
         -Application $App -DataDir $DataDir -WorkDir $InstallDir
     if ($LASTEXITCODE -ne 0) { throw "Installed application failed: $LASTEXITCODE" }
-    if (-not (Test-Path -LiteralPath (Join-Path $DataDir 'kylinlist.db'))) { throw 'Installed application did not create SQLite database' }
+    if (-not (Test-Path -LiteralPath (Join-Path $DataDir 'kylinmemo.db'))) { throw 'Installed application did not create SQLite database' }
     $Uninstaller = Get-ChildItem -LiteralPath $InstallDir -Filter 'unins*.exe' | Select-Object -First 1
     if (-not $Uninstaller) { throw 'Uninstaller missing' }
     $Uninstall = Start-Process -PassThru -FilePath $Uninstaller.FullName -ArgumentList @('/VERYSILENT', '/SUPPRESSMSGBOXES', '/NORESTART')
     if (-not $Uninstall.WaitForExit(60000)) { $Uninstall.Kill(); throw 'Uninstaller timed out' }
     $Uninstall.Refresh()
     if ($Uninstall.ExitCode -ne 0) { throw "Uninstaller failed: $($Uninstall.ExitCode)" }
-    if (-not (Test-Path -LiteralPath (Join-Path $DataDir 'kylinlist.db'))) { throw 'Uninstall deleted user data' }
+    if (-not (Test-Path -LiteralPath (Join-Path $DataDir 'kylinmemo.db'))) { throw 'Uninstall deleted user data' }
     Write-Output 'PASS: install, isolated app start, SQLite initialization, uninstall, user data preserved.'
 } finally {
     $TestProcesses = Get-CimInstance Win32_Process | Where-Object {
-        $_.Name -eq 'kylinlist.exe' -and $_.ExecutablePath -eq (Join-Path $InstallDir 'kylinlist.exe') -and $_.CommandLine -like '*--smoke-test*'
+        $_.Name -eq 'kylinmemo.exe' -and $_.ExecutablePath -eq (Join-Path $InstallDir 'kylinmemo.exe') -and $_.CommandLine -like '*--smoke-test*'
     }
     foreach ($Process in $TestProcesses) { Stop-Process -Id $Process.ProcessId -Force -ErrorAction SilentlyContinue }
 }

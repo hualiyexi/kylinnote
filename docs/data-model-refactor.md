@@ -1,5 +1,7 @@
 # 数据模型重构实施指引
 
+> **历史实施记录（2026-12-28 标记）**：本文是数据模型 schema 4→5、备份格式 2（`KylinList.Entities`）那一轮重构的实施手册，该轮已完成，后续版本已推进到更高的 schema 与备份版本。文中的文件名、类名与格式标识（`KylinListApp`、`src/app/KylinListApp.cpp`、`KylinList.Entities`）按当时代码库**原样保留**：产品更名后它们对应 `KylinMemoApp` 与 `KylinMemo.Entities`，而旧 `.klb` 文件里仍是旧标识。当前数据语义以[数据模型文档](data-model.md)为准，不要按本文再实施一遍。
+
 本文件是给实施代理的操作手册：按阶段改哪几个文件、改什么、每阶段怎么验收。**语义以[数据模型文档](data-model.md)为准**，本文只讲动作。
 
 ## 目的与边界

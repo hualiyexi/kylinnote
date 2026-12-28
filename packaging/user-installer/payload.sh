@@ -12,7 +12,7 @@ native_arch() {
 
 identity() {
     # Keep the exact schema written by packaging/build-deb.sh.
-    printf '{"product": "kylinlist", "platform": "linux", "version": "%s", "arch": "%s", "variant": "%s"}\n' \
+    printf '{"product": "kylinmemo", "platform": "linux", "version": "%s", "arch": "%s", "variant": "%s"}\n' \
         "$1" "$2" "$3"
 }
 
@@ -28,36 +28,36 @@ payload_manifest() (
     # This also detects unexpected files (including extra Qt plugins).
     cd -- "$1" || exit 1
     export LC_ALL=C
-    find . -type f ! -path './.kylinlist-files' -print0 | sort -z | xargs -0 -r sha256sum
+    find . -type f ! -path './.kylinmemo-files' -print0 | sort -z | xargs -0 -r sha256sum
 )
 
 # Old/new compatibility contract (build.sh, transaction.sh and test.sh rely on this):
-# - check_payload proves the exact file set via .kylinlist-files: payload_manifest
+# - check_payload proves the exact file set via .kylinmemo-files: payload_manifest
 #   hashes every regular file present and cmp -s compares the complete sorted list,
-#   so adding or removing any file (including lib/kylinlist/kylinlist-updater) fails.
-# - The fixed required lists below intentionally do NOT name kylinlist-updater:
+#   so adding or removing any file (including lib/kylinmemo/kylinmemo-updater) fails.
+# - The fixed required lists below intentionally do NOT name kylinmemo-updater:
 #   pre-updater releases already installed on disk (under versions/*) must still pass
 #   check_payload during later upgrades and uninstalls (transaction.sh checks every
 #   retained release). New archives built by build.sh must ship
-#   lib/kylinlist/kylinlist-updater (build-time and test.sh archive assertions), and
+#   lib/kylinmemo/kylinmemo-updater (build-time and test.sh archive assertions), and
 #   StandaloneUpdater additionally requires it in the incoming update payload before
-#   invoking kylinlist-setup.sh. Thus old-installed -> new and new -> newer both work.
+#   invoking kylinmemo-setup.sh. Thus old-installed -> new and new -> newer both work.
 check_payload() {
     local dir="$1" item ext found
     regular_tree "$dir" || return 1
-    for item in bin/kylinlist lib/kylinlist/kylinlist 安装麒麟清单; do
+    for item in bin/kylinmemo lib/kylinmemo/kylinmemo 安装麒麟备忘录; do
         [[ -f "$dir/$item" && -x "$dir/$item" ]] || return 1
     done
-    for item in qt.conf bin/kylinlist-setup.sh bin/payload.sh share/kylinlist/install-info.json \
-            share/kylinlist/web/index.html share/icons/hicolor/scalable/apps/kylinlist.svg .kylinlist-files; do
+    for item in bin/kylinmemo-setup.sh bin/payload.sh share/kylinmemo/install-info.json \
+            share/kylinmemo/web/index.html share/icons/hicolor/scalable/apps/kylinmemo.svg .kylinmemo-files; do
         [[ -f "$dir/$item" && -s "$dir/$item" ]] || return 1
     done
     for ext in js css; do
         found=no
-        for item in "$dir/share/kylinlist/web/assets/"*."$ext"; do
+        for item in "$dir/share/kylinmemo/web/assets/"*."$ext"; do
             if [[ -f $item && -s $item ]]; then found=yes; break; fi
         done
         [[ $found == yes ]] || return 1
     done
-    payload_manifest "$dir" | cmp -s - "$dir/.kylinlist-files"
+    payload_manifest "$dir" | cmp -s - "$dir/.kylinmemo-files"
 }

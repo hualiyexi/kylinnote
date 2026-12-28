@@ -1,5 +1,5 @@
-#ifndef KYLINLIST_DETAILPOPUPS_H
-#define KYLINLIST_DETAILPOPUPS_H
+#ifndef KYLINMEMO_DETAILPOPUPS_H
+#define KYLINMEMO_DETAILPOPUPS_H
 
 #include <QFrame>
 #include "../domain/Entity.h"
@@ -50,4 +50,4 @@ private:
 };
 
 } // namespace kl
-#endif // KYLINLIST_DETAILPOPUPS_H
+#endif // KYLINMEMO_DETAILPOPUPS_H

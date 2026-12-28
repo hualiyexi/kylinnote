@@ -1,6 +1,7 @@
-#ifndef KYLINLIST_COMMON_H
-#define KYLINLIST_COMMON_H
+#ifndef KYLINMEMO_COMMON_H
+#define KYLINMEMO_COMMON_H
 
+#include "QtCompat.h"
 #include <QDateTime>
 #include <QDir>
 #include <QRect>
@@ -11,9 +12,9 @@
 
 namespace kl {
 
-inline QString productId() { return QStringLiteral("kylinlist"); }
-inline QString productName() { return QStringLiteral("KylinList"); }
-inline QString productEnvironmentPrefix() { return QStringLiteral("KYLINLIST"); }
+inline QString productId() { return QStringLiteral("kylinmemo"); }
+inline QString productName() { return QStringLiteral("KylinMemo"); }
+inline QString productEnvironmentPrefix() { return QStringLiteral("KYLINMEMO"); }
 inline QString defaultTimeZone() { return QStringLiteral("Asia/Shanghai"); }
 
 enum class NoteColor {
@@ -57,15 +58,15 @@ enum {
     WindowReadyMaxRetry = 5
 };
 
-// 新产品只读取自己的目录和 kylinlist.db。旧 notes.db 不迁移、不读取也不删除。
+// 新产品只读取自己的目录和 kylinmemo.db。旧 notes.db 不迁移、不读取也不删除。
 inline QString dataDirPath()
 {
-    const QString overridePath = qEnvironmentVariable("KYLINLIST_DATA_DIR");
+    const QString overridePath = kl::envString("KYLINMEMO_DATA_DIR");
     if (!overridePath.isEmpty()) return QDir(overridePath).absolutePath();
 #ifdef Q_OS_WIN
     return QStandardPaths::writableLocation(QStandardPaths::AppLocalDataLocation);
 #else
-    return QDir::homePath() + QStringLiteral("/.local/share/kylinlist");
+    return QDir::homePath() + QStringLiteral("/.local/share/kylinmemo");
 #endif
 }
 
@@ -75,12 +76,18 @@ inline QString ensureDataDir()
     return path.isEmpty() || (!QDir(path).exists() && !QDir(path).mkpath(QStringLiteral(".")))
         ? QString() : path;
 }
-inline QString databasePath() { return dataDirPath() + QStringLiteral("/kylinlist.db"); }
-inline QString lockFilePath() { return dataDirPath() + QStringLiteral("/.kylinlist.lock"); }
+inline QString databasePath() { return dataDirPath() + QStringLiteral("/kylinmemo.db"); }
+inline QString lockFilePath() { return dataDirPath() + QStringLiteral("/.kylinmemo.lock"); }
 
 inline QString newUuid()
 {
+#if QT_VERSION >= QT_VERSION_CHECK(5, 11, 0)
     return QUuid::createUuid().toString(QUuid::WithoutBraces).toLower();
+#else
+    const QString text = QUuid::createUuid().toString();
+    return (text.startsWith(QLatin1Char('{')) && text.endsWith(QLatin1Char('}')))
+        ? text.mid(1, text.size() - 2).toLower() : text.toLower();
+#endif
 }
 
 inline bool isUuid(const QString &id)
@@ -120,7 +127,14 @@ inline QDateTime fromAppTime(const QDateTime &value)
     if (!value.isValid()) return QDateTime();
     return QDateTime(value.date(), value.time(), appTimeZone()).toUTC();
 }
-inline QString nowStamp() { return utcNow().toString(Qt::ISODateWithMs); }
+inline QString nowStamp()
+{
+#if QT_VERSION >= QT_VERSION_CHECK(5, 8, 0)
+    return utcNow().toString(Qt::ISODateWithMs);
+#else
+    return utcNow().toString(QStringLiteral("yyyy-MM-dd'T'HH:mm:ss.zzz'Z'"));
+#endif
+}
 
 inline QString encodeGeometry(const QRect &rect)
 {
@@ -139,4 +153,4 @@ inline QRect decodeGeometry(const QString &text)
 
 } // namespace kl
 
-#endif // KYLINLIST_COMMON_H
+#endif // KYLINMEMO_COMMON_H

@@ -1,8 +1,8 @@
 // Generated from web/src/holidays.ts by web/scripts/generate-holiday-cpp.mjs.
 // Do not edit by hand; run the generator and its --check test after changing notices.
 
-#ifndef KYLINLIST_CHINESE_HOLIDAYS_GENERATED_H
-#define KYLINLIST_CHINESE_HOLIDAYS_GENERATED_H
+#ifndef KYLINMEMO_CHINESE_HOLIDAYS_GENERATED_H
+#define KYLINMEMO_CHINESE_HOLIDAYS_GENERATED_H
 
 #include <QDate>
 
@@ -94,4 +94,4 @@ inline HolidayCoverage chineseHolidayCoverage(const QDate &date)
 
 }  // namespace kl
 
-#endif  // KYLINLIST_CHINESE_HOLIDAYS_GENERATED_H
+#endif  // KYLINMEMO_CHINESE_HOLIDAYS_GENERATED_H

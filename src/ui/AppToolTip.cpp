@@ -1,3 +1,4 @@
+#include "UiCompat.h"
 #include "AppToolTip.h"
 
 #include <QAbstractItemView>
@@ -92,7 +93,7 @@ private:
 };
 
 bool textFits(const QString& text, const QFontMetrics& metrics, int width) {
-    return width <= 0 || metrics.horizontalAdvance(text) <= width;
+    return width <= 0 || kl::textWidth(metrics, text) <= width;
 }
 
 // 可见且完整的同名文字不再弹一次；图标按钮和被省略的文字仍然保留提示。
@@ -154,7 +155,7 @@ public:
             position = QPoint(anchor.center().x() - size.width() / 2,
                               anchor.top() - size.height() - 6);
         }
-        QScreen* screen = QGuiApplication::screenAt(globalPos);
+        QScreen* screen = kl::screenAt(globalPos);
         if (!screen) screen = QGuiApplication::primaryScreen();
         if (screen) {
             const QRect area = screen->availableGeometry();

@@ -1,3 +1,4 @@
+#include "QtCompat.h"
 #include "DesktopBranding.h"
 
 #include <QByteArray>
@@ -21,15 +22,15 @@ namespace {
 // 视为未定制，不改写 desktop 的 Name 键（避免生成无意义的覆盖）。
 // 输出根与源 desktop 的默认值；测试用环境变量整体重定向到临时目录。
 const QString kDefaultRoot = QStringLiteral("/usr/local");
-const QString kDefaultSourceDesktop = QStringLiteral("/usr/share/applications/KylinList.desktop");
-const QString kDesktopFileName = QStringLiteral("KylinList.desktop");
+const QString kDefaultSourceDesktop = QStringLiteral("/usr/share/applications/KylinMemo.desktop");
+const QString kDesktopFileName = QStringLiteral("KylinMemo.desktop");
 const QString kApplicationsSubdir = QStringLiteral("share/applications");
-const QString kBrandingSubdir = QStringLiteral("share/kylinlist/branding");
+const QString kBrandingSubdir = QStringLiteral("share/kylinmemo/branding");
 // 自定义图标的固定文件名前缀，扩展名跟随源 logo；本模块只清理
 // “active.*” 命名的文件，绝不碰目录里的其他内容。
 const QString kActiveIconPrefix = QStringLiteral("active.");
 const QString kDesktopGroup = QStringLiteral("[Desktop Entry]");
-const QString kManagedKey = QStringLiteral("X-KylinList-Managed-Branding");
+const QString kManagedKey = QStringLiteral("X-KylinMemo-Managed-Branding");
 const QString kNameKey = QStringLiteral("Name");
 const QString kNameZhCnKey = QStringLiteral("Name[zh_CN]");
 const QString kIconKey = QStringLiteral("Icon");
@@ -37,8 +38,8 @@ const QString kIconKey = QStringLiteral("Icon");
 struct Paths {
     QString root;           // 输出根（默认 /usr/local）
     QString sourceDesktop;  // 安装包默认入口（默认 /usr/share/applications/...）
-    QString targetDesktop;  // <root>/share/applications/KylinList.desktop
-    QString brandingDir;    // <root>/share/kylinlist/branding
+    QString targetDesktop;  // <root>/share/applications/KylinMemo.desktop
+    QString brandingDir;    // <root>/share/kylinmemo/branding
 };
 
 struct LogoMaterial {
@@ -50,7 +51,7 @@ struct LogoMaterial {
 bool fail(QString *error, const QString &message)
 {
     if (error) *error = message;
-    qWarning() << "[kylinlist] DesktopBranding:" << message;
+    qWarning() << "[kylinmemo] DesktopBranding:" << message;
     return false;
 }
 
@@ -70,9 +71,9 @@ bool isGroupHeader(const QString &trimmed)
 Paths resolvePaths()
 {
     Paths paths;
-    const QString rootOverride = qEnvironmentVariable("KYLINLIST_DESKTOP_BRANDING_ROOT").trimmed();
+    const QString rootOverride = kl::envString("KYLINMEMO_DESKTOP_BRANDING_ROOT").trimmed();
     paths.root = rootOverride.isEmpty() ? kDefaultRoot : QDir(rootOverride).absolutePath();
-    const QString sourceOverride = qEnvironmentVariable("KYLINLIST_DESKTOP_ENTRY_SOURCE").trimmed();
+    const QString sourceOverride = kl::envString("KYLINMEMO_DESKTOP_ENTRY_SOURCE").trimmed();
     paths.sourceDesktop = sourceOverride.isEmpty()
         ? kDefaultSourceDesktop : QDir(sourceOverride).absolutePath();
     paths.targetDesktop = QDir(QDir(paths.root).filePath(kApplicationsSubdir)).filePath(kDesktopFileName);
@@ -266,14 +267,14 @@ bool installActiveIcon(const Paths &paths, const LogoMaterial &logo, QString *er
     return true;
 }
 
-// 尽力移除本模块自建的空目录（<root>/share/kylinlist 与其下的 branding）；
+// 尽力移除本模块自建的空目录（<root>/share/kylinmemo 与其下的 branding）；
 // 目录非空或移除失败都静默忽略，绝不递归删除。
 void removeEmptyBrandingDirs(const Paths &paths)
 {
-    const QString kylinlistDir = QFileInfo(paths.brandingDir).absolutePath();  // share/kylinlist
-    const QString shareDir = QFileInfo(kylinlistDir).absolutePath();          // share
-    QDir(kylinlistDir).rmdir(QStringLiteral("branding"));
-    QDir(shareDir).rmdir(QFileInfo(kylinlistDir).fileName());
+    const QString kylinmemoDir = QFileInfo(paths.brandingDir).absolutePath();  // share/kylinmemo
+    const QString shareDir = QFileInfo(kylinmemoDir).absolutePath();          // share
+    QDir(kylinmemoDir).rmdir(QStringLiteral("branding"));
+    QDir(shareDir).rmdir(QFileInfo(kylinmemoDir).fileName());
 }
 
 // 无有效自定义时的回退：删除自己管理的 desktop 与 active 图标。

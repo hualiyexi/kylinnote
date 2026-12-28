@@ -1,3 +1,4 @@
+#include "UiCompat.h"
 #include "TaskListView.h"
 
 #include <QDragEnterEvent>
@@ -29,7 +30,7 @@ TaskListView::TaskListView(QWidget* parent) : QListView(parent)
 
 QString TaskListView::mimeType()
 {
-    return QStringLiteral("application/x-kylinlist-entity-id");
+    return QStringLiteral("application/x-kylinmemo-entity-id");
 }
 
 void TaskListView::startDrag(Qt::DropActions supportedActions)
@@ -41,14 +42,17 @@ void TaskListView::startDrag(Qt::DropActions supportedActions)
         ? taskModel->mimeData(QModelIndexList{source}) : nullptr;
     if (delegate && source.isValid() && mime) {
         const QRect row = visualRect(source);
-        const qreal dpr = devicePixelRatioF();
+        const qreal dpr = kl::devicePixelRatioF(this);
         QPixmap preview(qMax(1, qRound(row.width() * dpr)),
                         qMax(1, qRound(row.height() * dpr)));
         preview.setDevicePixelRatio(dpr);
         preview.fill(Qt::transparent);
         QStyleOptionViewItem option = viewOptions();
         option.index = source;
-        option.state.setFlag(QStyle::State_Selected, selectionModel()->isSelected(source));
+        if (selectionModel()->isSelected(source))
+            option.state |= QStyle::State_Selected;
+        else
+            option.state &= ~QStyle::State_Selected;
         option.rect = QRect(QPoint(0, 0), row.size());
         QPainter painter(&preview);
         painter.scale(dpr, dpr);

@@ -205,12 +205,12 @@ private slots:
         Database::instance().close();
         m_directory.reset(new QTemporaryDir);
         QVERIFY(m_directory->isValid());
-        qputenv("KYLINLIST_DATA_DIR", m_directory->path().toUtf8());
+        qputenv("KYLINMEMO_DATA_DIR", m_directory->path().toUtf8());
     }
     void cleanup()
     {
         Database::instance().close();
-        qunsetenv("KYLINLIST_DATA_DIR");
+        qunsetenv("KYLINMEMO_DATA_DIR");
         m_directory.reset();
     }
 
@@ -240,7 +240,7 @@ private:
     {
         QString error;
         const bool ok = Database::instance().openAt(
-            m_directory->filePath(QStringLiteral("kylinlist.db")), &error);
+            QDir(m_directory->path()).filePath(QStringLiteral("kylinmemo.db")), &error);
         if (!ok) qWarning() << error;
         return ok;
     }

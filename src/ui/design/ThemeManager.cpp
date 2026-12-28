@@ -1,3 +1,4 @@
+#include "UiCompat.h"
 #include "ThemeManager.h"
 #include <QApplication>
 #include <QPalette>
@@ -19,7 +20,7 @@ ThemeManager& ThemeManager::instance() {
 
 ThemeManager::ThemeManager() {
     QSettings settings(QSettings::IniFormat, QSettings::UserScope,
-                       QStringLiteral("kylinlist"), QStringLiteral("kylinlist"));
+                       QStringLiteral("kylinmemo"), QStringLiteral("kylinmemo"));
     QString stored = settings.value(QLatin1String(kSettingsKey)).toString();
     if (!settings.contains(QLatin1String(kSettingsKey))) {
         // 兼容早期 NativeFormat 主题偏好；后续写入统一走可隔离的 INI。
@@ -67,7 +68,7 @@ void ThemeManager::applyBootstrap(QApplication& app) {
     palette.setColor(QPalette::ToolTipBase, ds::color(ds::ColorToken::TooltipBg, theme));
     palette.setColor(QPalette::ToolTipText, ds::color(ds::ColorToken::TooltipText, theme));
     palette.setColor(QPalette::Link, ds::color(ds::ColorToken::Primary, theme));
-    palette.setColor(QPalette::PlaceholderText, ds::color(ds::ColorToken::TextTertiary, theme));
+    kl::setPlaceholderTextColor(palette, ds::color(ds::ColorToken::TextTertiary, theme));
     palette.setColor(QPalette::Disabled, QPalette::Text, ds::color(ds::ColorToken::MenuDisabled, theme));
     palette.setColor(QPalette::Disabled, QPalette::ButtonText, ds::color(ds::ColorToken::MenuDisabled, theme));
     app.setPalette(palette);
@@ -79,7 +80,7 @@ void ThemeManager::setPreference(Preference pref) {
     m_preference = pref;
     m_resolved = resolve(pref);
     QSettings settings(QSettings::IniFormat, QSettings::UserScope,
-                       QStringLiteral("kylinlist"), QStringLiteral("kylinlist"));
+                       QStringLiteral("kylinmemo"), QStringLiteral("kylinmemo"));
     const QString stored = pref == Preference::Light ? QStringLiteral("light")
         : pref == Preference::Dark ? QStringLiteral("dark") : QStringLiteral("system");
     settings.setValue(QLatin1String(kSettingsKey), stored);

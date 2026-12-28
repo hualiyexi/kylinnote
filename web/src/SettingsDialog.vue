@@ -54,9 +54,25 @@ defineExpose({ open })
         <div class="avatar-setting-actions">
           <input ref="imageInput" type="file" accept="image/png,image/jpeg,image/webp" hidden @change="selectedAvatar">
           <button ref="chooseAvatar" type="button" class="plain" :disabled="store.avatarBusy || store.expired" @click="imageInput?.click()">更换头像</button>
-          <button type="button" class="text-action" :disabled="!store.customAvatar || store.avatarBusy || store.expired" @click="store.changeAvatar(null)">恢复默认</button>
+          <button type="button" class="text-action" :disabled="!store.canResetAvatar || store.avatarBusy || store.expired" @click="store.changeAvatar(null)">恢复默认</button>
           <small>仅保存在本机，最大 4 MiB。</small>
         </div>
+      </div>
+      <div class="avatar-choices" role="group" aria-label="头像选项">
+        <button v-if="store.customAvatar" type="button" class="avatar-choice" data-choice="custom"
+                :class="{ selected: store.avatarIsCustom }" :aria-pressed="store.avatarIsCustom"
+                :disabled="store.avatarBusy || store.expired" aria-label="使用已上传头像"
+                @click="store.changeAvatarChoice('custom')">
+          <span class="avatar-choice-swatch custom-swatch"><img :src="store.customAvatar" alt="" draggable="false"></span>
+          <span class="avatar-choice-label">已上传</span>
+        </button>
+        <button v-for="variant in store.avatarVariants" :key="variant.id" type="button" class="avatar-choice"
+                :data-choice="variant.id" :class="{ selected: store.avatarChoice === variant.id }"
+                :aria-pressed="store.avatarChoice === variant.id" :aria-label="`使用${variant.label}头像`"
+                :disabled="store.avatarBusy || store.expired" @click="store.changeAvatarChoice(variant.id)">
+          <span class="avatar-choice-swatch" :class="`swatch-${variant.tone}`"><img :src="variant.src" alt="" draggable="false"></span>
+          <span class="avatar-choice-label">{{ variant.label }}</span>
+        </button>
       </div>
       <p v-if="store.avatarError" class="error" role="alert">{{ store.avatarError }}</p>
     </section>

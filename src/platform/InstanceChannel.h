@@ -1,5 +1,5 @@
-#ifndef KYLINLIST_INSTANCECHANNEL_H
-#define KYLINLIST_INSTANCECHANNEL_H
+#ifndef KYLINMEMO_INSTANCECHANNEL_H
+#define KYLINMEMO_INSTANCECHANNEL_H
 
 #include <QObject>
 #include <QString>
@@ -32,7 +32,7 @@ public:
     explicit InstanceChannel(QObject *parent = nullptr);
     ~InstanceChannel() override;
 
-    // 每用户唯一通道名（kylinlist-<user>.ipc），避免多用户共用机器时互相打扰
+    // 每用户唯一通道名（kylinmemo-<user>.ipc），避免多用户共用机器时互相打扰
     static QString defaultServerName();
 
     // 成为主实例并开始监听。已有活实例在监听时返回 false；
@@ -68,4 +68,4 @@ private:
 
 } // namespace kl
 
-#endif // KYLINLIST_INSTANCECHANNEL_H
+#endif // KYLINMEMO_INSTANCECHANNEL_H

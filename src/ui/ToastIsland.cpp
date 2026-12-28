@@ -1,3 +1,4 @@
+#include <functional>
 #include "ToastIsland.h"
 
 #include <QHBoxLayout>

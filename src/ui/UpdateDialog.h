@@ -1,5 +1,5 @@
-#ifndef KYLINLIST_UPDATE_DIALOG_H
-#define KYLINLIST_UPDATE_DIALOG_H
+#ifndef KYLINMEMO_UPDATE_DIALOG_H
+#define KYLINMEMO_UPDATE_DIALOG_H
 
 #include <QDialog>
 #include <QPointer>
@@ -17,7 +17,7 @@ class UpdateService;
 }
 
 // 软件更新对话框：跟随 UpdateService 的状态显示检查、下载与安装入口。
-// 只负责展示与用户确认；保存、备份与安装交接由 KylinListApp 协调。
+// 只负责展示与用户确认；保存、备份与安装交接由 KylinMemoApp 协调。
 class UpdateDialog : public QDialog {
     Q_OBJECT
 public:
@@ -70,4 +70,4 @@ private:
 
 } // namespace kl
 
-#endif // KYLINLIST_UPDATE_DIALOG_H
+#endif // KYLINMEMO_UPDATE_DIALOG_H

@@ -141,7 +141,7 @@ const char *const kSchema[] = {
 };
 }
 
-const char *Database::kConnectionName = "kylinlist_main";
+const char *Database::kConnectionName = "kylinmemo_main";
 Database::Database() = default;
 Database &Database::instance() { static Database database; return database; }
 bool Database::fail(const QString &message, QString *error)
@@ -177,7 +177,7 @@ bool Database::openAt(const QString &path, QString *error)
                 if (version == 0 && application == 0 && objects == 0) {
                     if (!applyPragmas(&failure) || !initializeSchema(&failure)) {}
                 } else if (application != applicationId()) {
-                    failure = QStringLiteral("不是受支持的 KylinList 数据库；application_id 不匹配，拒绝迁移或改写旧数据");
+                    failure = QStringLiteral("不是受支持的 KylinMemo 数据库；application_id 不匹配，拒绝迁移或改写旧数据");
                 } else if (version == 5) {
                     if (!applyPragmas(&failure) || !migrateFromV5(&failure) || !migrateFromV7(&failure)
                         || !migrateFromV8(&failure) || !migrateFromV9(&failure)) {}
@@ -196,7 +196,7 @@ bool Database::openAt(const QString &path, QString *error)
                 } else if (version == 10) {
                     failure = QStringLiteral("检测到旧 build/1.0.x 的 schema 10（v10）数据库，不属于主线 v9→v11；拒绝自动迁移或改写，请单独核查映射");
                 } else {
-                    failure = QStringLiteral("不是受支持的 KylinList 数据库；仅接受 v11（v5/v6/v7/v8/v9 可自动升级），拒绝改写旧数据");
+                    failure = QStringLiteral("不是受支持的 KylinMemo 数据库；仅接受 v11（v5/v6/v7/v8/v9 可自动升级），拒绝改写旧数据");
                 }
             }
         }

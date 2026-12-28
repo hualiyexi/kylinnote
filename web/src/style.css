@@ -150,6 +150,19 @@ dialog .error { margin-top: 10px; font-size: 13px; }
 .avatar-setting-actions { min-width: 0; margin-left: 12px; }
 .avatar-setting-actions .text-action { margin-left: 6px; }
 .avatar-setting-actions small { display: block; margin-top: 4px; }
+.avatar-choices { display: flex; align-items: flex-start; margin-top: 14px; }
+.avatar-choice { display: flex; flex-direction: column; align-items: center; width: 56px; flex: none; padding: 0; color: var(--muted); font-size: 12px; line-height: 18px; text-align: center; }
+.avatar-choice + .avatar-choice { margin-left: 8px; }
+.avatar-choice-swatch { display: flex; align-items: center; justify-content: center; width: 38px; height: 38px; border: 1px solid rgba(0, 0, 0, .12); border-radius: 10px; }
+.avatar-choice-swatch img { display: block; width: 28px; height: 28px; object-fit: contain; }
+.avatar-choice-swatch.swatch-light { background: #e9ecf0; }
+.avatar-choice-swatch.swatch-dark { background: #34373c; border-color: rgba(255, 255, 255, .18); }
+.avatar-choice-swatch.custom-swatch { background: var(--quick); }
+.avatar-choice-swatch.custom-swatch img { width: 100%; height: 100%; border-radius: 9px; object-fit: cover; }
+.avatar-choice:hover:not(:disabled) .avatar-choice-swatch { border-color: var(--muted); }
+.avatar-choice.selected { color: var(--text); font-weight: 600; }
+.avatar-choice.selected .avatar-choice-swatch { box-shadow: 0 0 0 2px var(--surface), 0 0 0 4px var(--accent); }
+.avatar-choice-label { margin-top: 4px; white-space: nowrap; }
 .settings-note { display: block; margin-top: 12px; }
 .child-input { display: flex; align-items: center; margin-top: 8px; }
 .child-input button { margin-left: 8px; }

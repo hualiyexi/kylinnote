@@ -1,4 +1,5 @@
 #include "Settings.h"
+#include "ProfileAvatarStore.h"
 #include <QJsonDocument>
 #include <QJsonObject>
 namespace kl {
@@ -16,8 +17,8 @@ bool isSmartListKey(const QString& key) {
 Settings::Settings()
     : m_store(QSettings::IniFormat,
               QSettings::UserScope,
-              QStringLiteral("kylinlist"),
-              QStringLiteral("kylinlist")) {
+              QStringLiteral("kylinmemo"),
+              QStringLiteral("kylinmemo")) {
 }
 Settings& Settings::instance() {
     static Settings settings;
@@ -128,6 +129,15 @@ int Settings::calendarWeeks() const {
 void Settings::setCalendarWeeks(int weeks) {
     if (weeks < 4 || weeks > 6) return;
     m_store.setValue(QStringLiteral("calendarWeeks"), weeks);
+}
+QString Settings::avatarChoice() const {
+    const QString choice = m_store.value(QStringLiteral("profile/avatarChoice"), profileavatar::defaultChoice()).toString();
+    return profileavatar::isValidChoice(choice) ? choice : profileavatar::defaultChoice();
+}
+bool Settings::setAvatarChoice(const QString& choice) {
+    if (!profileavatar::isValidChoice(choice)) return false;
+    m_store.setValue(QStringLiteral("profile/avatarChoice"), choice);
+    return true;
 }
 QJsonObject Settings::viewPreferences() const {
     return QJsonDocument::fromJson(m_store.value(QStringLiteral("web/views")).toByteArray()).object();

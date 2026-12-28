@@ -1,10 +1,11 @@
-#ifndef KYLINLIST_UPDATE_JOB_H
-#define KYLINLIST_UPDATE_JOB_H
+#ifndef KYLINMEMO_UPDATE_JOB_H
+#define KYLINMEMO_UPDATE_JOB_H
 
 // 独立安装助手与应用之间共享的纯 QtCore 数据与校验工具（全部 inline，避免静态库链接耦合）。
 // 安全原则：助手只执行本头文件固定拼接出的程序与参数，绝不使用 JSON 中任意命令行/额外参数；
 // 安装包必须位于 <dataDir>/updates/cache 直接子文件，且重新通过 size/SHA-256/类型魔数校验。
 
+#include "QtCompat.h"
 #include <QByteArray>
 #include <QCryptographicHash>
 #include <QDateTime>
@@ -28,7 +29,7 @@ namespace kl {
 namespace updates {
 
 enum class PackageKind {
-    Deb,            // Linux system-qt / bundled-qt（.deb）
+    Deb,            // Linux system-qt（.deb）
     UserBundleTar,  // Linux user-bundle（.tar.gz）
     WindowsSetup,   // Windows setup（Inno Setup .exe）
     WindowsZip      // Windows portable（.zip）
@@ -38,7 +39,7 @@ inline bool packageKindForVariant(const QString &platform, const QString &varian
 {
     PackageKind kind;
     if (platform == QStringLiteral("linux")) {
-        if (variant == QStringLiteral("system-qt") || variant == QStringLiteral("bundled-qt"))
+        if (variant == QStringLiteral("system-qt"))
             kind = PackageKind::Deb;
         else if (variant == QStringLiteral("user-bundle"))
             kind = PackageKind::UserBundleTar;
@@ -217,7 +218,7 @@ inline bool verifyPackageFile(const QString &filePath, qint64 expectedSize,
 }
 
 // 解包前的 tar 成员名纯文本预检：拒绝绝对路径、反斜杠、控制字符、. / .. 片段、重复条目；
-// 顶层目录必须精确为 kylinlist_<version>_<arch>_user-bundle，并包含关键文件。
+// 顶层目录必须精确为 kylinmemo_<version>_<arch>_user-bundle，并包含关键文件。
 // 解出后还会用 payload.sh 的 regular_tree/check_payload 拦截符号链接、硬链接、特殊权限与哈希差异。
 inline bool validateUserBundleTarListing(const QByteArray &listingBytes,
                                          const QString &version, const QString &arch,
@@ -234,7 +235,7 @@ inline bool validateUserBundleTarListing(const QByteArray &listingBytes,
     const QString text = QString::fromUtf8(listingBytes);
     if (text.toUtf8() != listingBytes)
         return fail(QStringLiteral("安装包目录清单不是有效 UTF-8"));
-    const QString topDir = QStringLiteral("kylinlist_%1_%2_user-bundle").arg(version, arch);
+    const QString topDir = QStringLiteral("kylinmemo_%1_%2_user-bundle").arg(version, arch);
     QList<QByteArray> rawLines = listingBytes.split('\n');
     if (!rawLines.isEmpty() && rawLines.last().isEmpty()) rawLines.removeLast();
     if (rawLines.isEmpty()) return fail(QStringLiteral("安装包内没有任何文件"));
@@ -250,7 +251,8 @@ inline bool validateUserBundleTarListing(const QByteArray &listingBytes,
         }
         if (entry.contains(QLatin1Char('\\')) || entry.startsWith(QLatin1Char('/')))
             return fail(QStringLiteral("安装包内存在绝对路径或反斜杠路径"));
-        const QString clean = entry.endsWith(QLatin1Char('/')) ? entry.chopped(1) : entry;
+        const QString clean = entry.endsWith(QLatin1Char('/'))
+            ? entry.left(entry.size() - 1) : entry;
         if (clean != topDir && !clean.startsWith(topDir + QLatin1Char('/')))
             return fail(QStringLiteral("安装包顶层目录不是预期的 %1").arg(topDir));
         const QStringList segments = clean.split(QLatin1Char('/'));
@@ -263,15 +265,14 @@ inline bool validateUserBundleTarListing(const QByteArray &listingBytes,
         seen.insert(clean);
     }
     static const char *required[] = {
-        "bin/kylinlist",
-        "lib/kylinlist/kylinlist",
-        "lib/kylinlist/kylinlist-updater",
-        "bin/kylinlist-setup.sh",
+        "bin/kylinmemo",
+        "lib/kylinmemo/kylinmemo",
+        "lib/kylinmemo/kylinmemo-updater",
+        "bin/kylinmemo-setup.sh",
         "bin/payload.sh",
-        "qt.conf",
-        ".kylinlist-files",
-        "share/kylinlist/install-info.json",
-        "share/kylinlist/web/index.html"
+        ".kylinmemo-files",
+        "share/kylinmemo/install-info.json",
+        "share/kylinmemo/web/index.html"
     };
     for (const char *rel : required) {
         if (!seen.contains(topDir + QLatin1Char('/') + QString::fromLatin1(rel)))
@@ -290,12 +291,12 @@ inline QProcessEnvironment cleanUpdaterProcessEnvironment(const QProcessEnvironm
         "LD_LIBRARY_PATH", "LD_PRELOAD", "LD_AUDIT",
         "QT_PLUGIN_PATH", "QT_QPA_PLATFORM_PLUGIN_PATH", "QT_QPA_PLATFORM",
         "QML2_IMPORT_PATH", "TAR_OPTIONS", "GZIP", "BASH_ENV", "ENV", "CDPATH",
-        "KYLINLIST_UPDATE_FAKE_INSTALLER", "KYLINLIST_UPDATE_HELPER_PATH"
+        "KYLINMEMO_UPDATE_FAKE_INSTALLER", "KYLINMEMO_UPDATE_HELPER_PATH"
     };
     for (const char *key : removeKeys) env.remove(QString::fromLatin1(key));
     if (stripDataDir) {
-        env.remove(QStringLiteral("KYLINLIST_DATA_DIR"));
-        env.remove(QStringLiteral("KYLINLIST_UPDATE_INSTALL_INFO_PATH"));
+        env.remove(QStringLiteral("KYLINMEMO_DATA_DIR"));
+        env.remove(QStringLiteral("KYLINMEMO_UPDATE_INSTALL_INFO_PATH"));
     }
     QString path = env.value(QStringLiteral("PATH"));
     if (!path.contains(QStringLiteral("/usr/bin")))
@@ -309,7 +310,7 @@ inline QProcessEnvironment cleanUpdaterProcessEnvironment(const QProcessEnvironm
 inline QString systemTarPath()
 {
 #ifdef Q_OS_WIN
-    const QString systemRoot = qEnvironmentVariable("SystemRoot");
+    const QString systemRoot = kl::envString("SystemRoot");
     if (!systemRoot.isEmpty()) {
         const QString candidate = systemRoot + QStringLiteral("/System32/tar.exe");
         if (QFileInfo(candidate).isFile()) return candidate;
@@ -380,8 +381,8 @@ inline bool checkUserBundleTarArchive(const QString &archivePath, const QString 
 
 // 独立助手任务：只包含结构化字段，助手据此固定拼装程序与参数。
 // installDir 含义：
-//   kind=user-bundle（Linux）: 用户安装根目录，如 /home/u/.local/opt/kylinlist（含 current/ 与 versions/）
-//   kind=setup（Windows）: Inno Setup 目标目录 {app}（含 kylinlist.exe 与 install-info.json）
+//   kind=user-bundle（Linux）: 用户安装根目录，如 /home/u/.local/opt/kylinmemo（含 current/ 与 versions/）
+//   kind=setup（Windows）: Inno Setup 目标目录 {app}（含 kylinmemo.exe 与 install-info.json）
 struct UpdateJob {
     int schemaVersion = 1;
     QString jobId;
@@ -698,4 +699,4 @@ inline void removeUpdateJobFiles(const UpdateJob &job)
 } // namespace updates
 } // namespace kl
 
-#endif // KYLINLIST_UPDATE_JOB_H
+#endif // KYLINMEMO_UPDATE_JOB_H

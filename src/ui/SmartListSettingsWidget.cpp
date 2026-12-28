@@ -78,7 +78,7 @@ QFrame* SmartListSettingsWidget::buildSection(const QVector<Entry>& entries) {
         layout->addWidget(row);
         const QString key = entry.key;
         QComboBox* combo = entry.combo;
-        connect(combo, QOverload<int>::of(&QComboBox::currentIndexChanged),
+        connect(combo, static_cast<void (QComboBox::*)(int)>(&QComboBox::currentIndexChanged),
                 this, [this, key, combo](int index) {
             const auto value = static_cast<Settings::SmartListVisibility>(
                 combo->itemData(index).toInt());

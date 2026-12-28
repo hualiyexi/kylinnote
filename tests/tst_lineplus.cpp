@@ -1,3 +1,4 @@
+#include "QtCompat.h"
 #include <cstdio>
 #include <memory>
 #include <QAction>
@@ -120,7 +121,7 @@ private slots:
     void init() {
         m_dir.reset(new QTemporaryDir);
         QVERIFY(m_dir->isValid());
-        qputenv("KYLINLIST_DATA_DIR", m_dir->path().toUtf8());
+        qputenv("KYLINMEMO_DATA_DIR", m_dir->path().toUtf8());
         QSettings::setPath(QSettings::IniFormat, QSettings::UserScope,
                            m_dir->path() + QStringLiteral("/settings"));
         ThemeManager::instance().setPreference(ThemeManager::Preference::Light);
@@ -939,7 +940,7 @@ private slots:
 #endif
 
     void lightAndDarkThemePopupVisualProbe() {
-        const QString outDir = qEnvironmentVariable("LINEPLUS_SHOT_DIR");
+        const QString outDir = kl::envString("LINEPLUS_SHOT_DIR");
         if (outDir.isEmpty()) return;
         QDir().mkpath(outDir);
 

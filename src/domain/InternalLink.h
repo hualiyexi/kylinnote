@@ -1,5 +1,5 @@
-#ifndef KYLINLIST_INTERNALLINK_H
-#define KYLINLIST_INTERNALLINK_H
+#ifndef KYLINMEMO_INTERNALLINK_H
+#define KYLINMEMO_INTERNALLINK_H
 
 #include <QString>
 #include <QStringList>
@@ -12,4 +12,4 @@ QStringList internalTargets(const QString &body);
 
 } // namespace kl
 
-#endif // KYLINLIST_INTERNALLINK_H
+#endif // KYLINMEMO_INTERNALLINK_H

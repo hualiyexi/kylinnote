@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 # -*- coding: utf-8 -*-
-"""KylinList 轻量可信内网统计服务（仅 Python 3.12 标准库）。
+"""KylinMemo 轻量可信内网统计服务（仅 Python 3.12 标准库）。
 
 职责：
 - 接收客户端 POST /api/v1/stats/usage 的用量快照（按真实 IP 保存最新一份，不累加）；
@@ -35,7 +35,7 @@ from datetime import datetime, timezone
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from urllib.parse import urlsplit
 
-LOG = logging.getLogger("kylinlist-stats")
+LOG = logging.getLogger("kylinmemo-stats")
 
 SCHEMA_VERSION = 1
 MAX_BODY_BYTES = 8 * 1024
@@ -430,7 +430,7 @@ ROUTES = {
 
 class StatsRequestHandler(BaseHTTPRequestHandler):
     app = None  # 由 serve() / 测试注入 StatsApp 实例
-    server_version = "KylinListStats/1"
+    server_version = "KylinMemoStats/1"
     protocol_version = "HTTP/1.1"
     timeout = 30
 
@@ -575,7 +575,7 @@ def serve(db_path, logs_dir, host, port):
     app = StatsApp(db_path, logs_dir)
     handler = type("BoundStatsRequestHandler", (StatsRequestHandler,), {"app": app})
     server = ThreadingHTTPServer((host, port), handler)
-    LOG.info("kylinlist stats listening on %s:%d (db=%s, logs=%s)",
+    LOG.info("kylinmemo stats listening on %s:%d (db=%s, logs=%s)",
              host, port, db_path, logs_dir)
     try:
         server.serve_forever()

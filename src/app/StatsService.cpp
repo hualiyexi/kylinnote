@@ -233,7 +233,7 @@ void StatsService::reportNow()
     setState(State::Reporting);
     QNetworkRequest request(m_base.resolved(QUrl(QStringLiteral("api/v1/stats/usage"))));
     request.setHeader(QNetworkRequest::ContentTypeHeader, QStringLiteral("application/json"));
-    request.setRawHeader("User-Agent", "KylinList-Stats");
+    request.setRawHeader("User-Agent", "KylinMemo-Stats");
     QNetworkReply *reply = m_nam->post(request, body);
     m_reportReply = reply;
     const QPointer<QNetworkReply> guard(reply);
@@ -284,7 +284,7 @@ void StatsService::fetchSummary()
         return;
     }
     QNetworkRequest request(m_base.resolved(QUrl(QStringLiteral("api/v1/stats/summary"))));
-    request.setRawHeader("User-Agent", "KylinList-Stats");
+    request.setRawHeader("User-Agent", "KylinMemo-Stats");
     QNetworkReply *reply = m_nam->get(request);
     m_summaryReply = reply;
     const QPointer<QNetworkReply> guard(reply);

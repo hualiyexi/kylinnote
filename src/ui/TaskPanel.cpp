@@ -1,3 +1,4 @@
+#include "UiCompat.h"
 #include "TaskPanel.h"
 #include <QAction>
 #include <QApplication>
@@ -141,7 +142,7 @@ TaskPanel::TaskPanel(TaskStore* store, QWidget* parent) : QMainWindow(parent), m
     for (const Entity& entity : m_store->entities()) m_taskStates.insert(entity.id, entity.status);
     connect(m_detail, &TaskDetailWidget::internalLinkRequested, this, &TaskPanel::showTask);
     rebuildNavigation();
-    QSettings settings(QSettings::IniFormat, QSettings::UserScope, QStringLiteral("kylinlist"), QStringLiteral("panel"));
+    QSettings settings(QSettings::IniFormat, QSettings::UserScope, QStringLiteral("kylinmemo"), QStringLiteral("panel"));
     restoreGeometry(settings.value(QStringLiteral("geometry")).toByteArray());
     m_sidebarWidth = qBound(180, settings.value(QStringLiteral("sidebarWidth"), AppStyle::metric(AppStyle::Metric::SidebarWidth)).toInt(), 360);
     m_detailWidth = qBound(300, settings.value(QStringLiteral("detailWidth"), 370).toInt(), 560);
@@ -701,7 +702,7 @@ void TaskPanel::buildUi() {
     connect(m_list, &QListView::customContextMenuRequested, this, &TaskPanel::showTaskMenu);
     connect(m_navigation, &QListWidget::customContextMenuRequested, this, &TaskPanel::organizationMenu);
     connect(m_search, &QLineEdit::textChanged, this, [this]() { applyFilter(); });
-    connect(m_renderer, QOverload<int>::of(&QComboBox::currentIndexChanged), this, [this]() { applyFilter(); });
+    connect(m_renderer, static_cast<void (QComboBox::*)(int)>(&QComboBox::currentIndexChanged), this, [this]() { applyFilter(); });
     connect(m_navigation, &QListWidget::currentRowChanged, this, [this](int row) {
         if (m_rebuilding || row < 0) return;
         if (!m_detail->flush()) { rebuildNavigation(); return; }
@@ -1820,7 +1821,7 @@ void TaskPanel::backupMenu() {
     connect(exportAction, &QAction::triggered, this, [this]() {
         if (!flush()) return;
         const QString path = QFileDialog::getSaveFileName(this, QStringLiteral("导出备份"),
-            QStringLiteral("KylinList-%1.klb").arg(toAppTime(appNow()).date().toString(Qt::ISODate)),
+            QStringLiteral("KylinMemo-%1.klb").arg(toAppTime(appNow()).date().toString(Qt::ISODate)),
             Branding::displayName() + QStringLiteral("备份（含附件） (*.klb)"));
         if (!path.isEmpty() && m_store->exportBackup(path))
             showNotice(QStringLiteral("备份已保存：") + path);
@@ -1961,8 +1962,8 @@ bool TaskPanel::nativeEvent(const QByteArray& eventType, void* message, long* re
             const int y = GET_Y_LPARAM(msg->lParam) - frame.top;
             const int w = frame.right - frame.left;
             const int h = frame.bottom - frame.top;
-            const int border = qRound(6 * devicePixelRatioF());
-            const int inset = qRound(21 * devicePixelRatioF());
+            const int border = qRound(6 * kl::devicePixelRatioF(this));
+            const int inset = qRound(21 * kl::devicePixelRatioF(this));
             // 透明外边距属于阴影；在可见边框及其外侧都提供缩放命中。
             const bool left = x < border || qAbs(x - inset) < border;
             const bool right = x >= w - border || qAbs(x - (w - inset)) < border;
@@ -1990,7 +1991,7 @@ bool TaskPanel::nativeEvent(const QByteArray& eventType, void* message, long* re
 
 void TaskPanel::closeEvent(QCloseEvent* event) {
     if (!flush()) { event->ignore(); return; }
-    QSettings settings(QSettings::IniFormat, QSettings::UserScope, QStringLiteral("kylinlist"), QStringLiteral("panel"));
+    QSettings settings(QSettings::IniFormat, QSettings::UserScope, QStringLiteral("kylinmemo"), QStringLiteral("panel"));
     settings.setValue(QStringLiteral("geometry"), saveGeometry());
     settings.setValue(QStringLiteral("sidebarWidth"), m_sidebarWidth);
     settings.setValue(QStringLiteral("detailWidth"), m_detailWidth);

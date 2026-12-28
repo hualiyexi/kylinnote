@@ -103,8 +103,8 @@ QByteArray jpegWithOrientation(int orientation, int width = 200, int height = 10
     tiff.append(tag, 8);
     tiff.append(char(orientation & 0xff));
     tiff.append(char((orientation >> 8) & 0xff));
-    tiff.append(2, '\0');
-    tiff.append(4, '\0'); // next IFD offset = 0
+    tiff.append(QByteArray(2, '\0'));
+    tiff.append(QByteArray(4, '\0')); // next IFD offset = 0
 
     const uchar prefix[4] = {0xFF, 0xE1, 0x00, 0x00};
     QByteArray app1(reinterpret_cast<const char *>(prefix), 4);
@@ -284,6 +284,7 @@ private slots:
     void trashAndRestore();
     void listsAndSubtasks();
     void settingsCommands();
+    void avatarChoiceSettingsValidation();
     void dropSortsAtomically();
     void treeDropManualApiAndSnapshotVersion();
     void treeDropLegacyFlatListGuardAndQtCompat();
@@ -305,6 +306,7 @@ private slots:
     void attachmentUploadValidation();
     void attachmentOpenCommand();
     void avatarDefaultAndLifecycle();
+    void avatarChoiceResetCallbackOnCustomAvatarChanges();
     void avatarFormatPolicyAndMimeSniffing();
     void avatarPixelAndByteLimits();
     void avatarExifOrientationBakedAndStripped();
@@ -327,7 +329,7 @@ private:
     }
     QString avatarFile() const
     {
-        return m_dir->filePath(QStringLiteral("profile/avatar.png"));
+        return QDir(m_dir->path()).filePath(QStringLiteral("profile/avatar.png"));
     }
     QJsonObject uploadAt(const QString &path, const QByteArray &body, const QByteArray &encodedFileName,
                          const QByteArray &revision)
@@ -347,7 +349,7 @@ private:
     }
     int attachmentFileCount() const
     {
-        return QDir(m_dir->filePath(QStringLiteral("attachments"))).entryList(QDir::Files).size();
+        return QDir(QDir(m_dir->path()).filePath(QStringLiteral("attachments"))).entryList(QDir::Files).size();
     }
     QJsonObject firstTask()
     {
@@ -360,7 +362,7 @@ private:
         m_store.reset();
         Database::instance().close();
         QString error;
-        QVERIFY2(Database::instance().openAt(m_dir->filePath(QStringLiteral("test.db")), &error), qPrintable(error));
+        QVERIFY2(Database::instance().openAt(QDir(m_dir->path()).filePath(QStringLiteral("test.db")), &error), qPrintable(error));
         m_store.reset(new TaskStore(Database::instance().connection()));
         QVERIFY2(m_store->load(&error), qPrintable(error));
         m_api.reset(new WebTaskApi(m_store.get()));
@@ -381,12 +383,12 @@ private:
 
 void WebTaskApiTests::init()
 {
-    m_previousDir = qgetenv("KYLINLIST_DATA_DIR");
+    m_previousDir = qgetenv("KYLINMEMO_DATA_DIR");
     m_dir.reset(new QTemporaryDir);
     QVERIFY(m_dir->isValid());
-    QVERIFY(qputenv("KYLINLIST_DATA_DIR", m_dir->path().toUtf8()));
+    QVERIFY(qputenv("KYLINMEMO_DATA_DIR", m_dir->path().toUtf8()));
     QString error;
-    QVERIFY2(Database::instance().openAt(m_dir->filePath(QStringLiteral("test.db")), &error), qPrintable(error));
+    QVERIFY2(Database::instance().openAt(QDir(m_dir->path()).filePath(QStringLiteral("test.db")), &error), qPrintable(error));
     m_store.reset(new TaskStore(Database::instance().connection()));
     QVERIFY2(m_store->load(&error), qPrintable(error));
     m_api.reset(new WebTaskApi(m_store.get()));
@@ -397,8 +399,8 @@ void WebTaskApiTests::cleanup()
     m_api.reset();
     m_store.reset();
     Database::instance().close();
-    if (m_previousDir.isNull()) qunsetenv("KYLINLIST_DATA_DIR");
-    else qputenv("KYLINLIST_DATA_DIR", m_previousDir);
+    if (m_previousDir.isNull()) qunsetenv("KYLINMEMO_DATA_DIR");
+    else qputenv("KYLINMEMO_DATA_DIR", m_previousDir);
     m_dir.reset();
 }
 
@@ -1051,6 +1053,44 @@ void WebTaskApiTests::settingsCommands()
     request("PUT", path + QStringLiteral("/autostart"), {{"autostart", false}});
     QCOMPARE(m_status, 404);
     QCOMPARE(calls, 4);
+}
+
+void WebTaskApiTests::avatarChoiceSettingsValidation()
+{
+    const QString path = QStringLiteral("/api/v1/settings");
+    QString persisted = QStringLiteral("custom");
+    int calls = 0;
+    m_api->setSettingsHandler([&](const QByteArray &method, const QJsonObject &body, int *status) -> QJsonObject {
+        ++calls;
+        if (method == "PUT" && body.contains("avatarChoice"))
+            persisted = body.value("avatarChoice").toString();
+        *status = 200;
+        return QJsonObject{{"settings", QJsonObject{
+            {"autostart", false}, {"autostartWritable", true}, {"showCompleted", false},
+            {"showDetails", false}, {"sidebarHidden", false}, {"calendarWeeks", 5},
+            {"avatarChoice", persisted}}}};
+    });
+    for (const auto &body : {QJsonObject{{"avatarChoice", 1}}, QJsonObject{{"avatarChoice", true}},
+                             QJsonObject{{"avatarChoice", ""}}, QJsonObject{{"avatarChoice", "red"}},
+                             QJsonObject{{"avatarChoice", "CUSTOM"}}, QJsonObject{{"avatarChoice", QJsonArray{"black"}}},
+                             QJsonObject{{"avatarChoice", "black"}, {"extra", 1}}}) {
+        request("PUT", path, body);
+        QCOMPARE(m_status, 400);
+    }
+    QCOMPARE(calls, 0);
+    QCOMPARE(persisted, QStringLiteral("custom"));
+    for (const QString &choice : {QStringLiteral("black"), QStringLiteral("white"),
+                                  QStringLiteral("cinnabar"), QStringLiteral("custom")}) {
+        const auto reply = request("PUT", path, {{"avatarChoice", choice}});
+        QCOMPARE(m_status, 200);
+        QCOMPARE(reply.value("settings").toObject().value("avatarChoice").toString(), choice);
+        QCOMPARE(persisted, choice);
+    }
+    QCOMPARE(calls, 4);
+    const auto initial = request("GET", path);
+    QCOMPARE(m_status, 200);
+    QCOMPARE(initial.value("settings").toObject().value("avatarChoice").toString(), QStringLiteral("custom"));
+    QCOMPARE(calls, 5);
 }
 
 void WebTaskApiTests::dropSortsAtomically()
@@ -2841,7 +2881,7 @@ void WebTaskApiTests::attachmentUploadAndSnapshot()
     QCOMPARE(secondAttachment.value("mime").toString(),
              QStringLiteral("application/vnd.ms-excel.sheet.macroenabled.12"));
     QCOMPARE(secondAttachment.value("sortOrder").toInt(), 1);
-    QVERIFY(QFile::exists(QDir(m_dir->filePath(QStringLiteral("attachments")))
+    QVERIFY(QFile::exists(QDir(QDir(m_dir->path()).filePath(QStringLiteral("attachments")))
         .filePath(secondAttachment.value("id").toString() + QStringLiteral(".xlsm"))));
     QCOMPARE(snapshotTask(id), secondTask);
 
@@ -2852,7 +2892,7 @@ void WebTaskApiTests::attachmentUploadAndSnapshot()
     QCOMPARE(zipTask.value("attachments").toArray().size(), 3);
     const QJsonObject zipAttachment = zipTask.value("attachments").toArray().at(2).toObject();
     QCOMPARE(zipAttachment.value("mime").toString(), QStringLiteral("application/zip"));
-    QVERIFY(QFile::exists(QDir(m_dir->filePath(QStringLiteral("attachments")))
+    QVERIFY(QFile::exists(QDir(QDir(m_dir->path()).filePath(QStringLiteral("attachments")))
         .filePath(zipAttachment.value("id").toString() + QStringLiteral(".zip"))));
     QCOMPARE(snapshotTask(id), zipTask);
 
@@ -2996,7 +3036,7 @@ void WebTaskApiTests::attachmentUploadValidation()
         .first().toObject();
     QCOMPARE(maxAttachment.value("size").toInt(), static_cast<int>(attachmentcodec::kMaximumAttachmentBytes));
     QCOMPARE(maxAttachment.value("mime").toString(), QStringLiteral("application/octet-stream"));
-    QVERIFY(QFile::exists(QDir(m_dir->filePath(QStringLiteral("attachments")))
+    QVERIFY(QFile::exists(QDir(QDir(m_dir->path()).filePath(QStringLiteral("attachments")))
         .filePath(maxAttachment.value("id").toString() + QStringLiteral(".bin"))));
 }
 
@@ -3086,7 +3126,7 @@ void WebTaskApiTests::avatarDefaultAndLifecycle()
 {
     QSignalSpy apiSpy(m_api.get(), &WebTaskApi::snapshotChanged);
     QSignalSpy resetSpy(m_store.get(), &TaskStore::tasksReset);
-    const QString profileDir = m_dir->filePath(QStringLiteral("profile"));
+    const QString profileDir = QDir(m_dir->path()).filePath(QStringLiteral("profile"));
 
     // 正常缺省：204、无 body、不创建目录、不发刷新信号。
     const QByteArray initial = avatar("GET");
@@ -3153,7 +3193,7 @@ void WebTaskApiTests::avatarDefaultAndLifecycle()
         m_store.reset();
         Database::instance().close();
         QString error;
-        QVERIFY2(Database::instance().openAt(m_dir->filePath(QStringLiteral("test.db")), &error),
+        QVERIFY2(Database::instance().openAt(QDir(m_dir->path()).filePath(QStringLiteral("test.db")), &error),
                  qPrintable(error));
         m_store.reset(new TaskStore(Database::instance().connection()));
         QVERIFY2(m_store->load(&error), qPrintable(error));
@@ -3174,6 +3214,44 @@ void WebTaskApiTests::avatarDefaultAndLifecycle()
     QVERIFY(QJsonDocument::fromJson(delAgain).object().value(QStringLiteral("ok")).toBool());
     QVERIFY(!QFileInfo::exists(avatarFile()));
     QCOMPARE(resetSpy.count(), 0);
+}
+
+void WebTaskApiTests::avatarChoiceResetCallbackOnCustomAvatarChanges()
+{
+    int resets = 0;
+    m_api->setAvatarChoiceResetHandler([&]() { ++resets; });
+    QImage image(16, 16, QImage::Format_ARGB32);
+    image.fill(Qt::red);
+    const QByteArray png = encodeImage(image, "PNG");
+    QVERIFY(!png.isEmpty());
+
+    QVERIFY(avatar("GET").isEmpty());
+    QCOMPARE(m_status, 204);
+    QCOMPARE(resets, 0);
+
+    avatar("PUT", "image/png", QByteArray("not-a-png"));
+    QVERIFY(m_status != 200);
+    QCOMPARE(resets, 0);
+
+    QCOMPARE(QJsonDocument::fromJson(avatar("PUT", "image/png", png)).object().value("ok").toBool(), true);
+    QCOMPARE(m_status, 200);
+    QCOMPARE(resets, 1);
+
+    QCOMPARE(avatar("GET"), readFileBytes(avatarFile()));
+    QCOMPARE(m_status, 200);
+    QCOMPARE(resets, 1);
+
+    QCOMPARE(QJsonDocument::fromJson(avatar("DELETE")).object().value("ok").toBool(), true);
+    QCOMPARE(m_status, 200);
+    QCOMPARE(resets, 2);
+    // 重复删除仍需清掉内置头像偏好，保证“恢复默认”单请求完成。
+    QCOMPARE(QJsonDocument::fromJson(avatar("DELETE")).object().value("ok").toBool(), true);
+    QCOMPARE(m_status, 200);
+    QCOMPARE(resets, 3);
+
+    avatar("POST", "image/png", png);
+    QCOMPARE(m_status, 405);
+    QCOMPARE(resets, 3);
 }
 
 void WebTaskApiTests::avatarFormatPolicyAndMimeSniffing()
@@ -3264,7 +3342,7 @@ void WebTaskApiTests::avatarPixelAndByteLimits()
     QCOMPARE(readFileBytes(avatarFile()), before);
 
     QByteArray padded = basePng;
-    padded.append(profileavatar::kMaxSourceBytes - basePng.size(), '\0');
+    padded.append(QByteArray(profileavatar::kMaxSourceBytes - basePng.size(), '\0'));
     QCOMPARE(padded.size(), profileavatar::kMaxSourceBytes);
     avatar("PUT", "image/png", padded);
     QCOMPARE(m_status, 200);
@@ -3352,7 +3430,7 @@ void WebTaskApiTests::avatarSymlinkAndPathEscapeGuards()
     QTemporaryDir victimDir;
     QVERIFY(victimDir.isValid());
     const QByteArray secret("VICTIM_SECRET_BYTES_MUST_NEVER_BE_READ_OR_WRITTEN");
-    const QString victimAvatar = victimDir.filePath(QStringLiteral("avatar.png"));
+    const QString victimAvatar = QDir(victimDir.path()).filePath(QStringLiteral("avatar.png"));
     QVERIFY(writeFileBytes(victimAvatar, secret));
 
     QImage base(48, 48, QImage::Format_RGB32);
@@ -3360,7 +3438,7 @@ void WebTaskApiTests::avatarSymlinkAndPathEscapeGuards()
     const QByteArray png = encodeImage(base, "PNG");
     avatar("PUT", "image/png", png);
     QCOMPARE(m_status, 200);
-    const QString profileDir = m_dir->filePath(QStringLiteral("profile"));
+    const QString profileDir = QDir(m_dir->path()).filePath(QStringLiteral("profile"));
     const QString linkPath = avatarFile();
     QVERIFY(QFile::remove(linkPath));
 
@@ -3421,7 +3499,7 @@ void WebTaskApiTests::avatarSymlinkAndPathEscapeGuards()
 
     // D. 悬空符号链接（若支持文件符号链接）：PUT 不能顺着链接在外部创建目标文件。
     if (fileLinkMade) {
-        const QString danglingTarget = victimDir.filePath(QStringLiteral("dangling-created.png"));
+        const QString danglingTarget = QDir(victimDir.path()).filePath(QStringLiteral("dangling-created.png"));
         QVERIFY(!QFileInfo::exists(danglingTarget));
         QVERIFY(makeSymlink(danglingTarget, linkPath, false));
         avatar("PUT", "image/png", png);
@@ -3448,7 +3526,7 @@ void WebTaskApiTests::avatarSymlinkAndPathEscapeGuards()
     QCOMPARE(readFileBytes(victimAvatar), secret);
 
     // E. 硬链接（全平台无需特权可建）：QSaveFile 原子替换目录项，绝不就地改写硬链接目标。
-    const QString hardTarget = victimDir.filePath(QStringLiteral("hard-target.png"));
+    const QString hardTarget = QDir(victimDir.path()).filePath(QStringLiteral("hard-target.png"));
     QVERIFY(writeFileBytes(hardTarget, secret));
     bool hardMade = false;
 #ifdef Q_OS_WIN
@@ -3499,7 +3577,7 @@ void WebTaskApiTests::avatarFailurePreservesExistingAndNoTempLeaks()
     QCOMPARE(readFileBytes(avatarFile()), before);
 
     // profile 目录没有任何 QSaveFile 临时残留文件。
-    const QString profileDir = m_dir->filePath(QStringLiteral("profile"));
+    const QString profileDir = QDir(m_dir->path()).filePath(QStringLiteral("profile"));
     const QStringList entries = QDir(profileDir).entryList(QDir::AllEntries | QDir::Hidden | QDir::NoDotAndDotDot);
     QCOMPARE(entries, QStringList{QStringLiteral("avatar.png")});
 
@@ -3521,7 +3599,7 @@ void WebTaskApiTests::avatarLoopbackWiringBypassesFlushAndHonorsWriteGate()
 {
     QTemporaryDir webDir;
     QVERIFY(webDir.isValid());
-    QVERIFY(writeFileBytes(webDir.filePath(QStringLiteral("index.html")), QByteArray("<p>ok</p>")));
+    QVERIFY(writeFileBytes(QDir(webDir.path()).filePath(QStringLiteral("index.html")), QByteArray("<p>ok</p>")));
 
     LocalWebServer server;
     QString error;
@@ -3534,7 +3612,7 @@ void WebTaskApiTests::avatarLoopbackWiringBypassesFlushAndHonorsWriteGate()
 
     int jsonCalls = 0, flushLikeCalls = 0, uploadCalls = 0;
     bool updateBusy = false;
-    // 与 KylinListApp 相同的包装：JSON 非 GET 与上传均触发原生便签 flushAll 代理。
+    // 与 KylinMemoApp 相同的包装：JSON 非 GET 与上传均触发原生便签 flushAll 代理。
     server.setHandler([&](const QByteArray &method, const QString &path, const QJsonObject &body, int *status) {
         ++jsonCalls;
         if (path == QLatin1String("/api/v1/update/handshake/ack")) {
@@ -3588,7 +3666,7 @@ void WebTaskApiTests::avatarLoopbackWiringBypassesFlushAndHonorsWriteGate()
 
     // 外层作用域结束析构 wired 后，server 仍在监听但头像 handler 已干净摘除。
     {
-        WebTaskApi wired(m_store.get(), &server); // 与 KylinListApp 相同的 parent 挂接方式
+        WebTaskApi wired(m_store.get(), &server); // 与 KylinMemoApp 相同的 parent 挂接方式
         QSignalSpy snapshotSpy(&wired, &WebTaskApi::snapshotChanged);
         QSignalSpy taskResetSpy(m_store.get(), &TaskStore::tasksReset);
 
@@ -3632,7 +3710,7 @@ void WebTaskApiTests::avatarLoopbackWiringBypassesFlushAndHonorsWriteGate()
         QCOMPARE(snapshotSpy.count(), 0);
         QCOMPARE(taskResetSpy.count(), 0);
 
-        // m_updateBusy 包装（KylinListApp 的 lambda）本身不影响头像专用路由：
+        // m_updateBusy 包装（KylinMemoApp 的 lambda）本身不影响头像专用路由：
         // 未挂 gate 时即使 updateBusy=true，头像写与读仍成功，且 jsonCalls/flush 为 0。
         updateBusy = true;
         QCOMPARE(statusOf(exchange("PUT", apiPath, putHeaders, png)), 200);
