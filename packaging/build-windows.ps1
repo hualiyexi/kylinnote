@@ -139,6 +139,18 @@ try {
                 Write-Host '=== LastTest.log ==='
                 Get-Content -LiteralPath $TestLog
             }
+            $FailureList = Join-Path $BuildDir 'Testing/Temporary/LastTestsFailed.log'
+            if (Test-Path -LiteralPath $FailureList) {
+                foreach ($Failure in (Get-Content -LiteralPath $FailureList)) {
+                    if ($Failure -notmatch '^\d+:([a-zA-Z0-9_]+)$') { continue }
+                    $Name = $Matches[1]
+                    $QtTestLog = Join-Path $BuildDir "Testing/Temporary/QtTest-$Name.log"
+                    if (Test-Path -LiteralPath $QtTestLog) {
+                        Write-Host "=== QtTest: $Name ==="
+                        Get-Content -LiteralPath $QtTestLog
+                    }
+                }
+            }
             throw
         } finally {
             Remove-Item Env:\QT_PLUGIN_PATH -ErrorAction SilentlyContinue

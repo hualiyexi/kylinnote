@@ -264,6 +264,17 @@ if(BUILD_TESTING)
         src/ui/WindowBorderOverlay.cpp
     )
     target_link_libraries(kylinmemo_ui_fixtures PUBLIC kylinmemo_ui)
+
+    function(kylinmemo_add_qtest test)
+        if(WIN32)
+            # Hosted Windows CTest runs can lose QtTest's standard output.
+            add_test(NAME ${test} COMMAND test_${test} -o -,txt
+                -o "${CMAKE_BINARY_DIR}/Testing/Temporary/QtTest-${test}.log,txt")
+        else()
+            add_test(NAME ${test} COMMAND test_${test})
+        endif()
+    endfunction()
+
     foreach(test IN ITEMS tasks ui updates stats branding localweb webtaskapi todaywidget autostart webdesktop filterspec storage_v11)
         if(NOT EXISTS "${CMAKE_CURRENT_SOURCE_DIR}/tests/tst_${test}.cpp")
             message(FATAL_ERROR "BUILD_TESTING requires tests/tst_${test}.cpp")
@@ -287,20 +298,20 @@ if(BUILD_TESTING)
                 add_dependencies(test_webdesktop kylinmemo_web_assets)
             endif()
         endif()
-        add_test(NAME ${test} COMMAND test_${test})
+        kylinmemo_add_qtest(${test})
         set_tests_properties(${test} PROPERTIES
             ENVIRONMENT "${KYLINMEMO_TEST_ENV}"
             TIMEOUT 180)
     endforeach()
     add_executable(test_legacyimport tests/tst_legacyimport.cpp)
     target_link_libraries(test_legacyimport PRIVATE kylinmemo_core Qt5::Test)
-    add_test(NAME legacyimport COMMAND test_legacyimport)
+    kylinmemo_add_qtest(legacyimport)
     set_tests_properties(legacyimport PROPERTIES TIMEOUT 180)
     if(WIN32)
         # Popups and editor hit testing need the native window system, not offscreen.
         add_executable(test_lineplus tests/tst_lineplus.cpp)
         target_link_libraries(test_lineplus PRIVATE kylinmemo_ui_fixtures Qt5::Test)
-        add_test(NAME lineplus COMMAND test_lineplus)
+        kylinmemo_add_qtest(lineplus)
         set_tests_properties(lineplus PROPERTIES ENVIRONMENT "QT_QPA_PLATFORM=windows" RUN_SERIAL TRUE TIMEOUT 180)
     endif()
 endif()
