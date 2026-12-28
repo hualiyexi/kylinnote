@@ -1,3 +1,4 @@
+#include "UiCompat.h"
 #include "QtCompat.h"
 #include <QtTest/QtTest>
 
@@ -819,7 +820,7 @@ int countMatchingPixels(const QIcon &icon, int size, bool (*predicate)(const QCo
     int count = 0;
     for (int y = 0; y < image.height(); ++y) {
         for (int x = 0; x < image.width(); ++x) {
-            const QColor c = image.pixelColor(x, y);
+            const QColor c = kl::pixelColor(image, x, y);
             if (predicate(c)) ++count;
         }
     }

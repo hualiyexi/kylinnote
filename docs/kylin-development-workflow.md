@@ -46,11 +46,12 @@ ARM64 和 x86_64 共用源码，分别编译。`--arch` 用于核对构建架构
 
 | 验证项 | 环境 | 结果 |
 |---|---|---|
-| Windows 最终聚合 CTest（14 套，含 `legacyimport` / `lineplus`） | 本地 Windows Qt 5.12.8 / MinGW 7.3 | **14/14 通过**（总耗时 **95.57 s**，`legacyimport` **14.66 s**）；证据 `.tools/kylinmemo-131-final/windows-fixed-ctest.log`；CI 作业未取得，不作 CI 声明 |
+| Windows 聚合 CTest（14 套，含 `legacyimport` / `lineplus`） | 本地 Windows Qt 5.12.8 / MinGW 7.3 | **14/14 通过**（95.57 s）；见 `.tools/kylinmemo-131-final/windows-fixed-ctest.log`。Actions [#52332848241 的 Windows 作业](https://github.com/hualiyexi/kylinnote/actions/runs/52332848241/job/161856117866) 也通过 14 套 CTest，并生成 Setup EXE，验证了安装、隔离启动、卸载和用户数据保留。该次运行的 Linux 作业未通过。 |
+| Xenial amd64 完整构建与 CTest（含新图标与自动导入） | 本地断网 Xenial，Qt 5.5.1 / GCC 5.4 / CMake 3.5.1 | 所有默认目标编译成功；**13/13 通过**（30.20 s，`-j8`）。媒体像素测试使用现有 Qt 5.5 兼容函数，颜色断言不变。日志 `.tools/qt55-test-fix-verify/logs/ctest-all.log`；本次本地复验不含重新打包。 |
 | Windows 首次聚合 13/14（已定位修复，历史记录） | 本地 Windows 首次组合（同一 TEMP/TMP） | **首次失败处置**：合成迁移 schema v6 发布步骤失败一次，复现为同一 TEMP/TMP 下 Windows 非替换 `MoveFile` 的共享/访问拒绝；修复为仅对 sharing/access-denied 错误做有界、可取消重试，并保留暂存与源锁。定向 schema v6 **30/30** 通过（含 3 次实际观察到 error5 后由重试恢复）；确定性 Win32 sharing32 用例（释放后导入、取消/空目标保持、并发目标不被覆盖）通过，定向测试全部通过 |
 | 自动导入器最终应用与定向 CTest（`legacyimport`） | 本地：Windows Qt 5.12.8；Xenial amd64 Qt 5.5.1（离线） | **通过（局部/低层）**：最终导入器应用与定向 CTest 通过，覆盖合成旧库 schema v5–v9 与 v11、失败/取消/附件检查；Windows 日志 `.tools/legacy-import-qt512/Testing/Temporary/LastTest.log`（24 个 QtTest 用例通过） |
 | Linux 新可执行文件（合成 HOME）后台暂缓与隔离冒烟 | 本地（合成 Linux HOME） | **通过（局部/低层）**：真实新可执行文件在合成 Linux HOME 下，`--background` 遇旧库候选暂缓且不创建目标数据目录；隔离 `--smoke-test` 不改变旧 sentinel 文件 |
-| Xenial 真实前台首启对话框（一次性 D-Bus 身份） | Xenial amd64 Qt 5.5.1（本地容器） | **部分通过**：检测到真实前台对话框；Escape 与默认 Return 后目标目录仍不存在、旧数据库不变；点击“导入”同意按钮的端到端操作尚未确认（导入核心合成 CTest 已通过） |
+| Xenial 真实前台首启对话框与“导入”确认端到端 | 离线 Xenial Qt 5.5.1 Xvfb（本地容器，非真实麒麟） | **通过**：真实前台对话框经真实 XTEST 点击 `导入` 后完成导入：新库 schema v11，任务/正文与附件元数据匹配；被引用附件与嵌套隐藏孤儿文件均已复制；源数据库与 `attachments/` 字节级不变，旧程序锁已释放。此前 Escape 与默认 Return 不导入（目标目录不存在、旧库不变）亦已验证；**不代表真实银河麒麟实测** |
 | 托盘/品牌原生 Qt 测试 | 本地（offscreen + windows） | **`branding` 40 个用例通过**（offscreen + windows）；`webdesktop` 验证原生托盘菜单行为、存储、键盘操作与窗口图标不变；**托盘默认跟随白标**（白标自定义 Logo 优先） |
 | Chrome 78 静态下载站点夹具（最终素材后） | 本地真实 Chrome 78.0.3904.108 | **通过（局部/低层）**：静态下载站点夹具通过（品牌麒麟备忘录，v2 清单命中 1、v1 命中 0，6 个下载链接，2 个用户级包选项，未提 bundled-qt）；证据 `.tools/kylinmemo-131-final/site-chrome78.log`；不是全量 Chrome 78 验证 |
 | Windows x64 全部 CTest（pre-logo / pre-automatic-import 测量：当时 12 套共用 + Windows 专用 `lineplus`，共 13 套） | Qt 5.12.8 / MinGW 7.3，含 Branding 退出清理的最终构建（本地） | **13/13 通过**（81.72 s）；部署后默认图标与自定义 SVG 品牌冒烟均退出码 0（损坏品牌配置回退也退出码 0），品牌探针确认加载 `qsvgicon.dll`；日志 `.tools/win-exec-val-20261228/final-build-branding.log`；CI Windows 作业待验证 |
@@ -69,7 +70,7 @@ ARM64 和 x86_64 共用源码，分别编译。`--arch` 用于核对构建架构
 | 用户级包非 root 安装、升级、卸载 | Ubuntu 16.04 准备镜像，`--user 1000:1000`，断网 | **amd64 最终包：Xenial 与 Focal 上完整规范套件均通过**（合成离线安装/升级/回滚/属主/数据保留测试，及系统 Qt GUI、应用启动、重装与卸载；`.tools/final-amd64-verify/logs/user-installer-*.log`）。**ARM64 QEMU：完整规范套件 rc=1（`/proc` 守卫的 QEMU 限制，见上）；real-archive-only 子集 Xenial/Focal 均 rc=0**。原生 ARM/麒麟真机待验 |
 | 运行时第二次冒烟（deb 与用户级包） | Ubuntu 20.04 准备镜像，断网，Xvfb `--smoke-test` | **amd64 与 ARM64（QEMU）最终包均 `test-runtime --verify` 离线 rc=0**（品牌、插件加载、postinst/prerm 与卸载清理通过）；amd64 用户级包完整规范套件在 Focal 同样通过；麒麟真机待验 |
 | 更名前直接 amd64 二进制冒烟（未走最终 deb / 用户级包） | Ubuntu 16.04（Qt 5.5.1）与 Ubuntu 20.04（Qt 5.12.8）运行时容器，**不是**麒麟实机、麒麟虚拟机或厂商 Qt 运行库（协调员转述） | 两种 Ubuntu 容器运行时里冒烟均通过；麒麟厂商运行库仍待真机验证（更名后最终包：amd64 与 ARM64 QEMU 的 `test-runtime` 离线冒烟均已 rc=0） |
-| GitHub Actions 完整运行（三个构建目标 + `update-bundle`） | 运行链接：待填 | 待验证 |
+| GitHub Actions 完整运行（三个构建目标 + `update-bundle`） | 已有早期失败/取消记录（运行 52332018089、52332848241）；尚无最终成功运行 | **尚无最终 Actions 成功，不作 CI 通过声明**。早期两次 Linux Qt 5.5.1 编译不匹配已修复：第一次（52332018089）`src/app/LegacyImport.cpp` 对非 const `QDir::rename` 的 const `QDir` 调用报错（Linux arm64/amd64 编译失败，Windows 被后续 push 取消）；第二次（52332848241）`tests/tst_branding.cpp:822` 在 Qt 5.5 下调用 `QImage::pixelColor` 报错（Linux arm64/amd64 编译失败）；后续最终结果未取得 |
 | 麒麟 V10 SP1 虚拟机 / 旧版麒麟实机 / 飞腾 ARM64 真机 | 用户实机 | 未进行，由用户试用 |
 
 ### 更名前旧路线的历史结果（仅作背景）

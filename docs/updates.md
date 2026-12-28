@@ -148,7 +148,8 @@ flowchart LR
 | Windows 最终聚合 CTest 与首次失败处置 | **14/14 通过**（95.57 s，`legacyimport` 14.66 s；`.tools/kylinmemo-131-final/windows-fixed-ctest.log`）。**首次 13/14 历史**：合成迁移 schema v6 发布失败一次（同一 TEMP/TMP 下 Windows 非替换 `MoveFile`）；修复为仅对 sharing/access-denied 的有界可取消重试并保留暂存/源锁；定向 schema6 **30/30**（含 3 次实际恢复 error5）、确定性 Win32 sharing32 用例（释放后导入、取消/空目标保持、并发目标不被覆盖）全部通过；CI 未取得，不作 CI 声明 |
 | Chrome 78 静态下载站点夹具（最终素材后） | **通过（局部/低层）**：最终素材后的静态下载站点夹具通过（品牌麒麟备忘录，v2 清单命中 1、v1 命中 0，6 个下载链接、2 个用户级包选项，未提 bundled-qt）；证据 `.tools/kylinmemo-131-final/site-chrome78.log`；不是全量 Chrome 78 验证 |
 | 自动导入器最终应用与定向 CTest；Linux 合成 HOME 后台暂缓/隔离冒烟 | **通过（局部/低层）**：Windows Qt 5.12.8 与 Xenial amd64 Qt 5.5.1 离线通过最终导入器应用 + 定向 CTest（合成旧库 schema v5–v9/11，失败/取消/附件检查）；真实新可执行文件在合成 Linux HOME 下 `--background` 暂缓且不创建目标数据目录，隔离 `--smoke-test` 不改变旧 sentinel 文件 |
-| Xenial 真实前台首启对话框（一次性 D-Bus 身份） | **部分通过（局部/低层）**：检测到真实前台对话框；Escape 与默认 Return 后目标目录仍不存在、旧数据库不变；点击“导入”同意按钮的端到端操作尚未确认（导入核心合成 CTest 已通过） |
+| Xenial 真实前台首启对话框与“导入”确认端到端 | **通过（离线 Xenial Qt 5.5.1 Xvfb，非真实麒麟）**：真实前台对话框经真实 XTEST 点击 `导入` 后完成导入；新库 schema v11、任务/正文与附件元数据匹配；被引用附件与嵌套隐藏孤儿文件已复制；源数据库与 `attachments/` 字节级不变，旧程序锁已释放。此前 Escape 与默认 Return 不导入（目标目录不存在、旧库不变）亦已验证；不代表真实银河麒麟实测 |
+| 早期 GitHub Actions 失败/取消记录（尚无最终成功） | 早期两次 Linux Qt 5.5.1 编译不匹配已修复：52332018089 为 `LegacyImport.cpp` 在非 const `QDir::rename` 上使用 const `QDir` 编译失败（Linux arm64/amd64）；52332848241 为 `tests/tst_branding.cpp:822` 使用 Qt 5.5 没有的 `QImage::pixelColor` 编译失败（Linux arm64/amd64）；**尚无最终 Actions 成功，不作 CI 通过声明** |
 | 升级后的服务端镜像重新打包并在新根离线导入 | 未进行（后续单独授权） |
 | 生产宿主路由/切换到新命名空间（含未来新旧共存的路由设计落地） | 未进行（后续单独授权，不是本次变更） |
 | 真实银河麒麟上的 deb 图形安装器 / 用户级图形安装 / 飞腾真机 | 未进行，由用户实机确认 |
