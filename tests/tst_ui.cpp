@@ -2659,7 +2659,8 @@ private slots:
 
         Settings::instance().setSmartListVisibility(
             QStringLiteral("today"), Settings::SmartListVisibility::WhenNonEmpty);
-        QVERIFY(m_store->setPinnedAt(dated, appNow()));
+        // Unpin to emit a real update even when the previous pin used the same clock tick.
+        QVERIFY(m_store->setPinnedAt(dated, QDateTime()));
         QTRY_VERIFY(rowFor(ViewScope::Today) >= 0);
         QVERIFY(m_store->trashTask(dated));
         QTRY_VERIFY(rowFor(ViewScope::Today) < 0);
@@ -4987,13 +4988,22 @@ private slots:
         QCOMPARE(m_store->entity(id).body, autosaved); QCOMPARE(bodyEvents(id).size(), 0);
         QVERIFY(notes.flushAll()); QVector<EntityEvent> events = bodyEvents(id); QCOMPARE(events.size(), 1);
         QCOMPARE(events.first().newValue.toString(), autosaved); QVERIFY(!events.first().oldValue.isValid());
+        const QString autosaveEventId = events.first().id;
         QVERIFY(m_store->desktopNote(id).open); QCOMPARE(notes.count(), 1);
 
         QLineEdit focusSink; focusSink.show(); focusSink.setFocus(); QApplication::processEvents(); note->focusEditor(); QApplication::processEvents();
         const QString finalText = QStringLiteral("关闭便签前的最后一条全文"); editor->textEditor()->setPlainText(finalText);
         auto* close = note->findChild<QToolButton*>(QStringLiteral("CloseButton")); QVERIFY(close);
         QTest::mouseClick(close, Qt::LeftButton); QApplication::processEvents();
-        events = bodyEvents(id); QCOMPARE(events.size(), 2); QCOMPARE(events.last().newValue.toString(), finalText);
+        events = bodyEvents(id); QCOMPARE(events.size(), 2);
+        // A close and a flush in the same millisecond are sorted by ID, not insertion order.
+        const int autosaveIndex = events.first().id == autosaveEventId ? 0 : 1;
+        QCOMPARE(events.at(autosaveIndex).id, autosaveEventId);
+        QCOMPARE(events.at(autosaveIndex).newValue.toString(), autosaved);
+        const EntityEvent& closeEvent = events.at(1 - autosaveIndex);
+        QVERIFY(closeEvent.id != autosaveEventId);
+        QCOMPARE(closeEvent.newValue.toString(), finalText);
+        QVERIFY(!closeEvent.oldValue.isValid());
         QCOMPARE(m_store->entity(id).body, finalText); QVERIFY(!m_store->desktopNote(id).open); // 关闭路径 flush 后结束会话，不丢最后修改
     }
 
