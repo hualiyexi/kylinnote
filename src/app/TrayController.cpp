@@ -2,38 +2,120 @@
 #include <QAction>
 #include <QApplication>
 #include <QGuiApplication>
-#include <QMenu>
 #include <QPainter>
-#include <QPixmap>
 #include "NoteManager.h"
 #include "Branding.h"
 #include "../ui/AppIcons.h"
+#include "../ui/PopupMenu.h"
 #include "../ui/design/ThemeManager.h"
 namespace kl {
+namespace {
+// 托盘右键菜单几何（逻辑像素；Qt 5.12.8 实测）。文字起点由局部 QSS 的 ::item padding-left
+// 决定，图标由 TrayMenu::paintEvent 按 actionGeometry() 画在同一图标列，两者共用这组常量。
+// 原生 QMenu 把动作图标固定画在行左缘且只有 16px（PM_SmallIconSize），无法得到
+// “图标距卡片左边 16–18px、图文间距 12px”，因此不给 QAction 挂图标，改由本组件自绘。
+constexpr int kTrayPanelInset = 1;    // 卡片边线占用的布局空间
+constexpr int kTrayRowMargin = 6;     // 行（悬停底色、分隔线）距卡片两缘
+constexpr int kTrayIconSize = 18;     // 图标边长
+constexpr int kTrayIconLeft = 17;     // 图标左缘距卡片左边（计划 16–18）
+constexpr int kTrayIconTextGap = 12;  // 图标与文字间距
+constexpr int kTrayTextLeft = kTrayIconLeft + kTrayIconSize + kTrayIconTextGap;
+constexpr int kTrayItemPadLeft = kTrayTextLeft - kTrayPanelInset - kTrayRowMargin;
+constexpr int kTrayItemPadRight = 20;  // 右侧呼吸空间
+constexpr int kTrayItemPadY = 6;
+constexpr int kTrayItemMinHeight = 20;
+constexpr int kTraySeparatorMargin = 4;
+
+// 只含几何、不含颜色：颜色继续来自全局 QSS 的 ds:: 语义令牌，主题切换无需重建本样式表。
+QString trayMenuStyleSheet() {
+    QString sheet = QStringLiteral(
+        "QMenu[trayMenu=\"true\"]{padding:%7px %8px;}"
+        "QMenu[trayMenu=\"true\"]::item{margin:0 %1px;padding:%2px %3px %2px %4px;min-height:%5px;}"
+        "QMenu[trayMenu=\"true\"]::separator{height:1px;margin:%6px %1px;}");
+    const int inset = PopupMenu::shadowMargin() + kTrayPanelInset;
+    const int values[] = {kTrayRowMargin, kTrayItemPadY, kTrayItemPadRight,
+                          kTrayItemPadLeft, kTrayItemMinHeight, kTraySeparatorMargin, inset + 4, inset};
+    for (int i = 0; i < 8; ++i)
+        sheet.replace(QStringLiteral("%") + QString::number(i + 1), QString::number(values[i]));
+    return sheet;
+}
+
+// 托盘菜单仍由 QSystemTrayIcon 经 setContextMenu() 弹出；复用 PopupMenu 的圆角和阴影，
+// 保留 QMenu 的动作、键盘与鼠标行为。
+class TrayMenu final : public PopupMenu {
+public:
+    explicit TrayMenu(QWidget* parent = nullptr) : PopupMenu(parent) {
+        setObjectName(QStringLiteral("TrayMenu"));
+        setProperty("trayMenu", true);
+        setSeparatorsCollapsible(false);
+        setStyleSheet(styleSheet() + trayMenuStyleSheet());
+    }
+
+    // 图标名记录在动作属性上，由 paintEvent 自绘；不设置 QAction::icon()。
+    QAction* addItem(const QString& iconName, const QString& text) {
+        QAction* action = addAction(text);
+        action->setProperty("trayIcon", iconName);
+        return action;
+    }
+    QAction* addItem(IconId icon, const QString& text) {
+        return addItem(AppIcons::iconName(icon), text);
+    }
+
+    static QRect trayIconRect(const QRect& row) {
+        // 奇数行高时上多 1px，与 QMenu 文字的垂直居中方式一致。
+        return QRect(PopupMenu::shadowMargin() + kTrayIconLeft,
+                     row.top() + (row.height() - kTrayIconSize) / 2, kTrayIconSize, kTrayIconSize);
+    }
+
+protected:
+    void paintEvent(QPaintEvent* event) override {
+        PopupMenu::paintEvent(event);
+        QPainter painter(this);
+        ThemeManager& theme = ThemeManager::instance();
+        for (QAction* action : actions()) {
+            const QString iconName = action->property("trayIcon").toString();
+            if (iconName.isEmpty() || !action->isVisible()) continue;
+            const QRect row = actionGeometry(action);
+            if (row.isEmpty()) continue;
+            const ds::ColorToken color = !action->isEnabled()
+                ? ds::ColorToken::MenuDisabled
+                : action == activeAction() ? ds::ColorToken::Text : ds::ColorToken::TextSecondary;
+            // 矢量图标按 painter 变换渲染：高 DPI 下按实际缩放绘制，不拉伸位图。
+            AppIcons::paint(&painter, iconName, trayIconRect(row), theme.color(color));
+        }
+    }
+};
+}  // namespace
 TrayController::TrayController(NoteManager* manager, QObject* parent) : QObject(parent), m_manager(manager) {
     m_tray = new QSystemTrayIcon(trayIcon(), this);
     m_tray->setToolTip(Branding::displayName() + QStringLiteral(" · 我的待办"));
-    m_menu = new QMenu;
+    auto* menu = new TrayMenu;
+    m_menu = menu;
     m_menu->setWindowFlags(m_menu->windowFlags() | Qt::WindowStaysOnTopHint);
-    QAction* openPanel = m_menu->addAction(AppIcons::icon(IconId::TaskList), QStringLiteral("打开待办面板"));
+    QAction* openPanel = menu->addItem(IconId::TaskList, QStringLiteral("打开待办面板"));
     connect(openPanel, &QAction::triggered, this, &TrayController::panelRequested);
-    QAction* newTask = m_menu->addAction(AppIcons::icon(IconId::Add), QStringLiteral("新建任务"));
+    QAction* newTask = menu->addItem(IconId::Add, QStringLiteral("新建任务"));
     connect(newTask, &QAction::triggered, this, &TrayController::newTaskRequested);
-    QAction* newNote = m_menu->addAction(AppIcons::icon(IconId::DesktopNote), QStringLiteral("新建桌面便签"));
+    QAction* newNote = menu->addItem(IconId::DesktopNote, QStringLiteral("新建桌面便签"));
     connect(newNote, &QAction::triggered, this, [this]() { m_manager->createNote(); });
     m_menu->addSeparator();
-    QAction* showNotes = m_menu->addAction(AppIcons::icon(IconId::DesktopNote), QStringLiteral("显示桌面便签"));
+    QAction* showNotes = menu->addItem(QStringLiteral("eye"), QStringLiteral("显示桌面便签"));
     connect(showNotes, &QAction::triggered, m_manager, &NoteManager::showAll);
-    QAction* hideNotes = m_menu->addAction(AppIcons::icon(IconId::Close), QStringLiteral("隐藏桌面便签"));
+    QAction* hideNotes = menu->addItem(QStringLiteral("md-tl-fullscreen-exit"), QStringLiteral("隐藏桌面便签"));
     connect(hideNotes, &QAction::triggered, m_manager, &NoteManager::hideAll);
     m_menu->addSeparator();
-    m_menu->addAction(QStringLiteral("今日小组件"), this, &TrayController::todayRequested);
-    m_menu->addAction(QStringLiteral("使用统计…"), this, &TrayController::statsRequested);
-    m_menu->addAction(QStringLiteral("导出备份…"), this, &TrayController::backupRequested);
-    m_menu->addAction(QStringLiteral("覆盖恢复…"), this, &TrayController::restoreRequested);
-    m_menu->addAction(QStringLiteral("检查更新…"), this, &TrayController::updateRequested);
+    QAction* widget = menu->addItem(QStringLiteral("md-tl-fullscreen"), QStringLiteral("桌面小组件"));
+    connect(widget, &QAction::triggered, this, &TrayController::todayRequested);
+    QAction* stats = menu->addItem(QStringLiteral("statistics"), QStringLiteral("使用统计…"));
+    connect(stats, &QAction::triggered, this, &TrayController::statsRequested);
+    QAction* backup = menu->addItem(IconId::Backup, QStringLiteral("导出备份…"));
+    connect(backup, &QAction::triggered, this, &TrayController::backupRequested);
+    QAction* restore = menu->addItem(IconId::Restore, QStringLiteral("覆盖恢复…"));
+    connect(restore, &QAction::triggered, this, &TrayController::restoreRequested);
+    QAction* update = menu->addItem(QStringLiteral("refresh"), QStringLiteral("检查更新…"));
+    connect(update, &QAction::triggered, this, &TrayController::updateRequested);
     m_menu->addSeparator();
-    QAction* quit = m_menu->addAction(AppIcons::icon(IconId::Close), QStringLiteral("退出"));
+    QAction* quit = menu->addItem(IconId::Close, QStringLiteral("退出"));
     connect(quit, &QAction::triggered, this, &TrayController::quitRequested);
     m_tray->setContextMenu(m_menu);
     connect(m_tray, &QSystemTrayIcon::activated, this, [this](QSystemTrayIcon::ActivationReason reason) {
@@ -78,19 +160,7 @@ void TrayController::notifyReminder(QString entityId, const QString& title) {
         m_tray->showMessage(QStringLiteral("待办提醒"), title, QSystemTrayIcon::Information, 15000);
 }
 QIcon TrayController::trayIcon() {
-    const QIcon custom = Branding::appIcon();
-    if (!custom.isNull()) return custom;
-    QPixmap pixmap(64, 64);
-    pixmap.fill(Qt::transparent);
-    QPainter p(&pixmap);
-    p.setRenderHint(QPainter::Antialiasing);
-    p.setPen(Qt::NoPen);
-    p.setBrush(ThemeManager::instance().color(ds::ColorToken::Primary));
-    p.drawRoundedRect(5, 4, 54, 56, 12, 12);
-    AppIcons::paint(&p,
-                    IconId::Check,
-                    QRectF(13, 13, 38, 38),
-                    ThemeManager::instance().color(ds::ColorToken::OnPrimary));
-    return QIcon(pixmap);
+    // 白标自定义图标优先；未配置或失效时回退内置原创笑脸便签图标（珊瑚红圆角底 + 米白折角便签，多尺寸、不依赖 qsvgicon）。
+    return Branding::effectiveAppIcon();
 }
 }  // namespace kl

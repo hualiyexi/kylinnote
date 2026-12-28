@@ -10,6 +10,10 @@ export const icons = {
   unarchive: 'unarchive', restore: 'restore', undo: 'undo', refresh: 'sidebar-sync', panel: 'sidebar-collapse', expandPanel: 'sidebar-expand',
   info: 'note-info', tag: 'tag', clock: 'timecard_time', repeat: 'item-repeat', format: 'md-tl-text',
   attachment: 'attachment',
+  // Attachment type icons use existing native glyphs from IconData.gen.cpp.
+  attachmentText: 'text', attachmentDocument: 'document', attachmentPdf: 'pdf',
+  attachmentImage: 'image_gallary', attachmentAudio: 'audio', attachmentVideo: 'video',
+  attachmentArchive: 'zip', attachmentUnknown: 'attachment',
   plus: 'add', quickAdd: 'add-kanban-task', close: 'close', right: 'chevron-right', down: 'thin-triangle-down',
   lastMonth: 'last-month', nextMonth: 'next-month',
   // Month navigator arrows are the original kalendae pair; lastMonth/nextMonth keep their own glyphs.
@@ -23,10 +27,16 @@ export const icons = {
   link: 'md-tl-link', convertTask: 'convert-task', convertNote: 'convert_note',
   more: 'more', titleMore: 'more-titlebar', enter: 'send', subtask: 'subtask-bold', edit: 'edit',
   settings: 'setting',
+  viewList: 'list-mode', viewBoard: 'kanban-mode',
   text: 'item-text', sort: 'sort', hideDone: 'hide-completed', hideDetails: 'hide-details',
   defaultOrder: 'sort-by-default', dateOrder: 'sort-by-duedate', priorityOrder: 'sort-by-priority',
   createdOrder: 'sort-by-create-time', titleOrder: 'sort-by-title',
   heading: 'md-tl-heading', bold: 'md-tl-bold', italic: 'md-tl-italic', strike: 'md-tl-strikethrough',
+  underline: 'md-tl-underline', highlight: 'v1_markdown_highlight_block_pen_line',
+  expandEditor: 'md-tl-fullscreen', shrinkEditor: 'md-tl-fullscreen-exit', insertDate: 'md-tl-date',
+  editorAttachment: 'md-tl-attachment', editorChecklist: 'md-tl-list-3',
+  heading1: 'md-tl-h1', heading2: 'md-tl-h2', heading3: 'md-tl-h3',
+  heading4: 'md-tl-h4', heading5: 'md-tl-h5', heading6: 'md-tl-h6',
   bullets: 'md-tl-list-1', numbers: 'md-tl-list-2', quote: 'md-tl-quote', code: 'md-tl-code-inline',
 } as const
 

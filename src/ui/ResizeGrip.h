@@ -1,6 +1,7 @@
 #ifndef KYLINLIST_RESIZEGRIP_H
 #define KYLINLIST_RESIZEGRIP_H
 
+#include <QColor>
 #include <QWidget>
 
 class QPaintEvent;
@@ -14,6 +15,7 @@ class ResizeGrip : public QWidget
     Q_OBJECT
 public:
     explicit ResizeGrip(QWidget *parent = nullptr);
+    void setInkColor(const QColor &color);
 
 protected:
     void paintEvent(QPaintEvent *event) override;
@@ -26,6 +28,7 @@ protected:
 private:
     QPoint m_pressGlobal;
     QSize  m_pressSize;
+    QColor m_ink;
     bool   m_resizing = false;
 };
 

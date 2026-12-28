@@ -1,4 +1,4 @@
-KylinList (麒麟清单) for Windows x64
+麒麟备忘录 (KylinList) for Windows x64
 
 KylinList is a local task and checklist manager with schedules, reminders
 and optional desktop notes. Extract the complete directory before running

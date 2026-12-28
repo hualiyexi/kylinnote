@@ -11,7 +11,7 @@
 #include <QVBoxLayout>
 
 namespace {
-const QString title = QStringLiteral("麒麟清单 · 用户安装");
+const QString title = QStringLiteral("麒麟备忘录 · 用户安装");
 
 // Don't abandon a transaction if Escape is pressed while copying or checking.
 class BusyDialog final : public QDialog {
@@ -82,10 +82,10 @@ int main(int argc, char **argv)
     const bool installed = QFileInfo(root + QStringLiteral("/current")).isSymLink();
     if (!uninstall) {
         QMessageBox confirm(QMessageBox::Question, title,
-                            QStringLiteral("麒麟清单 %1（%2）").arg(QStringLiteral(SETUP_VERSION),
+                            QStringLiteral("麒麟备忘录 %1（%2）").arg(QStringLiteral(SETUP_VERSION),
                                                                     QStringLiteral(SETUP_ARCH)));
         confirm.setTextFormat(Qt::PlainText);
-        QString info = QStringLiteral("只为当前用户安装到：\n%1\n\n请先从托盘退出麒麟清单。需要已配置的系统浏览器。")
+        QString info = QStringLiteral("只为当前用户安装到：\n%1\n\n请先从托盘退出麒麟备忘录。需要已配置的系统浏览器。")
                            .arg(root);
         if (QFileInfo::exists(QStringLiteral("/usr/bin/kylinlist")))
             info += QStringLiteral("\n已检测到系统版。本次安装不会替换它；两者使用同一份本地数据。");
@@ -106,7 +106,7 @@ int main(int argc, char **argv)
         if (confirm.clickedButton() == install) {
             if (!runTransaction(false))
                 return 1;
-            QMessageBox done(QMessageBox::Information, title, QStringLiteral("安装完成。也可以从应用菜单启动麒麟清单。"));
+            QMessageBox done(QMessageBox::Information, title, QStringLiteral("安装完成。也可以从应用菜单启动麒麟备忘录。"));
             auto *launch = done.addButton(QStringLiteral("立即启动"), QMessageBox::AcceptRole);
             done.addButton(QStringLiteral("完成"), QMessageBox::RejectRole);
             done.exec();
@@ -120,7 +120,7 @@ int main(int argc, char **argv)
             return 0;
     }
     QMessageBox remove(QMessageBox::Question, title,
-                       QStringLiteral("卸载当前用户的麒麟清单？\n任务、设置、附件和备份都会保留。"));
+                       QStringLiteral("卸载当前用户的麒麟备忘录？\n任务、设置、附件和备份都会保留。"));
     auto *accept = remove.addButton(QStringLiteral("卸载"), QMessageBox::DestructiveRole);
     remove.setDefaultButton(remove.addButton(QStringLiteral("取消"), QMessageBox::RejectRole));
     remove.exec();

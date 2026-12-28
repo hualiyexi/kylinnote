@@ -9,6 +9,7 @@ interface PendingEdit {
   check?: string
   child?: string
   tag?: string | null
+  tags?: string[]
 }
 interface Pending {
   quick: string
@@ -32,6 +33,7 @@ export function takeDraft(browser: Window): Pending | null {
     if (edit && [edit.id, edit.revision, edit.title, edit.body].some(value => typeof value !== 'string')) return null
     if (edit && [edit.check, edit.child].some(value => value !== undefined && typeof value !== 'string')) return null
     if (edit && edit.tag !== undefined && edit.tag !== null && typeof edit.tag !== 'string') return null
+    if (edit?.tags !== undefined && (!Array.isArray(edit.tags) || edit.tags.some((tag: unknown) => typeof tag !== 'string'))) return null
     return pending
   } catch {
     return null

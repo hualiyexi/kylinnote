@@ -139,6 +139,33 @@ public:
                            const QString &targetSection, const QDate &targetDate,
                            bool pinned, bool detachParent, bool adjustDate = true,
                            bool adjustPinned = true, const QString &targetParentId = QString());
+    // 当前内存快照的单调更新编号（十进制字符串）：仅在实际替换 m_snapshot（load、成功 commit、
+    // convertKind、importBackup）时 +1；同状态 setCompleted/setStatus、幂等零写入命令不推进。
+    QString dropVersion() const { return QString::number(static_cast<qulonglong>(m_snapshotVersion)); }
+    // 树拖放原子命令（Web 新合约后端）。mode = manual / siblings / pinned；
+    // placement = before / after / inside / section。
+    // expectedDropVersion 非 null 时先与当前 dropVersion() 精确比对，不等立即失败、零写入。
+    // 通用不变量：source 非回收站且不在归档清单；所有目标清单未归档；普通清单之间不跨清单拖放；
+    // 不修改 status/completed/kind/priority/pinnedAt 及任何计划日期/提醒，后代 sortOrder/parentId 不动。
+    // - pinned（仅 before/after）：闭包为所有活动（status==Active）且未删除、未归档清单中的置顶根；
+    //   source 与 target 都必须在闭包内（归档/回收/已完成/子任务等一律拒绝）。展示序为
+    //   pinnedOrder==0 组（按 pinnedAt 降序，再 id）在前、pinnedOrder>0 组（按 pinnedOrder 升序）在后；
+    //   手排把闭包位置规范为正数 1..n，只保存 pinnedOrder 变化的行。
+    // - siblings（仅 before/after）：source 与 target 必须在同一真实兄弟域
+    //   （parentId 相同、listId 相同；根还要求 sectionId 相同），只在该域规范 sortOrder。
+    // - manual before/after：只支持真实同父兄弟，不隐式设父或脱离父；例外是同清单根对根：
+    //   source 为根时排到目标根前/后并把整棵分支的非删除成员同步到 target.sectionId（看板跨分区）。
+    // - manual section：目标容器由 listId（须等于 source.listId）与 sectionId（空=未分区，非空须属于
+    //   该清单）指定，忽略 targetId；source 脱离原父成为目标容器末尾的根，整棵分支同步 sectionId，
+    //   只在目标根域写必要 sortOrder。
+    // - manual inside：要求同清单、双方 kind==Task 且 status==Active、未删除，沿完整祖先链先防环；
+    //   source 变为 targetId 的直接子项并排在目标直接子项末尾，整棵分支（非删除、同清单成员）
+    //   的 sectionId 收拢到 target.sectionId；只写目标子项域必要 sortOrder，后代 sortOrder 不动。
+    // 所有 placement 只写字段实际变化的行，一次 EntityChanges + commit；无字段变化幂等返回 true 零写入。
+    bool moveEntityForTreeDrop(const QString &sourceId, const QString &targetId,
+                               const QString &placement, const QString &mode,
+                               const QString &listId = QString(), const QString &sectionId = QString(),
+                               const QString &expectedDropVersion = QString());
     QString createSection(const QString &listId, const QString &name);
     bool renameSection(const QString &id, const QString &name);
     bool deleteSection(const QString &id);
@@ -210,7 +237,7 @@ public:
     bool setLocalMeta(const QString &key, const QString &value);
     QVector<OutboxItem> outbox() const { return m_snapshot.outbox; }
 
-    // 仅接受 KylinList.Entities v2..v5 + KLB1 magic 的新 .klb 容器；不兼容旧备份。
+    // 仅接受 KylinList.Entities v2..v6 + KLB1 magic 的新 .klb 容器；不兼容旧备份。
     bool exportBackup(const QString &path);
     bool importBackup(const QString &path);
     QString lastError() const { return m_lastError; }
@@ -249,6 +276,7 @@ private:
     std::unique_ptr<AttachmentStore> m_attachmentStore;
     QString m_lastError;
     bool m_loaded = false;
+    quint64 m_snapshotVersion = 0;
 };
 
 } // namespace kl

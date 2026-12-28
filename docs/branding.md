@@ -1,12 +1,12 @@
 # 品牌覆盖（branding）
 
-更新日期：2026-11-14。本文说明如何把“麒麟清单”的显示名称与 Logo 换成自己的品牌，覆盖客户端界面与网站两端。品牌覆盖只改显示层，不改任何内部身份，见下文“不变项”。
+本文说明如何覆盖「麒麟备忘录」在客户端与网站的显示名和 Logo。品牌覆盖只改显示层，不改任何内部身份，见下文“不变项”。
 
 ## 客户端
 
 ### 配置查找顺序
 
-启动时按以下顺序找 `branding.json`，第一个存在该文件的目录生效；都没有则使用默认品牌（显示名“麒麟清单”，现有自绘 Logo）：
+启动时按以下顺序找 `branding.json`，第一个存在该文件的目录生效；都没有则使用默认品牌「麒麟备忘录」和原创笑脸便签图标（珊瑚红圆角底 + 米白折角便签 + 笑脸，见下文“默认品牌图标”）：
 
 1. 环境变量 `KYLINLIST_BRANDING_DIR` 指定的目录；
 2. 数据目录下的 `branding/`（Linux 为 `~/.local/share/kylinlist/branding/`，Windows 为本机应用数据目录下的 `branding/`）；
@@ -28,7 +28,7 @@
 - `logo`：图片文件路径；相对路径相对配置目录解析，也允许绝对路径。图标要求能被 QIcon 真实解码（png/svg/ico 等），文件缺失或损坏时回退默认 Logo。
 - 两个键各自独立覆盖：只写 `displayName` 就只换名字，Logo 保持默认；单键无效只影响该键。
 
-`displayName` 生效的位置：应用显示名与命令行帮助、主窗口/便签/提醒弹窗标题、托盘提示与通知标题、“导出/导入备份”的文件名过滤器、Linux 自启项的显示名称。
+`displayName` 生效的位置：应用显示名与命令行帮助、离线 WebUI 页签、便签/提醒弹窗标题、托盘提示与通知标题、“导出/导入备份”的文件名过滤器、Linux 自启项的显示名称。WebUI 的本机头像默认显示当前品牌 Logo；用户可在设置中更换或恢复，不改变托盘、菜单、网站品牌，也不写入任务库或备份。
 
 ### 部署示例
 
@@ -58,7 +58,7 @@ sudo /usr/bin/kylinlist --refresh-system-branding
 sudo update-desktop-database /usr/local/share/applications
 ```
 
-该刷新命令使用 `QCoreApplication`，不需要图形显示；系统 Qt 小包和自包含 bundle 都可执行。坏配置或坏图片只回退对应默认值，不阻止安装。没有有效自定义时会移除本模块生成的覆盖，恢复默认“麒麟清单”。
+该刷新命令使用 `QCoreApplication`，不需要图形显示；系统 Qt 小包和自包含 bundle 都可执行。坏配置或坏图片只回退对应默认值，不阻止安装。没有有效自定义时会移除本模块生成的覆盖，恢复默认“麒麟备忘录”。
 
 ### 不变项（升级与数据不受品牌影响）
 
@@ -88,13 +88,30 @@ sudo update-desktop-database /usr/local/share/applications
 ```
 
 - `displayName` 换页头品牌名（最长 80 字符）；`title` 换 `<title>`（留空时按 displayName 生成）；`description` 换 meta 描述；`logo` 换页头/主图/收藏图标。
-- 镜像内置的 `server/site/local/config.json` 四个字段全为空，即“不部署覆盖 = 默认麒麟清单与现有 Logo”。
+- 镜像内置的 `server/site/local/config.json` 四个字段全为空，即“不部署覆盖 = 默认麒麟备忘录与现有 Logo”。
 - 修改运行数据里的 `config.json`/Logo 文件后刷新页面即生效（页面以 no-cache 拉取 `local/config.json`），**无需重建镜像，也无需重启容器**。
 - `logo` 只允许 `local/` 目录内的相对文件名：不能是绝对路径、不能含反斜杠、路径段不能为空或 `.` / `..`；图片加载失败自动回退默认 Logo。
 - 首页与 `/s/` 统计管理页共用同一套覆盖（`/s/` 以 `../local/...` 前缀加载），换一次品牌两端同时生效。
 - 运行数据不入 Git：仓库里 `server/data/`、`kylinlist-deploy/data/` 均被忽略，本机测试用的覆盖文件不会带入版本库；生产值由管理员在生产机 `data/branding/site/` 下自行填写。
 
 网站脚本按 Chromium 78 基线编写（不用 `:focus-visible` 等新特性）；改品牌逻辑后请以 Chrome 78 起步验证。
+
+## 默认品牌图标（原创素材与再生成）
+
+默认 Logo 是本地原创的简单笑脸便签：柔和珊瑚红圆角底（`#EF7566`）、米白圆角便签（`#FFF6E6`，右下小折角，底边一道略深珊瑚色投影）、两个圆点眼睛和一条短笑弧（`#4A2B27`）。无动物、无文字，不使用任何外部素材或图像生成服务。16/24/32px 下便签轮廓（米白纸面 + 折角）与笑脸均可辨认，浅色与深色背景上都可见。
+
+所有平台的图标资源都由同一母版生成，换 Logo 只改母版再重新生成，不要手改派生文件：
+
+- 母版：`src/resources/icons/kylinlist.svg`（`viewBox 0 0 64 64`，只用 presentation 属性，Qt 5.12 QtSvg 与 Chrome 78 通用；不用 CSS、滤镜、遮罩、外部引用和 `<text>`）。
+- 生成：`python tools/brand/generate_brand_assets.py`，可用 `--qmake` / `--cxx` 指定 Qt 5.12 与匹配的 MinGW；脚本只用本地 Qt 编译一次临时光栅化工具，不联网、不安装工具。
+- 派生产物（全部入库，构建期不需要 Python 或 QtSvg）：
+  - `web/src/logo.svg`、`server/site/assets/kylinlist.svg`：逐字节同母版，分别供 WebUI 默认头像与官网页头/主图使用；
+  - `src/resources/icons/hicolor/<N>x<N>/apps/kylinlist.png`：16/22/24/32/48/64/128/256，供没有 qsvgicon 的麒麟菜单/桌面兜底；
+  - `web/src/favicon.png`、`server/site/assets/favicon-32.png`：32px PNG favicon（Chromium 78 对 SVG favicon 支持不稳定）；
+  - `packaging/windows/kylinlist.ico`：16–256 多尺寸 ICO，EXE 资源与 Inno Setup 共用；
+  - `src/app/BrandingLogoData.h`：Qt 内嵌多尺寸 PNG，托盘/窗口/提醒窗的默认图标，不依赖 qsvgicon 插件。
+- 优先级不变：白标 `logo` 与 WebUI 本机自定义头像优先，默认图标只在未配置自定义 Logo 或自定义失效时使用；产品名与所有技术标识不随图标变化。
+- 改母版后请用本地 Qt 分别在浅色/深色背景上输出 16/24/32 的原尺寸与放大对照图核对可读性，再提交派生产物。
 
 ## 测试
 

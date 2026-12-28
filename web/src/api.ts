@@ -22,6 +22,8 @@ export interface Task {
   listId: string
   desktopOpen: boolean
   starred: boolean
+  pinnedOrder?: number
+  pinnedAtUtcMs?: number | null
   kind?: Kind
   status?: 'active' | 'completed' | 'abandoned'
   deleted?: boolean
@@ -97,6 +99,25 @@ export interface Snapshot {
   sections: Section[]
   filters: SavedFilter[]
   inboxId: string
+  dropVersion?: string
+}
+
+// Only list and board exist. A legacy active `timeline` (or any unknown mode) reads as `list`
+// and inherits the list view's own order/group; the stored raw preference is never rewritten by a read.
+export type ViewMode = 'list' | 'board'
+export type ViewOrder = 'default' | 'date' | 'priority' | 'created' | 'title'
+export type ViewGroup = 'default' | 'none' | 'list' | 'section' | 'date' | 'priority'
+export interface ViewPreference {
+  mode?: ViewMode
+  views?: Partial<Record<ViewMode, { order?: ViewOrder; group?: ViewGroup }>>
+}
+export interface DropIntent {
+  targetId?: string
+  placement: 'before' | 'after' | 'inside' | 'section'
+  mode: 'manual' | 'siblings' | 'pinned'
+  listId?: string
+  sectionId?: string
+  version: string
 }
 
 export interface AppSettings {
@@ -109,6 +130,13 @@ export interface AppSettings {
 }
 
 export type DisplayPreferences = Partial<Pick<AppSettings, 'showCompleted' | 'showDetails' | 'sidebarHidden' | 'calendarWeeks'>>
+export type WorkspaceWidths = { sidebar: number; detail: number }
+export type UpdateHandoff = {
+  phase: 'idle' | 'saving' | 'committing' | 'failed'
+  handshakeId: string
+  acknowledged: boolean
+  message: string
+}
 
 // Completion and deletion are independent TaskStore commands, never full-record updates.
 export type Edits = Partial<Pick<Task, 'title' | 'body' | 'starred' | 'priority' | 'listId' | 'allDayDate' | 'allDayEndDate' |
@@ -180,17 +208,29 @@ function readFilter(value: unknown): SavedFilter | null {
   return parsed.ok ? { id: value.id, name: value.name, revision: value.revision, sortOrder: value.sortOrder, spec: parsed.spec } : null
 }
 
+// Read-time fallback for preferences written before the timeline view was removed: a `timeline`
+// or unknown active mode reads as `list`, and only the surviving list/board option sets are kept.
+function readViewPreference(value: unknown): ViewPreference {
+  const record = isRecord(value) ? value : {}
+  const raw = isRecord(record.views) ? record.views : {}
+  const views: NonNullable<ViewPreference['views']> = {}
+  for (const view of ['list', 'board'] as const)
+    if (isRecord(raw[view])) views[view] = raw[view] as { order?: ViewOrder; group?: ViewGroup }
+  return { mode: record.mode === 'board' ? 'board' : 'list', ...(Object.keys(views).length ? { views } : {}) }
+}
+
 function invalidResponse() {
-  return new ApiError(0, '无法读取本机数据，请从托盘重新打开麒麟清单。')
+  return new ApiError(0, '无法读取本机数据，请从托盘重新打开应用。')
 }
 
 function readSnapshot(result: Record<string, unknown>): Snapshot {
-  const { tasks, lists, folders, sections, inboxId } = result
+  const { tasks, lists, folders, sections, inboxId, dropVersion } = result
   const filters = Array.isArray(result.filters) ? result.filters.map(readFilter) : null
   if (!Array.isArray(tasks) || !tasks.every(isTask) || !Array.isArray(lists) || !lists.every(isList) ||
       !Array.isArray(folders) || !folders.every(isFolder) || !Array.isArray(sections) || !sections.every(isSection) ||
       !filters || filters.some(filter => !filter) || typeof inboxId !== 'string') throw invalidResponse()
-  return { tasks, lists, folders, sections, filters: filters as SavedFilter[], inboxId }
+  if (dropVersion !== undefined && (typeof dropVersion !== 'string' || !/^[1-9][0-9]*$/.test(dropVersion))) throw invalidResponse()
+  return { tasks, lists, folders, sections, filters: filters as SavedFilter[], inboxId, dropVersion }
 }
 
 function encodedFileName(name: string) {
@@ -201,32 +241,40 @@ function encodedFileName(name: string) {
 }
 
 export function createApi(token: string) {
-  async function request(method: string, path: string, data?: object | Blob,
-                         options: { binary?: boolean; headers?: Record<string, string> } = {}) {
-    if (!token) throw new ApiError(401, '请从托盘打开麒麟清单。')
+  async function send<T>(method: string, path: string, decode: (response: Response) => Promise<T>, data?: object | Blob,
+                         options: { binary?: boolean; keepalive?: boolean; headers?: Record<string, string> } = {}) {
+    if (!token) throw new ApiError(401, '请从托盘打开麒麟备忘录。')
     const controller = new AbortController()
     const timer = setTimeout(() => controller.abort(), 12000)
     try {
       const headers = new Headers({ Authorization: `Bearer ${token}`, Accept: 'application/json', ...options.headers })
-      if (data) headers.set('Content-Type', options.binary ? 'application/octet-stream' : 'application/json')
+      if (data && !headers.has('Content-Type')) headers.set('Content-Type', options.binary ? 'application/octet-stream' : 'application/json')
       const response = await fetch(`/api/v1/${path}`, {
         method, headers, body: data ? (options.binary ? data as Blob : JSON.stringify(data)) : undefined,
         mode: 'same-origin', credentials: 'omit', redirect: 'error', cache: 'no-store',
-        referrerPolicy: 'same-origin', signal: controller.signal,
+        referrerPolicy: 'same-origin', signal: controller.signal, keepalive: options.keepalive,
       })
-      const result: unknown = await response.json().catch(() => null)
       if (!response.ok) {
+        const result: unknown = await response.json().catch(() => null)
         const message = isRecord(result) && typeof result.error === 'string' && result.error
         throw new ApiError(response.status, message || '本机程序未能完成操作，请重试。')
       }
-      if (!isRecord(result)) throw invalidResponse()
-      return result
+      return await decode(response)
     } catch (error) {
       if (error instanceof ApiError) throw error
-      throw new ApiError(0, '连接失败，请确认麒麟清单仍在运行。')
+      throw new ApiError(0, '连接失败，请确认麒麟备忘录仍在运行。')
     } finally {
       clearTimeout(timer)
     }
+  }
+
+  function request(method: string, path: string, data?: object | Blob,
+                   options?: { binary?: boolean; keepalive?: boolean; headers?: Record<string, string> }) {
+    return send(method, path, async response => {
+      const result: unknown = await response.json().catch(() => null)
+      if (!isRecord(result)) throw invalidResponse()
+      return result
+    }, data, options)
   }
 
   async function write(method: string, path: string, data: object, expectedId?: string) {
@@ -309,16 +357,56 @@ export function createApi(token: string) {
       if (!isSettings(settings)) throw invalidResponse()
       return settings
     },
-    async drop(id: string, orderedIds: string[], targetSection: string): Promise<Snapshot> {
-      return readSnapshot(await request('POST', `tasks/${encodeURIComponent(id)}/drop`, {
-        orderedIds, targetSection, adjustDate: false, adjustPinned: false,
-      }))
+    async updateHandoff(action: 'poll' | 'ack', body: { clientId: string; dirty?: boolean; handshakeId?: string; ok?: boolean; message?: string }): Promise<UpdateHandoff> {
+      const { phase, handshakeId, acknowledged, message } = await request('POST', `update/handshake/${action}`, body)
+      if ((phase !== 'idle' && phase !== 'saving' && phase !== 'committing' && phase !== 'failed') ||
+          typeof handshakeId !== 'string' || (handshakeId && !/^[a-f0-9]{32}$/.test(handshakeId)) ||
+          (phase !== 'idle' && !handshakeId) || typeof acknowledged !== 'boolean' || typeof message !== 'string') throw invalidResponse()
+      return { phase, handshakeId, acknowledged, message }
     },
-    async setParent(task: Task, parentId: string, orderedIds: string[]): Promise<Snapshot> {
-      return readSnapshot(await request('POST', `tasks/${encodeURIComponent(task.id)}/drop`, {
-        orderedIds, targetSection: `list:${task.listId}`, targetParentId: parentId,
-        adjustDate: false, adjustPinned: false,
-      }))
+    leaveUpdateHandoff(clientId: string, dirty: boolean) {
+      // A dirty page never unregisters itself, even if the last periodic poll was clean.
+      return request('POST', `update/handshake/${dirty ? 'poll' : 'leave'}`, { clientId, dirty }, { keepalive: true })
+    },
+    async brandProfile() {
+      const { displayName, logoPng } = await request('GET', 'profile/brand')
+      if (typeof displayName !== 'string' || !displayName.trim() || displayName.length > 80 ||
+          typeof logoPng !== 'string' || logoPng.length > 30000) throw invalidResponse()
+      return { displayName, logoPng }
+    },
+    avatar() {
+      return send('GET', 'profile/avatar', async response => {
+        if (response.status === 204) return null
+        if (response.headers.get('Content-Type') !== 'image/png') throw invalidResponse()
+        const image = await response.blob()
+        if (!image.size || image.size > 512 * 1024) throw invalidResponse()
+        return image
+      }, undefined, { headers: { Accept: 'image/png' } })
+    },
+    async setAvatar(file: File | null) {
+      const { ok } = file
+        ? await request('PUT', 'profile/avatar', file, { binary: true, headers: { 'Content-Type': file.type } })
+        : await request('DELETE', 'profile/avatar')
+      if (ok !== true) throw invalidResponse()
+    },
+    async workspaceWidths(changes?: Partial<WorkspaceWidths>): Promise<WorkspaceWidths> {
+      const { sidebar, detail } = await request(changes ? 'PUT' : 'GET', 'workspace-widths', changes)
+      if (typeof sidebar !== 'number' || !Number.isInteger(sidebar) || (sidebar !== 0 && (sidebar < 180 || sidebar > 420)) ||
+          typeof detail !== 'number' || !Number.isInteger(detail) || (detail !== 0 && (detail < 326 || detail > 640))) throw invalidResponse()
+      return { sidebar, detail }
+    },
+    async viewPreferences(): Promise<Record<string, ViewPreference>> {
+      const { preferences } = await request('GET', 'view-preferences')
+      if (!isRecord(preferences)) throw invalidResponse()
+      const result: Record<string, ViewPreference> = {}
+      for (const [scope, value] of Object.entries(preferences)) result[scope] = readViewPreference(value)
+      return result
+    },
+    async saveViewPreference(scope: string, view: ViewMode, changes: { mode?: ViewMode; order?: ViewOrder; group?: ViewGroup }) {
+      await request('PUT', 'view-preferences', { scope, view, ...changes })
+    },
+    async dropTaskIntent(id: string, intent: DropIntent): Promise<Snapshot> {
+      return readSnapshot(await request('POST', `tasks/${encodeURIComponent(id)}/drop`, intent))
     },
     async postpone(ids: string[]): Promise<Snapshot> {
       return readSnapshot(await request('POST', 'postpone', { ids }))

@@ -15,9 +15,10 @@ namespace kl {
 namespace backupcodec {
 
 // v5：lists 增加 pinned，entities 增加 continuousReminder/recurrenceCycle；
-// 读入兼容 v2/v3/v4（缺省补默认值：pinned=false、continuousReminder=false、
-// recurrenceCycle=0），更旧版本与 v6+ 一律拒绝，旧程序（只认 v4）也会拒绝 v5。
-const int kVersion = 5;
+// v6：entities 增加 pinnedOrder（0 = 从未手工排，>0 = 手工置顶顺序）。
+// 读入兼容 v2/v3/v4/v5/v6（缺省补默认值：pinned=false、continuousReminder=false、
+// recurrenceCycle=0、pinnedOrder=0），更旧版本与 v7+ 一律拒绝，旧程序（只认 v5）也会拒绝 v6。
+const int kVersion = 6;
 const int kMinimumVersion = 2;
 const qint64 kMaximumRevision = 9007199254740991LL;
 inline QString formatName() { return QStringLiteral("KylinList.Entities"); }
@@ -286,7 +287,7 @@ inline bool fromJson(const QJsonObject &root, EntitySnapshot *out, QVector<Entit
     if (root.value(QStringLiteral("format")).toString() != formatName()
         || !entitycodec::readInteger(root.value(QStringLiteral("version")), kMinimumVersion, kVersion, &version)
         || !entitycodec::validTimeZone(defaultTimezone))
-        return entitycodec::fail(error, QStringLiteral("不是受支持的 KylinList.Entities v2/v3/v4/v5 备份；旧格式不迁移"));
+        return entitycodec::fail(error, QStringLiteral("不是受支持的 KylinList.Entities v2/v3/v4/v5/v6 备份；旧格式不迁移"));
     const char *const arrays[] = {"folders","lists","sections","recurrenceSeries","entities","recurrenceLinks",
         "attachments","events","checklistItems","tags","entityTags","reminders","viewDefs"};
     for (const char *key : arrays) if (!root.value(QLatin1String(key)).isArray())

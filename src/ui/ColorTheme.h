@@ -7,7 +7,8 @@ class QWidget;   // 注意：Qt 类的前向声明必须在全局作用域，不
 
 namespace kl {
 
-// Windows 7 便笺风格的 6 色调色板，默认黄色
+// 桌面便签 12 色调色板，默认黄色。
+// NoteColor 的旧 0–5 整数编号与历史色值保持不变，6–11 追加新纸色；所有颜色经由 ds:: 语义令牌定义。
 class ColorTheme
 {
 public:
@@ -27,7 +28,7 @@ public:
     static NoteColor fromInt(int v);
     static int toInt(NoteColor c);
 
-    // 生成整窗样式表（NoteWidget / TitleBar / NoteEditor / StatusLabel / QToolButton）
+    // 生成整窗样式表（NoteWidget / TitleBar / 标题 / 正文 / 底栏 / 按钮）
     static QString windowStyle(NoteColor c);
     static void apply(QWidget *window, NoteColor c);
 };

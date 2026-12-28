@@ -16,6 +16,9 @@ export function iconSprite() {
     // instead of weakening the page's CSP for an inline stylesheet.
     const body = svg.replace('<style>#more .st0{fill-rule:evenodd;clip-rule:evenodd}</style>', '')
       .replace('class="st0"', 'fill-rule="evenodd" clip-rule="evenodd"')
+      // A few native file-type glyphs carry a no-op blend declaration. Drop the
+      // attribute instead of allowing arbitrary inline styles through the CSP gate.
+      .replace(/\sstyle="mix-blend-mode:passthrough"/g, '')
     const root = mono === 'true' ? 'fill="currentColor"' : JSON.parse(attrs)
     if (/<(script|style|foreignObject)|\s(on\w+|style|href)=/i.test(body + root)) throw Error(`Unsupported icon: ${id}`)
     symbols.push(`<symbol id="kl-${id}" viewBox="${box}" ${root}>${body}</symbol>`)

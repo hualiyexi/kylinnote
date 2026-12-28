@@ -28,7 +28,7 @@ test('consume the fragment once, do not expose the token, and isolate restored d
   }
   assert.deepEqual(readLaunch(browser), { token: 'fixture-only', taskId: 'abc+1', quick: true })
   assert.equal(location.hash, '')
-  const edit = { id: 't1', revision: '3', title: '修改', body: '草稿', check: '未提交检查项', child: '未提交子任务', tag: '' }
+  const edit = { id: 't1', revision: '3', title: '修改', body: '草稿', tags: ['离线标签'], check: '未提交检查项', child: '未提交子任务', tag: '' }
   rememberDraft(browser, '新任务', edit)
   assert.equal(readLaunch(browser).token, 'fixture-only')
   assert.deepEqual(takeDraft(browser), { quick: '新任务', edit })
@@ -41,6 +41,22 @@ test('consume the fragment once, do not expose the token, and isolate restored d
   Object.defineProperty(browser, 'sessionStorage', { get() { throw new Error('disabled') } })
   assert.equal(readLaunch(browser).token, 'fresh')
   assert.equal(location.hash, '')
+})
+
+test('hashtag creation and edited body share one revision-checked draft write', async t => {
+  const { store, calls } = setup(t)
+  await store.start('fixture-only', 't1')
+  const revision = store.draft.base.revision
+  store.draft.body = '正文中保留的文字'
+  store.draft.tags = ['微信采集']
+  assert.equal(store.dirty, true)
+  assert.ok(await store.flush())
+  assert.deepEqual(calls.filter(call => call.method === 'PATCH').map(call => call.body), [
+    { revision, body: '正文中保留的文字', tags: ['微信采集'] },
+  ])
+  assert.deepEqual(store.current.tags, ['微信采集'])
+  assert.equal(store.draft.tags, undefined)
+  assert.equal(store.dirty, false)
 })
 
 test('checklist writes follow the latest saved revision and operate on a single item', async t => {
@@ -115,9 +131,9 @@ test('sorting within a list preserves the snapshot and keeps undated tasks last'
   const { store, snapshot } = setup(t)
   snapshot.tasks[1].allDayDate = '2026-12-26'
   await store.start('fixture-only', 't1')
-  store.order = 'date'
+  assert.ok(await store.setOrder('date'))
   assert.equal(store.groups[0][1].tasks[0].id, 't2')
-  store.order = 'priority'
+  assert.ok(await store.setOrder('priority'))
   assert.equal(store.groups[0][1].tasks[0].id, 't1')
   assert.equal(store.data.tasks[0].id, 't1')
 })
@@ -139,7 +155,7 @@ test('same-origin JSON requests, string revisions and separate completion comman
   assert.equal(store.current.completed, true)
   assert.equal(store.dirty, false)
   for (const { path, options, method } of calls) {
-    assert.ok(path.startsWith('/api/v1/tasks') && !path.includes('fixture-only'))
+    assert.ok(path.startsWith('/api/v1/') && !path.includes('fixture-only'))
     assert.equal(options.headers.get('Authorization'), 'Bearer fixture-only')
     assert.equal(options.mode, 'same-origin')
     assert.equal(options.referrerPolicy, 'same-origin')
@@ -153,7 +169,7 @@ test('adding, searching, list navigation and native desktop changes share one sn
   await store.start('fixture-only')
   await store.navigate('today')
   const task = await store.add('  确认安排  ', 'inbox')
-  assert.deepEqual(calls[1].body, { listId: 'inbox', title: '确认安排', allDayDate: store.today })
+  assert.deepEqual(calls.find(call => call.path === '/api/v1/tasks' && call.method === 'POST').body, { listId: 'inbox', title: '确认安排', allDayDate: store.today })
   assert.equal(store.visible[0].id, task.id)
   await store.change(task, { starred: true })
   await store.change(store.tasks.get(task.id), { desktopOpen: true })
@@ -178,6 +194,21 @@ test('adding, searching, list navigation and native desktop changes share one sn
   assert.equal(store.visible.length, 2)
   store.showCompleted = true
   assert.equal(store.visible.length, 3)
+})
+
+test('a rejected native desktop command leaves the task and selection unchanged', async t => {
+  const fake = fixture()
+  const store = useTasks(createPinia())
+  t.mock.method(globalThis, 'fetch', (path, options) => path === '/api/v1/tasks/t1/desktop-note'
+    ? Promise.resolve(new Response(JSON.stringify({ error: '便签暂时无法打开' }), { status: 409 }))
+    : fake.fetch(path, options))
+  await store.start('fixture-only')
+  const task = store.tasks.get('t1')
+  assert.equal(await store.change(task, { desktopOpen: true }), false)
+  assert.equal(store.tasks.get(task.id).desktopOpen, task.desktopOpen)
+  assert.equal(store.tasks.get(task.id).starred, task.starred)
+  assert.equal(store.draft, null)
+  assert.match(store.commandError, /便签暂时无法打开/)
 })
 
 test('search stays empty without criteria and combines keyword, list, tag, kind and status filters', async t => {
@@ -344,7 +375,7 @@ test('incremental reminder commands preserve sibling reminders and never send an
   await store.change(store.current, { addReminder: ms })
   await store.change(store.current, { addReminder: ms + 3600000 })
   const [a, b] = store.current.reminders
-  assert.deepEqual(calls[1].body, { triggerAtUtcMs: ms })
+  assert.deepEqual(calls.find(call => call.path.endsWith('/reminders') && call.method === 'POST').body, { triggerAtUtcMs: ms })
   await store.change(store.current, { removeReminder: a.id })
   assert.equal(calls.at(-1).method, 'DELETE')
   assert.equal(calls.at(-1).path, `/api/v1/tasks/t1/reminders/${a.id}`)
@@ -434,13 +465,130 @@ test('manual list drop persists the requested order without changing schedule fi
   const before = snapshot.tasks[0].allDayDate
   await store.start('fixture-only')
   await store.navigate('list:work')
-  assert.ok(await store.moveTask('t1', ['t2', 't1'], 'list:work'))
-  assert.deepEqual(calls.at(-1).body, {
-    orderedIds: ['t2', 't1'], targetSection: 'list:work', adjustDate: false, adjustPinned: false,
-  })
+  const version = store.dropVersion
+  assert.ok(await store.dropTaskIntent('t1', { targetId: 't2', placement: 'after', mode: 'siblings', version }))
+  assert.deepEqual(calls.at(-1).body, { targetId: 't2', placement: 'after', mode: 'siblings', version })
   assert.deepEqual(store.groups[0][1].tasks.map(task => task.id), ['t2', 't1'])
   assert.equal(snapshot.tasks[0].allDayDate, before)
-  assert.equal(snapshot.tasks[0].sortOrder, 1)
+  assert.ok(snapshot.tasks[0].sortOrder > snapshot.tasks[1].sortOrder)
+})
+
+test('a drag after a local edit renews its version only when the shown revisions still match', async t => {
+  const { store, calls, snapshot } = setup(t)
+  snapshot.tasks[1].sortOrder = 1
+  await store.start('fixture-only', 't1')
+  store.draft.body = '尚未写出的正文'
+  const version = store.dropVersion
+  const intent = { targetId: 't2', placement: 'after', mode: 'siblings', version }
+  assert.ok(await store.dropTaskIntent('t1', intent))
+  assert.notEqual(calls.at(-1).body.version, version)
+  assert.equal(store.current.body, '尚未写出的正文')
+
+  const sourceOrder = store.current.sortOrder
+  const beforeAnotherDrag = store.dropVersion
+  store.draft.body = '第二次草稿'
+  snapshot.tasks[1].revision = '42'
+  const drops = calls.filter(call => call.path.endsWith('/drop')).length
+  assert.equal(await store.dropTaskIntent('t1', { ...intent, placement: 'before', version: beforeAnotherDrag }), false)
+  assert.equal(calls.filter(call => call.path.endsWith('/drop')).length, drops)
+  assert.equal(store.current.sortOrder, sourceOrder)
+  assert.equal(store.current.body, '第二次草稿')
+})
+
+test('scope and view preferences persist independently without flushing a task draft', async t => {
+  const { store, calls } = setup(t)
+  await store.start('fixture-only', 't1')
+  store.draft.body = '预览中的正文草稿'
+  const version = store.dropVersion
+  assert.ok(await store.setOrder('title'))
+  assert.ok(await store.setViewMode('board'))
+  assert.equal(store.order, 'default')
+  assert.ok(await store.setGroup('section'))
+  assert.equal(store.group, 'section')
+  assert.equal(store.dropVersion, version)
+  assert.equal(store.dirty, true)
+  assert.equal(store.draft.body, '预览中的正文草稿')
+  assert.equal(calls.some(call => call.method === 'PATCH'), false)
+
+  const reopened = useTasks(createPinia())
+  await reopened.start('fixture-only', 't1')
+  assert.equal(reopened.viewMode, 'board')
+  assert.equal(reopened.group, 'section')
+  assert.ok(await reopened.setViewMode('list'))
+  assert.equal(reopened.order, 'title')
+  await reopened.navigate('list:home')
+  assert.equal(reopened.order, 'default')
+})
+
+test('legacy timeline or unknown view modes read as list with the list view order/group and are never rewritten', async t => {
+  const { store, fetch, calls } = setup(t)
+  const headers = new Headers({ 'Content-Type': 'application/json', Authorization: 'Bearer fixture-only' })
+  const seed = (scope, view, body) =>
+    fetch('/api/v1/view-preferences', { method: 'PUT', headers, body: JSON.stringify({ scope, view, ...body }) })
+  // Preferences written by an older build: the list view keeps its own order/group while the active
+  // mode points at the removed timeline view, which had its own option set; another scope has an unknown mode.
+  await seed('list:work', 'list', { order: 'date', group: 'section' })
+  await seed('list:work', 'timeline', { mode: 'timeline', order: 'priority', group: 'list' })
+  await seed('list:home', 'list', { mode: 'calendar', order: 'title' })
+  const seeded = calls.length
+  const preferenceCalls = () => calls.slice(seeded).filter(call => call.path === '/api/v1/view-preferences')
+  const stored = async () => (await (await fetch('/api/v1/view-preferences', { method: 'GET', headers })).json()).preferences
+
+  await store.start('fixture-only', 't1')
+  assert.equal(store.scope, 'list:work')
+  assert.equal(store.viewMode, 'list')
+  assert.equal(store.order, 'date')
+  assert.equal(store.group, 'section')
+  assert.ok(await store.navigate('list:home'))
+  assert.equal(store.viewMode, 'list')
+  assert.equal(store.order, 'title')
+  assert.equal(store.group, 'default')
+  assert.deepEqual(preferenceCalls().map(call => call.method), ['GET'], 'reading preferences is write-free')
+
+  // Changing only list options leaves the raw legacy mode and the removed view's options untouched.
+  assert.ok(await store.navigate('list:work'))
+  assert.ok(await store.setOrder('title'))
+  assert.equal(store.viewMode, 'list')
+  assert.equal(store.order, 'title')
+  assert.equal(store.group, 'section')
+  assert.equal((await stored())['list:work'].mode, 'timeline')
+  assert.deepEqual((await stored())['list:work'].views.list, { order: 'title', group: 'section' })
+  assert.deepEqual((await stored())['list:work'].views.timeline, { order: 'priority', group: 'list' })
+  assert.deepEqual(preferenceCalls().filter(call => call.method === 'PUT').map(call => call.body), [
+    { scope: 'list:work', view: 'list', order: 'title' },
+  ])
+
+  // An explicit choice only ever writes list or board; board has its own option set and the list
+  // options survive the round trip.
+  assert.ok(await store.setViewMode('board'))
+  assert.equal(store.viewMode, 'board')
+  assert.equal(store.order, 'default')
+  const reopened = useTasks(createPinia())
+  await reopened.start('fixture-only', 't1')
+  assert.equal(reopened.viewMode, 'board')
+  assert.ok(await reopened.setViewMode('list'))
+  assert.equal(reopened.viewMode, 'list')
+  assert.equal(reopened.order, 'title')
+  assert.equal(reopened.group, 'section')
+  assert.deepEqual(preferenceCalls().filter(call => call.method === 'PUT').map(call => call.body), [
+    { scope: 'list:work', view: 'list', order: 'title' },
+    { scope: 'list:work', view: 'list', mode: 'board' },
+    { scope: 'list:work', view: 'board', mode: 'list' },
+  ])
+  assert.deepEqual((await stored())['list:work'].views.timeline, { order: 'priority', group: 'list' })
+})
+
+test('search sorting stays local and does not switch the search result layout', async t => {
+  const { store, calls } = setup(t)
+  await store.start('fixture-only')
+  await store.navigate('search')
+  assert.ok(await store.setOrder('title'))
+  assert.equal(await store.setViewMode('board'), false)
+  assert.equal(store.viewMode, 'list')
+  assert.equal(store.order, 'title')
+  assert.equal(calls.some(call => call.method === 'PUT'), false)
+  await store.navigate('all')
+  assert.equal(store.order, 'default')
 })
 
 test('folders, list appearance and sections share the backend snapshot through deletion', async t => {
@@ -604,19 +752,15 @@ test('duplicate, conversion and parent linking use the latest revision and retur
   const parent = snapshot.tasks.find(item => item.id === 't2')
   parent.sortOrder = 2
   store.tasks.get(parent.id).sortOrder = 2
-  const parentRevision = parent.revision
+  const originalChildRank = snapshot.tasks.find(item => item.id === descendant.id).sortOrder
   assert.ok(await store.setParent(store.current, parent.id))
-  const { orderedIds, ...dropFields } = calls.at(-1).body
-  assert.deepEqual(dropFields, {
-    targetSection: 'list:work', targetParentId: parent.id, adjustDate: false, adjustPinned: false,
-  })
-  assert.equal(new Set(orderedIds).size, orderedIds.length)
-  assert.ok(orderedIds.includes(parent.id))
-  assert.ok(orderedIds.indexOf(parent.id) < orderedIds.indexOf(original.id))
-  assert.ok(orderedIds.indexOf(original.id) < orderedIds.indexOf(descendant.id))
+  const { version, ...dropFields } = calls.at(-1).body
+  assert.match(version, /^[1-9][0-9]*$/)
+  assert.deepEqual(dropFields, { mode: 'manual', placement: 'inside', targetId: parent.id })
   assert.equal(store.current.parentId, parent.id)
+  assert.equal(store.tasks.get(descendant.id).parentId, original.id)
+  assert.equal(store.tasks.get(descendant.id).sortOrder, originalChildRank)
   assert.equal(parent.sortOrder, 2)
-  assert.notEqual(parent.revision, parentRevision)
   assert.equal(store.notice, '已关联主任务')
   assert.ok(snapshot.tasks.some(item => item.id === copy.id))
 })

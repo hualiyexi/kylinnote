@@ -26,7 +26,8 @@ KylinList 可信内网生产部署
 
    fetch_ci_release.py 会核验 GitHub run、workflow、headSha，并安全解压到全新目录。
    package.sh 只校验并复制 CI release，不编译客户端，也不构建/导出服务端镜像。
-   RELEASE-INFO 必须来自完整 CI 六目标，partial=true 或本地手工包会被拒绝。
+   RELEASE-INFO 必须来自完整 CI：原六目标，若清单声明用户包则还需两个架构的用户包。
+   partial=true 或本地手工包会被拒绝。
 
    CI 更新公告来自源码中的 docs/release-notes/<版本>.txt；服务器自动合并历史公告。
 

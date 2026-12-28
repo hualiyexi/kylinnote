@@ -10,8 +10,10 @@ release 目录是 GitHub CI 产出的不可信输入；本脚本与输入分离�
 加载任何代码、绝不修改输入），流程：
 
   1. kylinlist-deploy/ci_release.py 的 validate_ci_release 校验 CI 来源：
-     完整 CI 六目标、非 partial、run/headSha 元数据，返回 (version, info)；
-  2. 直接读取 manifest，复核 artifacts 恰好覆盖完整 CI 六目标；
+     完整 CI 六目标（以及清单可选 userBundles 时的两个用户版目标）、非 partial、
+     run/headSha 元数据，返回 (version, info)；
+  2. 直接读取 manifest，复核 artifacts 恰好覆盖完整 CI 六目标，并校验可选的
+     顶层 userBundles（非空时仅限两个 Linux user-bundle 目标）；
   3. 以隔离子进程运行 server/tools/publish.py validate，复核清单结构与
      安装包大小/sha256 一致；
   4. 复制到隐藏暂存 kylinlist-deploy/data/incoming/.kylinlist-<版本>.packaging-<pid>/，
@@ -45,6 +47,12 @@ CI_TARGETS = (
     ("linux", "amd64", "bundled-qt"),
     ("windows", "amd64", "setup"),
     ("windows", "amd64", "portable"),
+)
+
+# 可选顶层 userBundles：两个 Linux 用户级离线安装包（variant=user-bundle）。
+CI_USER_BUNDLE_TARGETS = (
+    ("linux", "arm64", "user-bundle"),
+    ("linux", "amd64", "user-bundle"),
 )
 
 READY_NAME = "READY"
@@ -136,15 +144,77 @@ def validate_ci(release_dir):
     return version
 
 
+def validate_manifest_user_bundles(manifest):
+    """校验可选的顶层 userBundles；非空时必须恰好覆盖两个用户版目标。"""
+    if "userBundles" not in manifest:
+        return
+    version = manifest.get("version")
+    raw = manifest.get("userBundles")
+    if not isinstance(raw, list):
+        raise PackagingError("manifest.json userBundles 必须是数组")
+    if not raw:
+        return
+    found = set()
+    for index, art in enumerate(raw):
+        where = "manifest.json userBundles[%d]" % index
+        if not isinstance(art, dict):
+            raise PackagingError("%s 不是 JSON 对象" % where)
+        platform = art.get("platform")
+        arch = art.get("arch")
+        variant = art.get("variant")
+        if (platform, arch, variant) not in CI_USER_BUNDLE_TARGETS:
+            raise PackagingError(
+                "%s 必须是 Linux arm64/amd64 的 user-bundle 目标，实际 %r"
+                % (where, (platform, arch, variant)))
+        key = (platform, arch, variant)
+        if key in found:
+            raise PackagingError("%s 目标重复: %s-%s-%s" % (where, *key))
+        found.add(key)
+        if art.get("packageVersion") != version:
+            raise PackagingError(
+                "%s packageVersion 必须等于 manifest 版本 %s" % (where, version))
+        path = art.get("path")
+        target = "%s-%s-%s" % key
+        parts = path.split("/") if isinstance(path, str) else []
+        if (not isinstance(path, str) or path.startswith("/") or "\\" in path
+                or len(parts) != 4 or parts[0] != "files"
+                or parts[1] != version or parts[2] != target or not parts[3]
+                or any(part in (".", "..") for part in parts)):
+            raise PackagingError(
+                "%s 的 path 必须形如 files/%s/%s/<文件名>" % (where, version, target))
+        size = art.get("size")
+        if isinstance(size, bool) or not isinstance(size, int) or size < 0:
+            raise PackagingError("%s size 必须是非负整数" % where)
+        sha256 = art.get("sha256")
+        if (not isinstance(sha256, str) or len(sha256) != 64
+                or any(ch not in "0123456789abcdef" for ch in sha256)):
+            raise PackagingError("%s sha256 必须是 64 位小写十六进制" % where)
+    missing = sorted(set(CI_USER_BUNDLE_TARGETS) - found)
+    extra = sorted(found - set(CI_USER_BUNDLE_TARGETS))
+    if missing:
+        raise PackagingError(
+            "manifest userBundles 缺少用户版目标: %s"
+            % ", ".join("-".join(t) for t in missing))
+    if extra:
+        raise PackagingError(
+            "manifest userBundles 含额外目标: %s"
+            % ", ".join("-".join(t) for t in extra))
+
+
 def validate_six_targets(release_dir):
-    """读取 manifest，复核 artifacts 恰好等于完整 CI 六目标。"""
+    """读取 manifest，复核 artifacts 恰好等于完整 CI 六目标，并校验 userBundles。"""
     manifest_path = Path(release_dir) / "updates" / "v1" / "stable" / "manifest.json"
     try:
         manifest = json.loads(manifest_path.read_bytes().decode("utf-8"))
     except (OSError, UnicodeDecodeError, ValueError) as e:
         raise PackagingError("manifest.json 读取或解析失败: %s" % e)
+    if not isinstance(manifest, dict):
+        raise PackagingError("manifest.json 不是 JSON 对象")
     found = set()
-    for i, art in enumerate(manifest.get("artifacts") or ()):
+    artifacts = manifest.get("artifacts")
+    if not isinstance(artifacts, list):
+        raise PackagingError("manifest.json artifacts 必须是数组")
+    for art in artifacts:
         if isinstance(art, dict):
             found.add((art.get("platform"), art.get("arch"), art.get("variant")))
     expected = set(CI_TARGETS)
@@ -158,6 +228,7 @@ def validate_six_targets(release_dir):
         raise PackagingError(
             "release 含 CI 六目标之外的产物: %s"
             % ", ".join("-".join(t) for t in extra))
+    validate_manifest_user_bundles(manifest)
 
 
 def run_publish_validate(root, release_dir):

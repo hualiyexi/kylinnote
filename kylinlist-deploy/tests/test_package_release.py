@@ -55,10 +55,12 @@ TARGET_FILES = (
 )
 
 
-def build_release(dest, version, partial=False, skip_target=None, real_ci=False):
+def build_release(dest, version, partial=False, skip_target=None, real_ci=False,
+                  user_bundles=False):
     """构造一个能通过 publish.py validate 的六目标 release 目录。
 
     real_ci=True 时附带能通过真实 kylinlist-deploy/ci_release.py 校验的 ci 元数据。
+    user_bundles=True 时附带可选的顶层 userBundles 与两个离线安装包文件。
     """
     dest = Path(dest)
     artifacts = []
@@ -77,11 +79,28 @@ def build_release(dest, version, partial=False, skip_target=None, real_ci=False)
             "packageVersion": version, "path": rel,
             "size": len(data), "sha256": hashlib.sha256(data).hexdigest(),
         })
+    bundle_entries = []
+    if user_bundles:
+        for arch in ("arm64", "amd64"):
+            target = "linux-%s-user-bundle" % arch
+            name = "kylinlist_%s_%s_user-bundle.tar.gz" % (version, arch)
+            data = ("user-bundle %s %s\n" % (version, target)).encode("utf-8") * 3
+            rel = "files/%s/%s/%s" % (version, target, name)
+            path = dest / "updates" / rel
+            path.parent.mkdir(parents=True, exist_ok=True)
+            path.write_bytes(data)
+            bundle_entries.append({
+                "platform": "linux", "arch": arch, "variant": "user-bundle",
+                "packageVersion": version, "path": rel,
+                "size": len(data), "sha256": hashlib.sha256(data).hexdigest(),
+            })
     manifest = {
         "schemaVersion": 1, "channel": "stable", "version": version,
         "publishedAt": "20260101T000000Z", "notes": "test release",
         "artifacts": artifacts,
     }
+    if bundle_entries:
+        manifest["userBundles"] = bundle_entries
     mdir = dest / "updates" / "v1" / "stable"
     mdir.mkdir(parents=True, exist_ok=True)
     (mdir / "manifest.json").write_text(
@@ -92,7 +111,7 @@ def build_release(dest, version, partial=False, skip_target=None, real_ci=False)
         "artifacts": [{"target": "%s-%s-%s" % (a["platform"], a["arch"], a["variant"]),
                        "file": a["path"].rsplit("/", 1)[1],
                        "sha256": a["sha256"], "size": a["size"]}
-                      for a in artifacts],
+                      for a in artifacts + bundle_entries],
     }
     if real_ci:
         info["ci"] = {
@@ -201,6 +220,30 @@ def test_happy_path(tmp):
         assert check.returncode == 0, "sha256sum -c 失败:\n%s%s" % (check.stdout, check.stderr)
 
 
+def test_happy_path_with_user_bundles(tmp):
+    sandbox = make_sandbox(tmp)
+    release = Path(tmp) / "release-in"
+    release.mkdir()
+    build_release(release, "9.9.10", user_bundles=True)
+    before = snapshot(release)
+    assert len(before) == 10, "userBundles release 文件数异常: %r" % sorted(before)
+
+    proc = run_packager(sandbox, release)
+    assert proc.returncode == 0, "userBundles happy path 失败:\n%s\n%s" % (
+        proc.stdout, proc.stderr)
+    final = sandbox / "kylinlist-deploy" / "data" / "incoming" / "kylinlist-9.9.10"
+    assert final.is_dir() and (final / "READY").is_file()
+    assert snapshot(release) == before, "输入目录被修改"
+    lines = (final / "SHA256SUMS").read_text(encoding="utf-8").splitlines()
+    assert len(lines) == 10, "SHA256SUMS 行数异常: %r" % lines
+    for relative in (
+            "updates/files/9.9.10/linux-arm64-user-bundle/"
+            "kylinlist_9.9.10_arm64_user-bundle.tar.gz",
+            "updates/files/9.9.10/linux-amd64-user-bundle/"
+            "kylinlist_9.9.10_amd64_user-bundle.tar.gz"):
+        assert (final / relative).is_file(), relative
+
+
 def test_refuse_existing_final(tmp):
     sandbox = make_sandbox(tmp)
     release = Path(tmp) / "release-in"
@@ -261,6 +304,47 @@ def test_corrupt_artifact(tmp):
     assert incoming_entries(sandbox) == []
 
 
+def test_missing_user_bundle_target(tmp):
+    sandbox = make_sandbox(tmp)
+    release = Path(tmp) / "release-in"
+    release.mkdir()
+    build_release(release, "4.0.1", user_bundles=True)
+    manifest_path = release / "updates" / "v1" / "stable" / "manifest.json"
+    manifest = json.loads(manifest_path.read_text(encoding="utf-8"))
+    manifest["userBundles"] = manifest["userBundles"][:1]
+    manifest_path.write_text(json.dumps(manifest), encoding="utf-8")
+    proc = run_packager(sandbox, release)
+    expect_fail(proc, "userBundles", "missing-user-bundle")
+    assert incoming_entries(sandbox) == []
+
+
+def test_malformed_manifest_user_bundles(tmp):
+    sandbox = make_sandbox(tmp)
+    release = Path(tmp) / "release-in"
+    release.mkdir()
+    build_release(release, "4.0.2", user_bundles=True)
+    manifest_path = release / "updates" / "v1" / "stable" / "manifest.json"
+    manifest = json.loads(manifest_path.read_text(encoding="utf-8"))
+    manifest["userBundles"][0]["path"] = "files/../../evil.tar.gz"
+    manifest_path.write_text(json.dumps(manifest), encoding="utf-8")
+    proc = run_packager(sandbox, release)
+    expect_fail(proc, "userBundles", "malformed-user-bundle")
+    assert incoming_entries(sandbox) == []
+
+
+def test_corrupt_user_bundle(tmp):
+    sandbox = make_sandbox(tmp)
+    release = Path(tmp) / "release-in"
+    release.mkdir()
+    build_release(release, "5.0.1", user_bundles=True)
+    victim = next((release / "updates" / "files" / "5.0.1").rglob("*_user-bundle.tar.gz"))
+    with open(victim, "ab") as f:
+        f.write(b"corruption")
+    proc = run_packager(sandbox, release)
+    expect_fail(proc, "validate 失败", "corrupt-user-bundle")
+    assert incoming_entries(sandbox) == []
+
+
 def test_stale_state_file(tmp):
     sandbox = make_sandbox(tmp)
     release = Path(tmp) / "release-in"
@@ -295,15 +379,42 @@ def test_integration_real_ci_module(tmp):
     assert snapshot(release) == before, "输入目录被修改"
 
 
+def test_integration_real_ci_module_with_user_bundles(tmp):
+    """用真实 ci_release.py 校验带 userBundles 的完整发布目录。"""
+    real = DEPLOY_DIR / "ci_release.py"
+    if not real.is_file():
+        print("SKIP test_integration_real_ci_module_with_user_bundles")
+        return
+    sandbox = make_sandbox(tmp, with_stub=False)
+    shutil.copy2(str(real), str(sandbox / "kylinlist-deploy" / "ci_release.py"))
+    release = Path(tmp) / "release-in"
+    release.mkdir()
+    build_release(release, "7.7.8", real_ci=True, user_bundles=True)
+    before = snapshot(release)
+
+    proc = run_packager(sandbox, release)
+    assert proc.returncode == 0, "真实 ci_release userBundles 集成失败:\n%s\n%s" % (
+        proc.stdout, proc.stderr)
+    final = sandbox / "kylinlist-deploy" / "data" / "incoming" / "kylinlist-7.7.8"
+    assert final.is_dir() and (final / "READY").is_file()
+    assert incoming_entries(sandbox) == ["kylinlist-7.7.8"]
+    assert snapshot(release) == before, "输入目录被修改"
+
+
 TESTS = (
     test_happy_path,
+    test_happy_path_with_user_bundles,
     test_refuse_existing_final,
     test_reject_partial,
     test_missing_ci_release_module,
     test_missing_target,
+    test_missing_user_bundle_target,
+    test_malformed_manifest_user_bundles,
     test_corrupt_artifact,
+    test_corrupt_user_bundle,
     test_stale_state_file,
     test_integration_real_ci_module,
+    test_integration_real_ci_module_with_user_bundles,
 )
 
 

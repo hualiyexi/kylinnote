@@ -170,6 +170,21 @@ STAGING="$STAGING_ROOT/$PKG_NAME"
 mkdir -p "$STAGING/DEBIAN"
 DESTDIR="$STAGING" cmake --install "$BUILD_DIR" --config Release
 
+# hicolor PNG 多尺寸图标：部分麒麟 UKUI 菜单/桌面在未装 qsvgicon 时只认位图图标。
+# CMake 安装同一母版的 scalable/apps/kylinlist.svg；这里补齐同母版的 PNG 尺寸组。
+# 若后续 CMake 增加 install(DIRECTORY src/resources/icons/hicolor ...)，文件与内容完全一致。
+HICOLOR_SRC="$PROJECT_DIR/src/resources/icons/hicolor"
+if [[ -d "$HICOLOR_SRC" ]]; then
+    for icon_dir in "$HICOLOR_SRC"/*x*; do
+        [[ -d "$icon_dir" ]] || continue
+        size_name="$(basename "$icon_dir")"
+        png_src="$icon_dir/apps/kylinlist.png"
+        [[ -f "$png_src" ]] || continue
+        install -D -m 0644 "$png_src" \
+            "$STAGING$INSTALL_PREFIX/share/icons/hicolor/$size_name/apps/kylinlist.png"
+    done
+fi
+
 # Machine-readable installation identity consumed by the in-app updater
 # (client lookup path on Linux: /usr[/local]/share/kylinlist/install-info.json).
 INFO_SHARE_DIR="$STAGING$INSTALL_PREFIX/share/kylinlist"

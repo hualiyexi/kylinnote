@@ -6,6 +6,7 @@
 #include "../domain/EntityCodec.h"
 #include "../domain/FilterSpec.h"
 #include "../domain/ViewSpec.h"
+#include "../localweb/LocalWebServer.h"
 
 #include <QJsonArray>
 #include <QJsonDocument>
@@ -238,6 +239,8 @@ QJsonObject taskJson(const TaskStore &store, const Entity &task, qint64 revision
             {QStringLiteral("listId"), task.listId},
             {QStringLiteral("desktopOpen"), !note.id.isEmpty() && note.open && activeTask(store, task)},
             {QStringLiteral("starred"), task.pinnedAt.isValid()},
+            {QStringLiteral("pinnedAtUtcMs"), shownDate(task.pinnedAt)},
+            {QStringLiteral("pinnedOrder"), static_cast<double>(task.pinnedOrder)},
             {QStringLiteral("kind"), entityKindName(task.kind)},
             {QStringLiteral("status"), taskStatusName(task.status)},
             {QStringLiteral("deleted"), task.deleted},
@@ -279,7 +282,8 @@ QJsonObject snapshot(const TaskStore &store)
     }
     return {{QStringLiteral("tasks"), tasks}, {QStringLiteral("lists"), lists},
             {QStringLiteral("folders"), folders}, {QStringLiteral("sections"), sections},
-            {QStringLiteral("filters"), filters}, {QStringLiteral("inboxId"), store.inboxListId()}};
+            {QStringLiteral("filters"), filters}, {QStringLiteral("inboxId"), store.inboxListId()},
+            {QStringLiteral("dropVersion"), store.dropVersion()}};
 }
 
 QString applySchedule(const QJsonObject &body, Entity *draft);
@@ -676,6 +680,74 @@ QJsonObject convertTask(TaskStore &store, const Entity &task, const QJsonObject 
 
 QJsonObject dropTask(TaskStore &store, const QString &id, const QJsonObject &body, int *status)
 {
+    // 新树拖放合约：不含 orderedIds 时按 {targetId,placement,mode,listId?,sectionId?,version} 分派。
+    if (!body.contains(QStringLiteral("orderedIds"))) {
+        if (!onlyFields(body, {QStringLiteral("targetId"), QStringLiteral("placement"), QStringLiteral("mode"),
+                QStringLiteral("listId"), QStringLiteral("sectionId"), QStringLiteral("version")}))
+            return failure(status, 400, QStringLiteral("拖放请求包含不支持的字段。"));
+        const QJsonValue modeValue = body.value(QStringLiteral("mode"));
+        if (!modeValue.isString())
+            return failure(status, 400, QStringLiteral("拖放模式无效。"));
+        const QString mode = modeValue.toString();
+        if (mode != QStringLiteral("manual") && mode != QStringLiteral("siblings") && mode != QStringLiteral("pinned"))
+            return failure(status, 400, QStringLiteral("拖放模式无效。"));
+        const QJsonValue placementValue = body.value(QStringLiteral("placement"));
+        if (!placementValue.isString())
+            return failure(status, 400, QStringLiteral("拖放落点无效。"));
+        const QString placement = placementValue.toString();
+        if (placement != QStringLiteral("before") && placement != QStringLiteral("after")
+            && placement != QStringLiteral("inside") && placement != QStringLiteral("section"))
+            return failure(status, 400, QStringLiteral("拖放落点无效。"));
+        if ((mode == QStringLiteral("pinned") || mode == QStringLiteral("siblings"))
+            && placement != QStringLiteral("before") && placement != QStringLiteral("after"))
+            return failure(status, 400, QStringLiteral("置顶或同级排序模式仅支持前后落点。"));
+
+        const QJsonValue versionValue = body.value(QStringLiteral("version"));
+        if (!versionValue.isString())
+            return failure(status, 400, QStringLiteral("请提供十进制字符串格式的快照版本号。"));
+        const QString versionText = versionValue.toString();
+        bool versionOk = false;
+        const qint64 expectedVersion = versionText.toLongLong(&versionOk);
+        if (!versionOk || expectedVersion < 1 || versionText != QString::number(expectedVersion))
+            return failure(status, 400, QStringLiteral("请提供十进制字符串格式的快照版本号。"));
+
+        const auto optionalIdField = [&body](const QString &key) {
+            if (!body.contains(key)) return true;
+            const QJsonValue value = body.value(key);
+            return value.isString() && (value.toString().isEmpty() || isUuid(value.toString()));
+        };
+        if (!optionalIdField(QStringLiteral("listId")) || !optionalIdField(QStringLiteral("sectionId")))
+            return failure(status, 400, QStringLiteral("拖放清单或分区编号无效。"));
+
+        QString targetId;
+        QString targetListId, targetSectionId;
+        if (placement == QStringLiteral("section")) {
+            targetListId = body.value(QStringLiteral("listId")).toString();
+            if (!body.value(QStringLiteral("listId")).isString() || !isUuid(targetListId))
+                return failure(status, 400, QStringLiteral("请提供有效的目标清单编号。"));
+            targetSectionId = body.value(QStringLiteral("sectionId")).toString();
+            // targetId 允许省略或空；非空字符串不作定位锚点，section 固定 append 根。
+            if (body.contains(QStringLiteral("targetId")) && !body.value(QStringLiteral("targetId")).isString())
+                return failure(status, 400, QStringLiteral("拖放目标编号必须为字符串。"));
+        } else {
+            const QJsonValue targetValue = body.value(QStringLiteral("targetId"));
+            if (!targetValue.isString() || !isUuid(targetValue.toString()))
+                return failure(status, 400, QStringLiteral("目标编号无效。"));
+            targetId = targetValue.toString();
+        }
+
+        if (!store.moveEntityForTreeDrop(id, targetId, placement, mode, targetListId, targetSectionId, versionText)) {
+            const QString message = store.lastError();
+            if (message.isEmpty() || message == QStringLiteral("拖放保存失败，请重试。")
+                || message.startsWith(QStringLiteral("数据库操作失败"))
+                || message.endsWith(QStringLiteral("已被其他操作修改，请重新加载")))
+                return storeFailure(store, status);
+            return failure(status, 409, message);
+        }
+        return snapshot(store);
+    }
+
+    // 旧 orderedIds 兼容路径：严格沿用原有字段白名单，混传任何新合约字段都在上面被拒绝。
     if (!onlyFields(body, {QStringLiteral("orderedIds"), QStringLiteral("targetSection"),
             QStringLiteral("targetDate"), QStringLiteral("pinned"), QStringLiteral("detachParent"),
             QStringLiteral("adjustDate"), QStringLiteral("adjustPinned"), QStringLiteral("targetParentId")}))
@@ -695,7 +767,7 @@ QJsonObject dropTask(TaskStore &store, const QString &id, const QJsonObject &bod
         || section == QStringLiteral("undated") || section == QStringLiteral("notes") || TaskDrop::isTimeSection(section);
     if (!listSection && !namedSection) return failure(status, 400, QStringLiteral("拖放目标分区无效。"));
     for (const QString &key : {QStringLiteral("pinned"), QStringLiteral("detachParent"),
-             QStringLiteral("adjustDate"), QStringLiteral("adjustPinned")}) {
+         QStringLiteral("adjustDate"), QStringLiteral("adjustPinned")}) {
         if (body.contains(key) && !body.value(key).isBool())
             return failure(status, 400, QStringLiteral("拖放开关必须为布尔值。"));
     }
@@ -707,6 +779,25 @@ QJsonObject dropTask(TaskStore &store, const QString &id, const QJsonObject &bod
     if (body.contains(QStringLiteral("targetParentId"))
         && (!body.value(QStringLiteral("targetParentId")).isString() || (!parent.isEmpty() && !isUuid(parent))))
         return failure(status, 400, QStringLiteral("目标父任务编号无效。"));
+
+    // 防平表覆盖：Web 旧路径只允许整批 orderedIds 属于同一个真实兄弟域（非根同父同清单；
+    // 根同清单同分区）。混有子任务、异父子项或跨分区根的平表直接 409 零写入；
+    // 若带 targetParentId，整批还必须已经是该父项的直接子项，避免根序列排序改写他人 sortOrder。
+    QString scopeKey;
+    bool firstScope = true;
+    for (const QString &entityId : orderedIds) {
+        const Entity row = store.entity(entityId);
+        if (row.id.isEmpty()) return failure(status, 409, QStringLiteral("拖放目标已变化或不符合排序规则，请刷新后重试。"));
+        const QString key = row.parentId.isEmpty()
+            ? QStringLiteral("root\n") + row.listId + QLatin1Char('\n') + row.sectionId
+            : QStringLiteral("child\n") + row.listId + QLatin1Char('\n') + row.parentId;
+        if (firstScope) { scopeKey = key; firstScope = false; }
+        else if (scopeKey != key)
+            return failure(status, 409, QStringLiteral("旧版排序不能跨不同兄弟范围重排，请刷新后重试。"));
+        if (!parent.isEmpty() && row.parentId != parent)
+            return failure(status, 409, QStringLiteral("旧版设父排序不能改写非目标父项子序列，请改用移入落点。"));
+    }
+
     const bool saved = store.moveEntityForDrop(id, orderedIds, section, targetDate,
         body.value(QStringLiteral("pinned")).toBool(), body.value(QStringLiteral("detachParent")).toBool(),
         !body.contains(QStringLiteral("adjustDate")) || body.value(QStringLiteral("adjustDate")).toBool(),
@@ -956,6 +1047,71 @@ WebTaskApi::WebTaskApi(TaskStore *store, QObject *parent) : QObject(parent), m_s
         connect(store, &TaskStore::taskChanged, this, &WebTaskApi::snapshotChanged);
         connect(store, &TaskStore::tasksReset, this, &WebTaskApi::snapshotChanged);
     }
+    // KylinListApp 以 new WebTaskApi(m_store, m_web) 构造：挂到 LocalWebServer 专用二进制
+    // 分派上，绕开外层 setHandler/setUploadHandler 的 flushAll 与 m_updateBusy 包装。
+    if (auto *server = qobject_cast<LocalWebServer *>(parent)) attachAvatarHandler(server);
+}
+
+WebTaskApi::~WebTaskApi()
+{
+    if (m_avatarServer) m_avatarServer->setBinaryHandler({});
+}
+
+void WebTaskApi::attachAvatarHandler(LocalWebServer *server)
+{
+    if (!server) return;
+    m_avatarServer = server;
+    QPointer<WebTaskApi> self(this);
+    server->setBinaryHandler([self](const QByteArray &method, const QByteArray &contentType,
+                                    const QByteArray &body, QByteArray *mime, int *status) {
+        if (!self) {
+            if (mime) mime->clear();
+            if (status) *status = 503;
+            return QByteArray();
+        }
+        return self->handleAvatar(method, contentType, body, mime, status);
+    });
+}
+
+QByteArray WebTaskApi::handleAvatar(const QByteArray &method, const QByteArray &contentType,
+                                    const QByteArray &body, QByteArray *mime, int *status)
+{
+    if (mime) mime->clear();
+    if (status) *status = 200;
+    if (QThread::currentThread() != thread()) {
+        if (status) *status = 503;
+        if (mime) *mime = "application/json; charset=utf-8";
+        return QJsonDocument(QJsonObject{{QStringLiteral("error"), QStringLiteral("头像服务暂不可用。")}})
+            .toJson(QJsonDocument::Compact);
+    }
+
+    ProfileAvatarStore::Outcome outcome;
+    if (method == "GET") {
+        outcome = m_avatars.read();
+    } else if (method == "PUT") {
+        outcome = m_avatars.store(contentType, body);
+    } else if (method == "DELETE") {
+        outcome = m_avatars.remove();
+    } else {
+        outcome.status = 405;
+        outcome.error = QStringLiteral("不支持此请求方法。");
+    }
+
+    if (outcome.status == 204) {
+        if (status) *status = 204;
+        return QByteArray();
+    }
+    if (outcome.status == 200 && outcome.binaryPng && !outcome.png.isEmpty()) {
+        if (status) *status = 200;
+        if (mime) *mime = "image/png";
+        return outcome.png;
+    }
+    if (status) *status = outcome.status;
+    if (mime) *mime = "application/json; charset=utf-8";
+    const QJsonObject json = outcome.status == 200
+        ? QJsonObject{{QStringLiteral("ok"), true}}
+        : QJsonObject{{QStringLiteral("error"), outcome.error}};
+    return QJsonDocument(json).toJson(QJsonDocument::Compact);
 }
 
 void WebTaskApi::setDesktopHandler(std::function<bool(const QString &, bool)> handler)

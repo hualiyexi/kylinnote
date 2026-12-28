@@ -45,6 +45,7 @@ const char *const kSchema[] = {
     "timezone TEXT NOT NULL DEFAULT 'Asia/Shanghai',recurrence_series_id TEXT,occurrence_key TEXT,"
     "recurrence_cycle INTEGER NOT NULL DEFAULT 0 CHECK(recurrence_cycle>=0),continuous_reminder INTEGER NOT NULL DEFAULT 0 CHECK(continuous_reminder IN (0,1)),"
     "priority INTEGER NOT NULL DEFAULT 0 CHECK(priority BETWEEN 0 AND 3),pinned_at_utc_ms INTEGER,"
+    "pinned_order INTEGER NOT NULL DEFAULT 0 CHECK(pinned_order>=0),"
     "revision INTEGER NOT NULL DEFAULT 1 CHECK(revision>0),server_revision INTEGER NOT NULL DEFAULT 0 CHECK(server_revision>=0),"
     "created_at_utc_ms INTEGER NOT NULL,updated_at_utc_ms INTEGER NOT NULL,completed_at_utc_ms INTEGER,abandoned_at_utc_ms INTEGER,"
     "UNIQUE(id,kind),CHECK(kind='task' OR parent_id IS NULL),CHECK(parent_id IS NULL OR parent_id<>id),"
@@ -91,7 +92,7 @@ const char *const kSchema[] = {
     "FOREIGN KEY(entity_id) REFERENCES entities(id) ON DELETE CASCADE)",
     "CREATE TABLE desktop_notes("
     "id TEXT PRIMARY KEY,entity_id TEXT NOT NULL REFERENCES entities(id) ON DELETE CASCADE,device_id TEXT NOT NULL,"
-    "color INTEGER NOT NULL DEFAULT 0 CHECK(color BETWEEN 0 AND 5),geometry TEXT NOT NULL DEFAULT '',z_order INTEGER NOT NULL DEFAULT 0,"
+    "color INTEGER NOT NULL DEFAULT 0 CHECK(color BETWEEN 0 AND 11),geometry TEXT NOT NULL DEFAULT '',z_order INTEGER NOT NULL DEFAULT 0,"
     "layer INTEGER NOT NULL DEFAULT 1 CHECK(layer BETWEEN 0 AND 2),open INTEGER NOT NULL DEFAULT 0 CHECK(open IN (0,1)),"
     "created_at_utc_ms INTEGER NOT NULL,updated_at_utc_ms INTEGER NOT NULL,UNIQUE(entity_id,device_id))",
     "CREATE TABLE sync_bindings("
@@ -171,24 +172,32 @@ bool Database::openAt(const QString &path, QString *error)
             } else {
                 const int version = versionQuery.value(0).toInt(), application = applicationQuery.value(0).toInt(), objects = objectsQuery.value(0).toInt();
                 versionQuery.finish(); applicationQuery.finish(); objectsQuery.finish();
-                // 逐级升级：每一级各自单事务；v5/v6 先到 v7，再由 v7→v8 补全天结束日期列。
+                // 逐级升级：每一级各自单事务；v5/v6 先到 v7，再由 v7→v8 补全天结束日期列，
+                // 再由 v8→v9 补置顶/持续提醒，最后由 v9→v11 补 pinned_order 与十二色便签。
                 if (version == 0 && application == 0 && objects == 0) {
                     if (!applyPragmas(&failure) || !initializeSchema(&failure)) {}
                 } else if (application != applicationId()) {
                     failure = QStringLiteral("不是受支持的 KylinList 数据库；application_id 不匹配，拒绝迁移或改写旧数据");
                 } else if (version == 5) {
                     if (!applyPragmas(&failure) || !migrateFromV5(&failure) || !migrateFromV7(&failure)
-                        || !migrateFromV8(&failure)) {}
+                        || !migrateFromV8(&failure) || !migrateFromV9(&failure)) {}
                 } else if (version == 6) {
                     if (!applyPragmas(&failure) || !migrateFromV6(&failure) || !migrateFromV7(&failure)
-                        || !migrateFromV8(&failure)) {}
+                        || !migrateFromV8(&failure) || !migrateFromV9(&failure)) {}
                 } else if (version == 7) {
-                    if (!applyPragmas(&failure) || !migrateFromV7(&failure) || !migrateFromV8(&failure)) {}
+                    if (!applyPragmas(&failure) || !migrateFromV7(&failure) || !migrateFromV8(&failure)
+                        || !migrateFromV9(&failure)) {}
                 } else if (version == 8) {
-                    if (!applyPragmas(&failure) || !migrateFromV8(&failure)) {}
-                } else if (version != schemaVersion()) {
-                    failure = QStringLiteral("不是受支持的 KylinList 数据库；仅接受 v9（v5/v6/v7/v8 可自动升级），拒绝改写旧数据");
-                } else if (!applyPragmas(&failure)) {}
+                    if (!applyPragmas(&failure) || !migrateFromV8(&failure) || !migrateFromV9(&failure)) {}
+                } else if (version == 9) {
+                    if (!applyPragmas(&failure) || !migrateFromV9(&failure)) {}
+                } else if (version == schemaVersion()) {
+                    if (!applyPragmas(&failure)) {}
+                } else if (version == 10) {
+                    failure = QStringLiteral("检测到旧 build/1.0.x 的 schema 10（v10）数据库，不属于主线 v9→v11；拒绝自动迁移或改写，请单独核查映射");
+                } else {
+                    failure = QStringLiteral("不是受支持的 KylinList 数据库；仅接受 v11（v5/v6/v7/v8/v9 可自动升级），拒绝改写旧数据");
+                }
             }
         }
     }
@@ -224,7 +233,7 @@ bool Database::initializeSchema(QString *error)
     if (!database.transaction()) return fail(QStringLiteral("开始初始化 schema 失败: ") + database.lastError().text(), error);
     QString failure;
     for (const char *sql : kSchema) {
-        QSqlQuery query(database); if (!query.exec(QLatin1String(sql))) { failure = QStringLiteral("创建 v9 schema 失败: ") + query.lastError().text(); break; }
+        QSqlQuery query(database); if (!query.exec(QLatin1String(sql))) { failure = QStringLiteral("创建 v11 schema 失败: ") + query.lastError().text(); break; }
     }
     const QString inboxId = newUuid(), now = QString::number(utcMs(utcNow()));
     if (failure.isEmpty()) {
@@ -245,7 +254,7 @@ bool Database::initializeSchema(QString *error)
         }
     }
     QSqlQuery versions(database);
-    if (failure.isEmpty() && (!versions.exec(QStringLiteral("PRAGMA user_version=9"))
+    if (failure.isEmpty() && (!versions.exec(QStringLiteral("PRAGMA user_version=11"))
                               || !versions.exec(QStringLiteral("PRAGMA application_id=%1").arg(applicationId()))))
         failure = QStringLiteral("写入数据库标识失败: ") + versions.lastError().text();
     QSqlQuery foreign(database);
@@ -427,6 +436,100 @@ bool Database::migrateFromV8(QString *error)
         QSqlQuery versions(database);
         if (!versions.exec(QStringLiteral("PRAGMA user_version=9")))
             failure = QStringLiteral("v8→v9 升级写入版本失败");
+    }
+    if (failure.isEmpty() && !database.commit()) {
+        failure = database.lastError().text();
+        database.rollback();
+    } else if (!failure.isEmpty()) {
+        database.rollback();
+    }
+    const bool pragmaOk = restoreForeignKeys();
+    if (!failure.isEmpty()) return fail(failure, error);
+    return pragmaOk;
+}
+
+// v9 -> v11（跳过旧 build/1.0.x 占用的 schema 10）：单事务内给 entities 补 pinned_order
+// （0 = 从未手工排，>0 = 手工置顶顺序），并重建 desktop_notes 以把 color CHECK 从 0..5 扩到 0..11。
+// SQLite 不能修改 CHECK，因此关闭外键后原子重建表、逐列核对全部行与旧 ID，再按原名重建并恢复索引。
+// 旧颜色 ID、几何、层级、z-order、时间与其余表/行/凭证原样保留；失败整体回滚并拒绝打开。
+bool Database::migrateFromV9(QString *error)
+{
+    QSqlDatabase database = connection();
+    {
+        QSqlQuery off(database);
+        if (!off.exec(QStringLiteral("PRAGMA foreign_keys=OFF")))
+            return fail(QStringLiteral("v9→v11 升级无法暂停外键检查: ") + off.lastError().text(), error);
+    }
+    const auto restoreForeignKeys = [&database, error, this]() {
+        QSqlQuery on(database);
+        if (!on.exec(QStringLiteral("PRAGMA foreign_keys=ON"))) {
+            return fail(QStringLiteral("v9→v11 升级无法恢复外键检查: ") + on.lastError().text(), error);
+        }
+        return true;
+    };
+    if (!database.transaction()) {
+        const QString failure = QStringLiteral("开始 v9→v11 升级事务失败: ") + database.lastError().text();
+        restoreForeignKeys();
+        return fail(failure, error);
+    }
+    QString failure;
+    const auto run = [&](const QString &sql) {
+        QSqlQuery query(database);
+        if (!query.exec(sql)) {
+            failure = QStringLiteral("v9→v11 升级失败: ") + query.lastError().text();
+            return false;
+        }
+        return true;
+    };
+    const char *const copySteps[] = {
+        "ALTER TABLE entities ADD COLUMN pinned_order INTEGER NOT NULL DEFAULT 0 CHECK(pinned_order>=0)",
+        "CREATE TABLE desktop_notes_v11("
+            "id TEXT PRIMARY KEY,entity_id TEXT NOT NULL REFERENCES entities(id) ON DELETE CASCADE,device_id TEXT NOT NULL,"
+            "color INTEGER NOT NULL DEFAULT 0 CHECK(color BETWEEN 0 AND 11),geometry TEXT NOT NULL DEFAULT '',z_order INTEGER NOT NULL DEFAULT 0,"
+            "layer INTEGER NOT NULL DEFAULT 1 CHECK(layer BETWEEN 0 AND 2),open INTEGER NOT NULL DEFAULT 0 CHECK(open IN (0,1)),"
+            "created_at_utc_ms INTEGER NOT NULL,updated_at_utc_ms INTEGER NOT NULL,UNIQUE(entity_id,device_id))",
+        "INSERT INTO desktop_notes_v11(id,entity_id,device_id,color,geometry,z_order,layer,open,created_at_utc_ms,updated_at_utc_ms) "
+            "SELECT id,entity_id,device_id,color,geometry,z_order,layer,open,created_at_utc_ms,updated_at_utc_ms FROM desktop_notes"
+    };
+    for (const char *sql : copySteps) {
+        if (!failure.isEmpty() || !run(QString::fromLatin1(sql))) break;
+    }
+    // 重建前逐列核对旧表与新表的行数、UUID/标识和全部内容；任何差异都整体回滚，
+    // 绝不在未核验的情况下丢弃旧 desktop_notes。
+    if (failure.isEmpty()) {
+        QSqlQuery verify(database);
+        const QString statement = QStringLiteral(
+            "SELECT (SELECT COUNT(*) FROM desktop_notes),"
+            "(SELECT COUNT(*) FROM desktop_notes_v11),"
+            "(SELECT COUNT(*) FROM desktop_notes o LEFT JOIN desktop_notes_v11 n ON n.id=o.id "
+            "AND n.entity_id IS o.entity_id AND n.device_id IS o.device_id AND n.color IS o.color "
+            "AND n.geometry IS o.geometry AND n.z_order IS o.z_order AND n.layer IS o.layer "
+            "AND n.open IS o.open AND n.created_at_utc_ms IS o.created_at_utc_ms "
+            "AND n.updated_at_utc_ms IS o.updated_at_utc_ms WHERE n.id IS NULL)");
+        if (!verify.exec(statement) || !verify.next()
+            || verify.value(0).toLongLong() != verify.value(1).toLongLong()
+            || verify.value(2).toLongLong() != 0)
+            failure = QStringLiteral("v9→v11 升级桌面便签复制校验失败");
+    }
+    if (failure.isEmpty()) {
+        const char *const finishSteps[] = {
+            "DROP TABLE desktop_notes",
+            "ALTER TABLE desktop_notes_v11 RENAME TO desktop_notes",
+            "CREATE INDEX idx_desktop_device ON desktop_notes(device_id,entity_id)"
+        };
+        for (const char *sql : finishSteps) {
+            if (!failure.isEmpty() || !run(QString::fromLatin1(sql))) break;
+        }
+    }
+    if (failure.isEmpty()) {
+        QSqlQuery foreign(database);
+        if (!foreign.exec(QStringLiteral("PRAGMA foreign_key_check")) || foreign.next())
+            failure = QStringLiteral("v9→v11 升级外键检查失败");
+    }
+    if (failure.isEmpty()) {
+        QSqlQuery versions(database);
+        if (!versions.exec(QStringLiteral("PRAGMA user_version=11")))
+            failure = QStringLiteral("v9→v11 升级写入版本失败");
     }
     if (failure.isEmpty() && !database.commit()) {
         failure = database.lastError().text();

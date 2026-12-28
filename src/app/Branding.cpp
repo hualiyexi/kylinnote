@@ -1,23 +1,28 @@
 #include "Branding.h"
 
+#include <QBuffer>
 #include <QCoreApplication>
 #include <QDebug>
 #include <QDir>
 #include <QFile>
 #include <QFileInfo>
+#include <QGuiApplication>
+#include <QImage>
 #include <QJsonDocument>
 #include <QJsonObject>
 #include <QJsonParseError>
 #include <QJsonValue>
+#include <QPixmap>
 #include <QSize>
 
 #include "../Common.h"
+#include "BrandingLogoData.h"
 
 namespace kl {
 namespace Branding {
 namespace {
 
-const QString kDefaultDisplayName = QStringLiteral("麒麟清单");
+const QString kDefaultDisplayName = QStringLiteral("麒麟备忘录");
 const QString kManifestName = QStringLiteral("branding.json");
 const QString kDisplayNameKey = QStringLiteral("displayName");
 const QString kLogoKey = QStringLiteral("logo");
@@ -93,9 +98,30 @@ void applyLogo(const QString &configDir, const QString &manifestPath, const QJso
         return;
     }
     // 相对路径相对配置目录解析；也允许指向本机任意绝对路径。
-    state().logoPath = QDir::isAbsolutePath(logo)
-        ? QDir::cleanPath(logo)
-        : QDir::cleanPath(configDir + QLatin1Char('/') + logo);
+        state().logoPath = QDir::isAbsolutePath(logo)
+            ? QDir::cleanPath(logo)
+            : QDir::cleanPath(configDir + QLatin1Char('/') + logo);
+}
+
+bool hasGuiApplication()
+{
+    return qobject_cast<QGuiApplication *>(QCoreApplication::instance()) != nullptr;
+}
+
+QIcon buildDefaultIcon()
+{
+    QIcon icon;
+    for (const detail::EmbeddedIconPng &entry : detail::kBrandIconPngs) {
+        const QImage image = QImage::fromData(entry.data, static_cast<int>(entry.byteSize), "PNG");
+        if (image.isNull()) {
+            qWarning() << "[kylinlist] Branding: 内嵌品牌图标解码失败，跳过尺寸:" << entry.size;
+            continue;
+        }
+        const QPixmap pixmap = QPixmap::fromImage(image);
+        if (!pixmap.isNull())
+            icon.addPixmap(pixmap);
+    }
+    return icon;
 }
 
 } // namespace
@@ -145,6 +171,11 @@ QString displayName()
     return state().displayName;
 }
 
+QString defaultDisplayName()
+{
+    return kDefaultDisplayName;
+}
+
 QIcon appIcon()
 {
     State &s = state();
@@ -168,6 +199,45 @@ QIcon appIcon()
         }
     }
     return s.icon;
+}
+
+QIcon defaultAppIcon()
+{
+    if (!hasGuiApplication())
+        return QIcon();
+    static const QIcon cached = buildDefaultIcon();
+    return cached;
+}
+
+QIcon effectiveAppIcon()
+{
+    const QIcon custom = appIcon();
+    if (!custom.isNull()) return custom;
+    return defaultAppIcon();
+}
+
+QJsonObject webProfile()
+{
+    QJsonObject profile;
+    profile.insert(QStringLiteral("displayName"), displayName());
+
+    QString logoPng;
+    const QIcon custom = appIcon();
+    if (!custom.isNull() && hasGuiApplication()) {
+        // 转成 QImage 后按真实像素尺寸检查，避免 devicePixelRatio > 1 时超尺寸。
+        QImage image = custom.pixmap(QSize(64, 64)).toImage();
+        if (!image.isNull()) {
+            if (image.width() > 64 || image.height() > 64)
+                image = image.scaled(QSize(64, 64), Qt::KeepAspectRatio, Qt::SmoothTransformation);
+            image = image.convertToFormat(QImage::Format_ARGB32);
+            QByteArray pngBytes;
+            QBuffer buffer(&pngBytes);
+            if (buffer.open(QIODevice::WriteOnly) && image.save(&buffer, "PNG") && !pngBytes.isEmpty())
+                logoPng = QString::fromLatin1(pngBytes.toBase64());
+        }
+    }
+    profile.insert(QStringLiteral("logoPng"), logoPng);
+    return profile;
 }
 
 QString configDirectory()

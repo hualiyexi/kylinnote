@@ -86,6 +86,7 @@ import { createServer } from 'node:http'
 import { tmpdir } from 'node:os'
 import { basename, extname, isAbsolute, join, resolve, sep } from 'node:path'
 import { fileURLToPath } from 'node:url'
+import { applyDropIntent, applyViewPreference, makeDropClock } from '../tests/task-view-fixture.mjs'
 
 const SCRIPT_DIR = fileURLToPath(new URL('.', import.meta.url))
 export const DEFAULT_CHROME78 = process.platform === 'win32' ? 'C:\\Chrome78\\chrome.exe' : '/opt/chrome78/chrome'
@@ -93,7 +94,7 @@ export const DEFAULT_DIST = resolve(SCRIPT_DIR, '../dist')
 const FIXED_TOKEN = 'fixture-only-chrome78-gate'
 
 // Exact mirror of src/localweb/LocalWebServer.cpp reply().
-export const STRICT_CSP = "default-src 'none'; script-src 'self'; style-src 'self'; img-src 'self'; font-src 'self'; connect-src 'self'; frame-ancestors 'none'; base-uri 'none'; form-action 'none'"
+export const STRICT_CSP = "default-src 'none'; script-src 'self'; style-src 'self'; img-src 'self' blob:; font-src 'self'; connect-src 'self'; frame-ancestors 'none'; base-uri 'none'; form-action 'none'"
 
 const MIME = {
   '.html': 'text/html; charset=utf-8',
@@ -181,7 +182,7 @@ export function createSyntheticState(todayIso) {
     {
       id: 'gate-t1', listId: 'work', title: '门禁-alpha-计划', body: '用于 Chrome 78 门禁的合成任务说明',
       revision: '1', completed: false, starred: true, desktopOpen: false, kind: 'task', status: 'active',
-      reminders: [], tags: ['门禁甲'], allDayDate: todayIso, priority: 1, createdAtUtcMs: Date.parse(todayIso + 'T00:00:00Z'),
+      reminders: [], tags: ['门禁甲', '微信采集'], allDayDate: todayIso, priority: 1, createdAtUtcMs: Date.parse(todayIso + 'T00:00:00Z'),
     },
     {
       id: 'gate-t2', listId: 'work', title: '门禁-beta-纪要', body: '第二条合成数据',
@@ -212,7 +213,7 @@ export function createSyntheticState(todayIso) {
       { id: 'ctx-a2', title: '门禁-右键乙' },
       { id: 'ctx-a3', title: '门禁-右键丙' },
       { id: 'ctx-a4', title: '门禁-右键丁' },
-      { id: 'ctx-a5', title: '门禁-右键戊' },
+      { id: '00000000-0000-4000-8000-000000000005', title: '门禁-右键戊' },
       { id: 'ctx-a6', title: '门禁-右键己' },
       { id: 'ctx-a7', title: '门禁-右键庚' },
       { id: 'ctx-a8', title: '门禁-右键辛' },
@@ -224,7 +225,8 @@ export function createSyntheticState(todayIso) {
     ].map((row, i) => {
       const extra = row.id === 'ctx-a2' || row.id === 'ctx-a3' ? { allDayDate: shiftIsoDay(todayIso, 1) } : row.id === 'ctx-a10' ? {
         allDayDate: shiftIsoDay(todayIso, 20), allDayEndDate: shiftIsoDay(todayIso, 22),
-        recurrence: 'weekly', tags: ['副本源标签'],
+        recurrence: 'weekly', tags: ['副本源标签', '邮件实验组', '微信采集'],
+        body: '- 正文项目\n  - 嵌套项目\n\n1. 有序项目\n\n- [x] 检查项',
         checklist: [{ id: 'chk-a10-1', text: '核对副本清单项', done: true }],
         reminders: [{ id: 'rem-a10-1', triggerAtUtcMs: shanghaiMs(shiftIsoDay(todayIso, 20), '08:30'), delivered: false }],
       } : row.id === 'ctx-a12' ? {
@@ -245,7 +247,12 @@ export function createSyntheticState(todayIso) {
     autostart: false, autostartWritable: true, showCompleted: false,
     showDetails: false, sidebarHidden: false, calendarWeeks: 5,
   }
-  return { lists, tasks, folders: [], sections: [], filters: [], inboxId: 'inbox', settings, nextSerial: 1000 }
+  return { lists, tasks, folders: [], sections: [], filters: [], inboxId: 'inbox', settings, nextSerial: 1000,
+    dropVersion: makeDropClock(),
+    viewPreferences: { all: { mode: 'timeline', views: { list: { order: 'default' }, timeline: { group: 'none' } } } },
+    workspaceWidths: { sidebar: 0, detail: 0 },
+    brand: { displayName: '麒麟备忘录', logoPng: '' }, avatar: null,
+    handoff: { phase: 'idle', handshakeId: '', acknowledged: false, message: '' }, handoffEvents: [] }
 }
 
 function makeSnapshot(state) {
@@ -269,6 +276,7 @@ function makeSnapshot(state) {
     sections: clone(state.sections),
     filters: clone(state.filters || []),
     inboxId: state.inboxId,
+    dropVersion: state.dropVersion(state),
   }
 }
 
@@ -305,11 +313,12 @@ export function startGateServer(distDir) {
         sendJson(res, 401, { error: '会话失效（门禁合成服务要求 Bearer）' })
         return
       }
-      const binary = req.method === 'POST' && /^\/api\/v1\/tasks\/[^/]+\/attachments$/.test(p) &&
-        req.headers['content-type'] === 'application/octet-stream'
+      const avatarUpload = req.method === 'PUT' && p === '/api/v1/profile/avatar'
+      const binary = avatarUpload || (req.method === 'POST' && /^\/api\/v1\/tasks\/[^/]+\/attachments$/.test(p) &&
+        req.headers['content-type'] === 'application/octet-stream')
       const chunks = []
       let rawLength = 0
-      const maximum = binary ? 2 * 1024 * 1024 : 1024 * 1024
+      const maximum = avatarUpload ? 4 * 1024 * 1024 : binary ? 2 * 1024 * 1024 : 1024 * 1024
       for await (const chunk of req) {
         const bytes = Buffer.from(chunk)
         chunks.push(bytes)
@@ -322,11 +331,42 @@ export function startGateServer(distDir) {
       else {
         try { body = rawBody.length ? JSON.parse(rawBody.toString('utf8')) : {} } catch { sendJson(res, 400, { error: 'bad json' }); return }
       }
+      if (p.startsWith('/api/v1/update/handshake/') && req.method === 'POST') {
+        if (p.endsWith('/ack')) {
+          state.handoffEvents.push({ ...body, titleAtAck: state.tasks.find(task => task.id === 'gate-t1')?.title })
+          state.handoff.acknowledged = body.ok === true
+          if (!body.ok) Object.assign(state.handoff, { phase: 'failed', message: body.message })
+        }
+        sendJson(res, 200, state.handoff)
+        return
+      }
       // Record parsed JSON or synthetic binary evidence, never authorization/session headers.
       apiLog.push({ method: req.method, path: p, body: binary ? { binaryHex: rawBody.toString('hex') } : body,
         ...(binary ? { uploadName: Buffer.from(String(req.headers['x-kylinlist-file-name'] || ''), 'base64').toString('utf8'),
           uploadRevision: String(req.headers['x-kylinlist-revision'] || '') } : {}) })
 
+      if (p === '/api/v1/profile/brand' && req.method === 'GET') {
+        sendJson(res, 200, state.brand)
+        return
+      }
+      if (p === '/api/v1/profile/avatar') {
+        if (req.method === 'GET') {
+          if (!state.avatar) { res.writeHead(204); res.end(); return }
+          res.writeHead(200, { 'Content-Type': 'image/png' })
+          res.end(state.avatar)
+          return
+        }
+        if (req.method === 'PUT' && req.headers['content-type'] === 'image/png' && rawBody[0] === 137) state.avatar = rawBody
+        else if (req.method === 'DELETE') state.avatar = null
+        else { sendJson(res, 415, { error: '门禁仅接受 PNG 图像夹具。' }); return }
+        sendJson(res, 200, { ok: true })
+        return
+      }
+      if (p === '/api/v1/workspace-widths' && ['GET', 'PUT'].includes(req.method)) {
+        if (req.method === 'PUT') Object.assign(state.workspaceWidths, body)
+        sendJson(res, 200, state.workspaceWidths)
+        return
+      }
       if (req.method === 'GET' && p === '/api/v1/tasks') {
         sendJson(res, 200, makeSnapshot(state))
         return
@@ -459,6 +499,12 @@ export function startGateServer(distDir) {
         return best
       }
 
+      if (p === '/api/v1/view-preferences' && req.method === 'GET') {
+        sendJson(res, 200, { preferences: state.viewPreferences }); return
+      }
+      if (p === '/api/v1/view-preferences' && req.method === 'PUT') {
+        sendJson(res, 200, { preference: applyViewPreference(state.viewPreferences, body) }); return
+      }
       if (p === '/api/v1/settings') {
         if (req.method === 'GET') { sendJson(res, 200, { settings: { ...state.settings } }); return }
         if (req.method === 'PUT') {
@@ -939,62 +985,12 @@ export function startGateServer(distDir) {
         }
 
         if (op === 'drop' && req.method === 'POST') {
-          const allowedDrop = ['orderedIds', 'targetSection', 'targetDate', 'pinned', 'detachParent', 'adjustDate', 'adjustPinned', 'targetParentId']
-          if (Object.keys(body).some(k => !allowedDrop.includes(k))) { sendJson(res, 400, { error: '拖放请求包含不支持的字段。' }); return }
-          if (!Array.isArray(body.orderedIds) || !body.orderedIds.length) { sendJson(res, 400, { error: '目标段顺序必须包含 1 到 5000 个任务。' }); return }
-          const targetParentId = body.targetParentId || ''
-          if (targetParentId) {
-            const parent = state.tasks.find(t => t.id === targetParentId)
-            if (body.detachParent || body.adjustDate !== false || body.adjustPinned !== false ||
-                !parent || !isTaskActive(parent) || !isTaskActive(task) || parent.listId !== task.listId) {
-              sendJson(res, 409, { error: '拖放目标已变化或不符合排序规则，请刷新后重试。' })
-              return
-            }
-            let anc = parent.parentId
-            while (anc) {
-              if (anc === task.id) { sendJson(res, 409, { error: '不能把任务移动到自身或其后代下。' }); return }
-              anc = state.tasks.find(t => t.id === anc)?.parentId || null
-            }
-            // Enforce real TaskStore::moveEntityForDrop contract: orderedIds must contain targetParentId.
-            if (!body.orderedIds.includes(targetParentId)) {
-              sendJson(res, 409, { error: '目标段必须包含父任务' })
-              return
-            }
-          }
-          const targetSection = String(body.targetSection || '')
-          let targetListId = task.listId
-          if (targetSection.startsWith('list:')) {
-            const targetList = state.lists.find(l => l.id === targetSection.slice(5) && !l.archived)
-            if (!targetList) { sendJson(res, 400, { error: '目标清单不存在或已归档。' }); return }
-            targetListId = targetList.id
-          }
-          const seen = new Set()
-          for (const oid of body.orderedIds) {
-            const item = state.tasks.find(t => t.id === oid)
-            if (!item || seen.has(oid) || item.listId !== targetListId) { sendJson(res, 409, { error: '目标段任务不属于目标清单或重复。' }); return }
-            seen.add(oid)
-          }
-          if (!seen.has(task.id)) { sendJson(res, 400, { error: '目标段必须包含拖动任务。' }); return }
-
-          // All validation passed: commit atomically (changed rows only bump revision).
-          const reparentChanged = !!(targetParentId && task.parentId !== targetParentId)
-          body.orderedIds.forEach((oid, index) => {
-            const item = state.tasks.find(t => t.id === oid)
-            let changed = item.sortOrder !== index
-            if (item.id === task.id) {
-              const nextListId = targetSection.startsWith('list:') ? targetListId : item.listId
-              if (nextListId !== item.listId) { item.listId = nextListId; item.sectionId = null; changed = true }
-              if (targetParentId && item.parentId !== targetParentId) { item.parentId = targetParentId; changed = true }
-            }
-            if (changed) { item.sortOrder = index; bump(item); normalizeSyntheticTask(item) }
-          })
-          if (reparentChanged) {
-            const parent = state.tasks.find(t => t.id === targetParentId)
-            if (parent) bump(parent)
-          }
-          sendJson(res, 200, makeSnapshot(state))
+          const applied = applyDropIntent(state, task, body, state.dropVersion(state), item => { bump(item); normalizeSyntheticTask(item) })
+          if (!applied) sendJson(res, 409, { error: '拖放目标已变化或不符合排序规则，请刷新后重试。' })
+          else sendJson(res, 200, makeSnapshot(state))
           return
         }
+
 
         if (op === 'checklist') {
           if (!checkRev(task.revision)) return
@@ -1208,9 +1204,12 @@ export async function runChrome78Gate(options = {}) {
 
   const server = await startGateServer(distDir)
   const profile = mkdtempSync(join(tmpdir(), 'kylinlist-c78-profile-'))
-  const headless = options.headless !== false
+  // Chrome 78's headless mode does not expose the forced dark preference.
+  const headless = options.headless ?? !options.dark
   const args = [
-    ...(headless ? ['--headless', '--disable-gpu'] : []),
+    ...(headless ? ['--headless'] : []),
+    '--disable-gpu',
+    ...(options.dark ? ['--force-dark-mode'] : []),
     '--no-sandbox',
     '--no-first-run',
     '--no-default-browser-check',
@@ -1452,7 +1451,7 @@ export async function runChrome78Gate(options = {}) {
 
     const moveMouseToLogo = async () => {
       const pt = await evaluate(`(() => {
-        const logo = document.querySelector('nav.rail .logo');
+        const logo = document.querySelector('nav.rail .profile-avatar');
         const r = logo.getBoundingClientRect();
         return { x: Math.round(r.left + r.width / 2), y: Math.round(r.top + r.height / 2) };
       })()`)
@@ -1605,6 +1604,10 @@ export async function runChrome78Gate(options = {}) {
     // ------------------------------------------------------------------
     await navigate(`${server.origin}/#token=${FIXED_TOKEN}`)
     await until('root #app mounted with task list rows', `!!document.querySelector('.workspace') && !!document.querySelector('#view-name') && document.querySelectorAll('.task-row').length >= 1`)
+    await pollNode(() => server.apiLog.some(entry => entry.path === '/api/v1/view-preferences' && entry.method === 'GET'))
+    record(server.state.viewPreferences.all.mode === 'timeline' &&
+      !server.apiLog.some(entry => entry.path === '/api/v1/view-preferences' && entry.method === 'PUT'),
+    'A legacy timeline preference opens list without rewriting the stored mode')
 
     const ua = await evaluate('navigator.userAgent')
     const uaMajor = Number(/Chrome\/(\d+)/.exec(ua)?.[1] || 0)
@@ -2043,6 +2046,10 @@ export async function runChrome78Gate(options = {}) {
     record(await evaluate(`document.querySelector('.detail .title-input').value === ${JSON.stringify(quickTitle)} && !document.querySelector('.draft-alert')`),
       'Attachment responses do not clear the open detail or create a false draft conflict')
     await screenshotRegion('.detail .attachments', 'attachments-detail', 10)
+    const attachmentIconHrefs = await evaluate(`Array.from(document.querySelectorAll('.detail .attachment-open svg.icon use')).map(use => use.getAttribute('href'))`)
+    record(attachmentIconHrefs.includes('#kl-document') && attachmentIconHrefs.includes('#kl-zip'),
+      'Attachment rows use native type-specific document and archive icons instead of one generic paperclip',
+      JSON.stringify(attachmentIconHrefs))
     const firstAttachmentId = attachmentState.attachments[0].id
     await realClick(`document.querySelector('.detail .attachment-open[aria-label="打开附件：季度报表.xlsx"]')`, 'Open XLSX through the controlled native-open API')
     await pollNode(() => server.apiLog.some(e => e.method === 'POST' && e.path === `/api/v1/tasks/${attachmentTargetId}/attachments/${firstAttachmentId}/open`), 5000)
@@ -2393,10 +2400,28 @@ export async function runChrome78Gate(options = {}) {
 
     // 4周 preference persisted through UI PUT and applied as weeks-4.
     const putCountBefore = server.apiLog.filter(e => e.method === 'PUT' && e.path === '/api/v1/settings').length
-    await realClick(`document.querySelector('.month-view .week-menu summary')`, 'Open 日历显示周数 menu via real mouse')
-    await until('week menu details open', `document.querySelector('.month-view .week-menu').open === true`)
-    await realClick(`Array.from(document.querySelectorAll('.month-view .week-menu .popup button')).find(b => (b.textContent || '').indexOf('4周') >= 0)`, 'Click 4周 in week menu via real mouse')
-    await until('4周 persisted and weeks-4 applied', `document.querySelector('.month-view').classList.contains('weeks-4')`)
+    const viewMenu = '.month-view .calendar-view-menu'
+    const openViewMenu = async () => {
+      await realClick(`${viewMenu} summary`, 'Open calendar view and range menu')
+      await until('Calendar view menu is open', `!!document.querySelector('${viewMenu}[open]')`)
+    }
+    const chooseCalendarView = async label => {
+      await openViewMenu()
+      await realClick(`Array.from(document.querySelectorAll('${viewMenu} .popup > button')).find(b => b.firstElementChild.textContent === ${JSON.stringify(label)})`, `Choose calendar view ${label}`)
+    }
+    await openViewMenu()
+    record(await evaluate(`(() => {
+      const rows = Array.from(document.querySelectorAll('${viewMenu} .popup > button'));
+      return rows.map(b => b.firstElementChild.textContent + ' ' + b.children[1].textContent).join('|') === '日 D/1|周 W/2|月 M/3|年 Y/4|日程 A/5' &&
+        rows[2].getAttribute('aria-pressed') === 'true' && !!rows[2].querySelector('.calendar-menu-check');
+    })()`), 'Calendar menu shows five view families, shortcut pairs and a selected check')
+    await screenshotRegion(`${viewMenu} .popup`, 'calendar-view-menu', 16)
+    await realClick(`Array.from(document.querySelectorAll('${viewMenu} .calendar-submenu-trigger')).find(b => b.textContent.includes('多周'))`, 'Open the multi-week submenu')
+    await until('Multi-week submenu is visible', `!!document.querySelector('${viewMenu} .calendar-submenu[aria-label="多周视图"]').getClientRects().length`)
+    await screenshotRegion(`${viewMenu} .calendar-submenu[aria-label="多周视图"]`, 'calendar-multi-week-menu', 16)
+    await realClick(`Array.from(document.querySelectorAll('${viewMenu} .calendar-submenu[aria-label="多周视图"] button')).find(b => b.textContent.trim().endsWith('4周'))`, 'Choose a four-week range')
+    await until('4周 persisted and weeks-4 applied', `!!document.querySelector('.month-view.view-multi-week.weeks-4')`)
+    record(await evaluate(`document.querySelectorAll('.view-multi-week .day-cell').length === 28`), 'Four-week view renders four real seven-day rows')
     const putLogs = server.apiLog.filter(e => e.method === 'PUT' && e.path === '/api/v1/settings')
     record(
       server.state.settings.calendarWeeks === 4 && putLogs.length > putCountBefore &&
@@ -2407,6 +2432,8 @@ export async function runChrome78Gate(options = {}) {
     )
 
     // Multi-day timed task: start=today 22:00 Asia/Shanghai, due=today+2 02:00 Asia/Shanghai.
+    await chooseCalendarView('月')
+    await until('Continuous month view restored for segment checks', `!!document.querySelector('.month-view.view-month .month-scroll')`)
     const shiftDayIso = (day, n) => new Date(Date.parse(`${day}T00:00:00Z`) + n * 86_400_000).toISOString().slice(0, 10)
     const shanghaiParts = ms => {
       const parts = {}
@@ -2545,11 +2572,28 @@ export async function runChrome78Gate(options = {}) {
     )
 
     // Restore 5周 (so 5-week layout and later today cell checks are stable regardless of month boundary).
-    await realClick(`document.querySelector('.month-view .week-menu summary')`, 'Reopen 日历显示周数 menu to restore 5周')
-    await until('week menu open for 5周 restore', `document.querySelector('.month-view .week-menu').open === true`)
-    await realClick(`Array.from(document.querySelectorAll('.month-view .week-menu .popup button')).find(b => (b.textContent || '').indexOf('5周') >= 0)`, 'Click 5周 to restore default')
-    await until('5周 persisted and weeks-5 applied', `document.querySelector('.month-view').classList.contains('weeks-5')`)
+    await openViewMenu()
+    await realClick(`Array.from(document.querySelectorAll('${viewMenu} .calendar-submenu-trigger')).find(b => b.textContent.includes('多周'))`, 'Reopen multi-week ranges')
+    await realClick(`Array.from(document.querySelectorAll('${viewMenu} .calendar-submenu[aria-label="多周视图"] button')).find(b => b.textContent.trim().endsWith('5周'))`, 'Restore five-week range')
+    await until('5周 persisted and weeks-5 applied', `!!document.querySelector('.month-view.view-multi-week.weeks-5')`)
     record(server.state.settings.calendarWeeks === 5, 'Restored 5周 setting persisted on server')
+    await realClick('.month-view .today-button', 'Anchor calendar at today before mode checks')
+    await dispatchKey('d', 'KeyD', 68)
+    await until('D shortcut opens day view', `!!document.querySelector('.view-day .calendar-range-grid.range-days-1')`)
+    await dispatchKey('2', 'Digit2', 50)
+    await until('2 shortcut opens week view', `document.querySelectorAll('.view-week .day-cell').length === 7`)
+    await chooseCalendarView('年')
+    await until('Year view renders all twelve months', `document.querySelectorAll('.view-year .year-month').length === 12`)
+    await chooseCalendarView('日程')
+    await until('Agenda renders dated task groups', `!!document.querySelector('.view-agenda .agenda-day .agenda-entry')`)
+    record(true, 'Calendar shortcuts and menu actions switch actual day, week, year and agenda content')
+    await chooseCalendarView('月')
+    await realClick('.month-view .calendar-more summary', 'Open calendar options')
+    await screenshotRegion('.month-view .calendar-more .popup', 'calendar-more-menu', 16)
+    await realClick(`Array.from(document.querySelectorAll('.calendar-more .popup button')).find(b => b.textContent.includes('隐藏周末'))`, 'Hide weekends via calendar options')
+    record(await evaluate(`document.querySelectorAll('.view-month .month-weekdays small').length === 6`), 'Calendar options can hide both weekend columns')
+    await realClick('.month-view .calendar-more summary', 'Reopen calendar options')
+    await realClick(`Array.from(document.querySelectorAll('.calendar-more .popup button')).find(b => b.textContent.includes('显示周末'))`, 'Restore weekends')
 
     // 回到今天 + today cell + day dialog.
     await realClick(`.month-view .today-button`, 'Month view 回到今天 click after drag')
@@ -3126,6 +3170,14 @@ export async function runChrome78Gate(options = {}) {
 
     const rowByIdExpr = id => `(window.__KL78_TITLES__ && window.__KL78_TITLES__[${JSON.stringify(id)}] ? Array.from(document.querySelectorAll('.task-row')).find(r => { const b = r.querySelector('.task-title'); return b && (b.textContent || '').trim() === window.__KL78_TITLES__[${JSON.stringify(id)}]; }) : null)`
 
+    const rightClickContext = async (point, label) => {
+      await cdp.send('Input.dispatchMouseEvent', { type: 'mouseMoved', x: point.x, y: point.y })
+      await cdp.send('Input.dispatchMouseEvent', { type: 'mousePressed', x: point.x, y: point.y, button: 'right', clickCount: 1 })
+      await cdp.send('Input.dispatchMouseEvent', { type: 'mouseReleased', x: point.x, y: point.y, button: 'right', clickCount: 1 })
+      await until(`${label}: context menu opens`, `!!document.querySelector(${JSON.stringify(rootMenuExpr)})`, 5000)
+      await delay(80)
+      record(await evaluate(`!!document.querySelector(${JSON.stringify(rootMenuExpr)})`), label)
+    }
     const rightClickRow = async (id, label, coords = null) => {
       await ensureRowVisibleForContext(id)
       await syncTitleMap()
@@ -3137,12 +3189,7 @@ export async function runChrome78Gate(options = {}) {
         return { x: Math.round(${coords ? 'r.left + ' + coords.dx : 'r.left + 40'}), y: Math.round(${coords ? 'r.top + ' + coords.dy : 'r.top + r.height / 2'}) };
       })()`)
       if (!point) { record(false, label, `row ${id} not rendered in current scope`); return }
-      await cdp.send('Input.dispatchMouseEvent', { type: 'mouseMoved', x: point.x, y: point.y })
-      await cdp.send('Input.dispatchMouseEvent', { type: 'mousePressed', x: point.x, y: point.y, button: 'right', clickCount: 1 })
-      await cdp.send('Input.dispatchMouseEvent', { type: 'mouseReleased', x: point.x, y: point.y, button: 'right', clickCount: 1 })
-      await until(`${label}: context menu opens`, `!!document.querySelector(${JSON.stringify(rootMenuExpr)})`, 5000)
-      await delay(80)
-      record(await evaluate(`!!document.querySelector(${JSON.stringify(rootMenuExpr)})`), label)
+      await rightClickContext(point, label)
     }
 
     const ensureRowVisibleForContext = async (id) => {
@@ -3452,7 +3499,7 @@ export async function runChrome78Gate(options = {}) {
     await delay(80)
 
     // 6f. 添加子任务: opens ChildTaskDialog, type title via real input, submit -> POST {title, parentId}.
-    await rightClickRow('ctx-a5', 'Open context menu on ctx-a5 for 添加子任务')
+    await rightClickRow('00000000-0000-4000-8000-000000000005', 'Open context menu on ctx-a5 for 添加子任务')
     await clickContextItem('添加子任务', 'Click 添加子任务')
     await until('ChildTaskDialog modal opens', `Array.from(document.querySelectorAll('dialog[open]')).some(d => !!d.querySelector('#child-dialog-title'))`)
     const childDlgExpr = `Array.from(document.querySelectorAll('dialog[open]')).find(d => !!d.querySelector('#child-dialog-title'))`
@@ -3465,7 +3512,7 @@ export async function runChrome78Gate(options = {}) {
     await delay(250)
     const childPost = server.apiLog.filter(e => e.method === 'POST' && e.path === '/api/v1/tasks').slice(-1)[0]
     record(
-      !!childCreated && childCreated.parentId === 'ctx-a5' && postTaskCount() === preChildPostCount + 1 &&
+      !!childCreated && childCreated.parentId === '00000000-0000-4000-8000-000000000005' && postTaskCount() === preChildPostCount + 1 &&
         !!childPost && childPost.path === '/api/v1/tasks' &&
         JSON.stringify(Object.keys(childPost.body).sort()) === JSON.stringify(['parentId', 'title']),
       '添加子任务 dialog submits POST {title, parentId} and creates child linked to ctx-a5',
@@ -3496,6 +3543,417 @@ export async function runChrome78Gate(options = {}) {
       JSON.stringify(childStripe),
     )
 
+    const rowMetaAlignment = await evaluate(`(() => {
+      const row = Array.from(document.querySelectorAll('.task-row')).find(r => (r.textContent || '').indexOf('门禁-右键癸') !== -1);
+      if (!row) return { found: false };
+      const center = row.getBoundingClientRect().top + row.getBoundingClientRect().height / 2;
+      const boxes = [];
+      row.querySelectorAll('.task-title > svg.icon, .row-list > svg.icon, .row-list > span, .row-date').forEach(el => {
+        const r = el.getBoundingClientRect();
+        boxes.push({ name: el.tagName + '.' + String(el.getAttribute('class') || ''), delta: r.top + r.height / 2 - center });
+      });
+      return { found: true, boxes };
+    })()`)
+    record(rowMetaAlignment.found && rowMetaAlignment.boxes.length >= 5 &&
+      rowMetaAlignment.boxes.every(box => Math.abs(box.delta) <= 1),
+      'Task row body/repeat/bell/list/date metadata share one vertical center line within 1px',
+      JSON.stringify(rowMetaAlignment))
+
+    const taggedRow = rowByIdExpr('ctx-a10')
+    const darkTags = await evaluate(`matchMedia('(prefers-color-scheme: dark)').matches`)
+    if (options.dark) record(darkTags, 'Chrome 78 exposes the dark preference when launched in dark mode')
+    await ensureRowVisibleForContext('ctx-a10')
+    await until('Wide task row fits two tags and an overflow count', `(${taggedRow}) && (${taggedRow}).querySelectorAll('.row-tag-visible .tag-chip').length === 2`)
+    const rowTagLook = `(() => {
+      const row = ${taggedRow};
+      const tags = row.querySelector('.row-tags');
+      const rect = tags.getBoundingClientRect();
+      const date = row.querySelector('.row-date').getBoundingClientRect();
+      const chips = Array.from(tags.querySelectorAll('.row-tag-visible .tag-chip'));
+      const count = tags.querySelector('.row-tag-visible .row-tag-more');
+      const label = row.querySelector('.task-copy > .ellipsis').getBoundingClientRect();
+      return { colors: chips.map(c => getComputedStyle(c).backgroundColor), count: count && count.textContent,
+        names: tags.getAttribute('aria-label'), titleWidth: label.width,
+        dateClear: date.left >= rect.right - 1 && date.width > 0,
+        centered: Math.abs((rect.top + rect.height / 2) - (date.top + date.height / 2)) <= 1 };
+    })()`
+    const wideRowTags = await evaluate(rowTagLook)
+    record(wideRowTags.colors.length === 2 && new Set(wideRowTags.colors).size === 2 &&
+      wideRowTags.colors.every(color => color !== 'rgba(0, 0, 0, 0)') && wideRowTags.count === '+1' &&
+      wideRowTags.names.includes('微信采集') && wideRowTags.dateClear && wideRowTags.centered,
+      'Wide task row shows distinct colored tags and complete overflow names without shifting dates', JSON.stringify(wideRowTags))
+    await screenshotRegion(taggedRow, 'task-row-tag-chips', 5)
+    await realClick(`(${taggedRow}).querySelector('.task-title')`, 'Open the same tags in the detail pane')
+    await until('Colored tags appear in detail', `document.querySelectorAll('.detail-tags .tag-chip').length === 3`)
+    const detailTags = await evaluate(`(() => {
+      const block = document.querySelector('.detail-tags');
+      return { colors: Array.from(block.querySelectorAll('.tag-chip')).map(chip => getComputedStyle(chip).backgroundColor),
+        textColors: Array.from(block.querySelectorAll('.tag-chip')).map(chip => getComputedStyle(chip).color),
+        placed: block.previousElementSibling.classList.contains('editor') && block.nextElementSibling.matches('.attachments') && !!block.querySelector('.tag-add') };
+    })()`)
+    record(detailTags.placed && detailTags.colors.slice(0, 2).join() === wideRowTags.colors.join(),
+      'Detail tag chips appear below the editor and reuse the exact row colors', JSON.stringify(detailTags))
+    const rgb = color => color.match(/\d+/g)?.map(Number) || []
+    record(detailTags.colors.every(color => rgb(color).length === 3 && Math.min(...rgb(color)) > 210) &&
+      detailTags.textColors.every(color => rgb(color).length === 3 && Math.max(...rgb(color)) < 55),
+      'Tag chips stay pale with near-black text in either browser color preference', JSON.stringify({ darkTags, ...detailTags }))
+    await screenshotRegion(`document.querySelector('.detail-tags')`, `detail-tag-chips-${darkTags ? 'dark' : 'light'}`, 10)
+    const listEditor = `document.querySelector('.detail .md-prosemirror')`
+    record(await evaluate(`(() => {
+      const editor = ${listEditor};
+      const bullet = getComputedStyle(editor.querySelector('ul > li'));
+      const nested = getComputedStyle(editor.querySelector('ul ul > li'));
+      const ordinal = getComputedStyle(editor.querySelector('ol > li'));
+      const check = getComputedStyle(editor.querySelector('.md-checklist-item'));
+      return bullet.listStyleType === 'disc' && bullet.display === 'list-item' && nested.listStyleType === 'circle' &&
+        ordinal.listStyleType === 'decimal' && check.listStyleType === 'none' && !!editor.querySelector('.md-check-box');
+    })()`), 'Reopened Markdown shows bullets, nested circles and numbering with no extra checklist bullet')
+    await screenshotRegion(listEditor, 'detail-markdown-list-markers', 8)
+
+    // Child titles open a complete detail popup, including structured Markdown,
+    // selection formatting, tags and parent restoration instead of navigation.
+    await realClick(`${rowByIdExpr('00000000-0000-4000-8000-000000000005')}.querySelector('.task-title')`, 'Open parent detail for subtask popup')
+    await until('Parent detail opens before child popup', `document.querySelector('.detail .title-input') && document.querySelector('.detail .title-input').value === '门禁-右键戊'`)
+    await realClick(`Array.from(document.querySelectorAll('.detail .children button.ellipsis')).find(b => (b.textContent || '').trim() === ${JSON.stringify(childTitleText)})`, 'Open child title in detail popup')
+    await until('Subtask detail popup opens', `!!document.querySelector('dialog.subtask-detail-dialog[open]')`)
+    const subDialog = `document.querySelector('dialog.subtask-detail-dialog[open]')`
+    record(await evaluate(`${subDialog} && ${subDialog}.querySelector('.detail .title-input').value === ${JSON.stringify(childTitleText)}`),
+      'Subtask popup embeds the full child detail instead of replacing the parent page')
+    record(await evaluate(`getComputedStyle(${subDialog}.querySelector('.attachment-input')).display === 'none'`),
+      'Native file picker input stays hidden inside the subtask dialog')
+    const emptyChildLayout = await evaluate(`(() => {
+      const popup = ${subDialog};
+      const r = popup.getBoundingClientRect();
+      const layout = pane => {
+        const title = pane.querySelector('.title-input');
+        const body = pane.querySelector('.md-prosemirror');
+        const header = pane.querySelector('.detail-header');
+        const footer = pane.querySelector('.detail-footer');
+        return { titleBorder: getComputedStyle(title).borderTopWidth, titlePad: getComputedStyle(title).paddingLeft,
+          titleHeight: title.offsetHeight, bodyLine: getComputedStyle(body).lineHeight,
+          headerHeight: header.offsetHeight, footerHeight: footer.offsetHeight, footerMargin: getComputedStyle(footer).marginTop };
+      };
+      return { w: r.width, h: r.height, top: r.top, center: r.left + r.width / 2,
+        modal: layout(popup), docked: layout(document.querySelector('.workspace > .detail')),
+        parent: document.querySelector('.workspace > .detail .title-input').value,
+        parentSelected: ${rowByIdExpr('00000000-0000-4000-8000-000000000005')}.classList.contains('selected'),
+        emptyAttachmentsHidden: popup.querySelector('.attachments').getClientRects().length === 0,
+        focusIsClose: document.activeElement === popup.querySelector('.modal-close') };
+    })()`)
+    record(emptyChildLayout.w === 610 && emptyChildLayout.h === 500 && emptyChildLayout.top === 96 && emptyChildLayout.center === 720,
+      'Subtask popup uses the 610×500 task-detail surface with a 10% top offset', JSON.stringify(emptyChildLayout))
+    record(JSON.stringify(emptyChildLayout.modal) === JSON.stringify(emptyChildLayout.docked) &&
+      emptyChildLayout.modal.titleBorder === '0px' && emptyChildLayout.modal.footerMargin === '0px' && emptyChildLayout.emptyAttachmentsHidden,
+      'Docked and modal detail share the title, body and toolbar layout without form chrome or empty attachments', JSON.stringify(emptyChildLayout))
+    record(emptyChildLayout.parent === '门禁-右键戊' && emptyChildLayout.parentSelected && emptyChildLayout.focusIsClose,
+      'Opening a child keeps the parent visible and selected behind the modal without placing an editing caret', JSON.stringify(emptyChildLayout))
+    await realClick(`${subDialog}.querySelector('.detail-writing-space')`, 'Click the blank space below the empty body')
+    record(await evaluate(`(() => {
+      const editor = ${subDialog}.querySelector('.md-prosemirror');
+      const p = editor.firstElementChild;
+      const title = ${subDialog}.querySelector('.title-input').getBoundingClientRect();
+      return document.activeElement === editor && p.contains(getSelection().anchorNode) && getSelection().isCollapsed &&
+        p.offsetHeight === 21 && Math.abs(p.getBoundingClientRect().top - title.bottom - 8) <= 1;
+    })()`), 'A click in the lower blank area places the caret in the first body line just below the title')
+    await screenshotRegion(`${subDialog}`, 'subtask-empty-first-line', 8)
+    const plusButton = `${subDialog}.querySelector('button.md-line-plus')`
+    const lineMenu = `${subDialog}.querySelector('.md-line-menu')`
+    const emptyBodyBeforeLine = await evaluate(`${subDialog}.querySelector('.md-prosemirror').innerHTML`)
+    await until('Empty first line has one scoped gutter button', `!!(${plusButton}) && getComputedStyle(${plusButton}).visibility === 'visible'`)
+    await realClick(plusButton, 'Open empty line format menu inside the subtask dialog')
+    await until('Row format menu opens in the top-layer detail', `!!(${lineMenu}) && getComputedStyle(${lineMenu}).visibility === 'visible'`)
+    const lineItems = await evaluate(`Array.from((${lineMenu}).querySelectorAll('[role="menuitem"]')).map(item => item.getAttribute('aria-label'))`)
+    record(['正文', '一级标题', '二级标题', '三级标题', '无序列表', '有序列表', '检查项', '引用', '分割线', '附件', '子任务', '标签']
+      .every(label => lineItems.includes(label)), 'Row format menu offers supported block and host actions', JSON.stringify(lineItems))
+    await screenshotRegion(lineMenu, 'detail-line-plus-menu', 8)
+    await dispatchKey('Escape', 'Escape', 27)
+    record(await evaluate(`!(${lineMenu}) && ${subDialog}.querySelector('.md-prosemirror').innerHTML === ${JSON.stringify(emptyBodyBeforeLine)}`),
+      'Closing the line action menu leaves the editable document unchanged')
+    const addTagButton = `${subDialog}.querySelector('.tag-add')`
+    const tagSearchInput = `${subDialog}.querySelector('.md-tag-search')`
+    const emptyBodyBeforeTag = await evaluate(`${subDialog}.querySelector('.md-prosemirror').innerHTML`)
+    await realClick(addTagButton, 'Open candidate tags from the round plus button')
+    await until('Tag picker opens with focus in its transient search field', `${tagSearchInput} && document.activeElement === ${tagSearchInput}`)
+    await cdp.send('Input.insertText', { text: 'fuben' })
+    await until('Plus tag picker shares pinyin suggestions', `${subDialog}.querySelector('.md-tag-picker [role="option"]').textContent.trim() === '副本源标签'`)
+    await screenshotRegion(`${subDialog}.querySelector('.md-tag-picker')`, 'detail-tag-picker', 6)
+    await dispatchKey('Escape', 'Escape', 27)
+    record(await evaluate(`${subDialog} && !${tagSearchInput} && document.activeElement === ${addTagButton} &&
+      ${subDialog}.querySelector('.md-prosemirror').innerHTML === ${JSON.stringify(emptyBodyBeforeTag)}`),
+      'Escaping the tag plus closes only the picker, restores focus and inserts no body text')
+    await realClick(addTagButton, 'Reopen tag choices and select an existing item')
+    await until('Reopened tag search is focused', `${tagSearchInput} && document.activeElement === ${tagSearchInput}`)
+    await cdp.send('Input.insertText', { text: 'fuben' })
+    await dispatchKey('Enter', 'Enter', 13)
+    await pollNode(() => server.state.tasks.find(t => t.id === childCreated.id).tags?.includes('副本源标签'), 5000)
+    await realClick(`${subDialog}.querySelector('button[aria-label="移除标签：副本源标签"]')`, 'Remove the chosen tag from the chip')
+    await pollNode(() => !server.state.tasks.find(t => t.id === childCreated.id).tags?.includes('副本源标签'), 5000)
+    record(await evaluate(`${subDialog}.querySelector('.md-prosemirror').innerHTML === ${JSON.stringify(emptyBodyBeforeTag)}`),
+      'Adding and removing a tag through the chip strip silently saves metadata without touching Markdown')
+    await realClick(`${subDialog}.querySelector('.format-menu > button')`, 'Open the shared detail format strip')
+    record(await evaluate(`(() => {
+      const panel = ${subDialog}.querySelector('.detail-format-layer');
+      if (!panel) return false;
+      const buttons = Array.from(panel.querySelectorAll('button'));
+      const top = buttons[0].getBoundingClientRect().top;
+      return buttons.length >= 14 && buttons.every(b => Math.abs(b.getBoundingClientRect().top - top) <= 1 && b.hasAttribute('aria-label')) &&
+        panel.querySelectorAll('.editor-format-divider').length === 3;
+    })()`), 'Detail footer opens a single grouped row of fourteen or more labeled tools')
+    await screenshotRegion(`${subDialog}`, 'subtask-format-strip', 8)
+    await realClick(`${subDialog}.querySelector('.detail-format-layer [aria-label="段落样式"]')`, 'Open footer paragraph styles')
+    record(await evaluate(`${subDialog}.querySelectorAll('.editor-tools-heading button').length === 7`), 'Footer paragraph styles offer body text and six heading levels')
+    await dispatchKey('Escape', 'Escape', 27)
+    await until('Escape closes the heading submenu only', `!${subDialog}.querySelector('.editor-tools-heading') && !!${subDialog}.querySelector('.detail-format-layer')`)
+    await dispatchKey('Escape', 'Escape', 27)
+    await realClick(`${subDialog}.querySelector('.md-prosemirror > p')`, 'Return to the first line after closing the formatting strip')
+    for (const ch of '## ') await cdp.send('Input.insertText', { text: ch })
+    await until('Markdown heading converts immediately', `!!${subDialog}.querySelector('.md-prosemirror h2')`)
+    await cdp.send('Input.insertText', { text: '即时标题' })
+    record(await evaluate(`${subDialog}.querySelector('.md-prosemirror h2') && ${subDialog}.querySelector('.md-prosemirror h2').textContent === '即时标题'`),
+      'Heading input rule creates a persistent structured heading node')
+    await dispatchKey('Enter', 'Enter', 13)
+    for (const ch of '**粗体**') await cdp.send('Input.insertText', { text: ch })
+    await until('Inline bold Markdown renders immediately', `Array.from(${subDialog}.querySelectorAll('.md-prosemirror strong')).some(e => e.textContent === '粗体')`)
+    record(await evaluate(`Array.from(${subDialog}.querySelectorAll('.md-prosemirror strong')).some(e => e.textContent === '粗体')`),
+      'Inline bold input rule creates a strong mark without a preview toggle')
+    await dispatchKey('z', 'KeyZ', 90, 2)
+    await until('Ctrl+Z restores Markdown source instead of the strong mark', `!Array.from(${subDialog}.querySelectorAll('.md-prosemirror strong')).some(e => e.textContent === '粗体') && ${subDialog}.querySelector('.md-prosemirror').textContent.includes('**粗体**')`)
+    record(await evaluate(`!Array.from(${subDialog}.querySelectorAll('.md-prosemirror strong')).some(e => e.textContent === '粗体') && ${subDialog}.querySelector('.md-prosemirror').textContent.includes('**粗体**')`),
+      'Markdown editor Ctrl+Z undoes the input rule back to Markdown source')
+    await dispatchKey('Backspace', 'Backspace', 8)
+    await cdp.send('Input.insertText', { text: '*' })
+    await until('Retyping the closing delimiter restores the strong mark', `Array.from(${subDialog}.querySelectorAll('.md-prosemirror strong')).some(e => e.textContent === '粗体')`)
+    await dispatchKey('Enter', 'Enter', 13)
+    await cdp.send('Input.insertText', { text: '浮工具' })
+    await dispatchKey('z', 'KeyZ', 90, 2)
+    await until('Ctrl+Z removes ordinary typed text', `!${subDialog}.querySelector('.md-prosemirror').textContent.includes('浮工具')`)
+    record(await evaluate(`!${subDialog}.querySelector('.md-prosemirror').textContent.includes('浮工具')`),
+      'Markdown editor Ctrl+Z undoes ordinary text input')
+    await dispatchKey('y', 'KeyY', 89, 2)
+    await until('Ctrl+Y restores ordinary typed text', `${subDialog}.querySelector('.md-prosemirror').textContent.includes('浮工具')`)
+    record(await evaluate(`${subDialog}.querySelector('.md-prosemirror').textContent.includes('浮工具')`),
+      'Markdown editor Ctrl+Y redoes ordinary text input')
+    const bubbleSelection = await evaluate(`(() => {
+      const p = Array.from(${subDialog}.querySelectorAll('.md-prosemirror p')).find(e => e.textContent === '浮工具');
+      if (!p) return null;
+      const r = p.getBoundingClientRect();
+      return { x1: Math.round(r.left + 2), x2: Math.round(r.right - 2), y: Math.round(r.top + r.height / 2) };
+    })()`)
+    record(!!bubbleSelection, 'Locate plain text for a real mouse selection', JSON.stringify(bubbleSelection))
+    if (bubbleSelection) {
+      await cdp.send('Input.dispatchMouseEvent', { type: 'mouseMoved', x: bubbleSelection.x1, y: bubbleSelection.y })
+      await cdp.send('Input.dispatchMouseEvent', { type: 'mousePressed', x: bubbleSelection.x1, y: bubbleSelection.y, button: 'left', buttons: 1, clickCount: 1 })
+      await cdp.send('Input.dispatchMouseEvent', { type: 'mouseMoved', x: bubbleSelection.x2, y: bubbleSelection.y, button: 'left', buttons: 1 })
+      await cdp.send('Input.dispatchMouseEvent', { type: 'mouseReleased', x: bubbleSelection.x2, y: bubbleSelection.y, button: 'left', buttons: 0, clickCount: 1 })
+    }
+    await until('Selection floating toolbar appears above the text', `(() => {
+      const bubble = ${subDialog}.querySelector('.md-selection-bubble');
+      const range = getSelection();
+      return bubble && getComputedStyle(bubble).visibility === 'visible' && range.rangeCount &&
+        range.getRangeAt(0).getBoundingClientRect().top - bubble.getBoundingClientRect().bottom >= 5;
+    })()`)
+    record(await evaluate(`(() => {
+      const bubble = ${subDialog}.querySelector('.md-selection-bubble');
+      return ['段落样式','加粗','斜体','删除线','下划线','高亮','高亮颜色','行内代码','链接']
+        .every(label => !!bubble.querySelector('[aria-label="' + label + '"]'));
+    })()`), 'Selection toolbar clears the text and exposes the complete set of inline actions')
+    await screenshotRegion(`${subDialog}`, 'subtask-markdown-selection-bubble', 8)
+    await realClick(`${subDialog}.querySelector('.md-selection-bubble button[aria-label="加粗"]')`, 'Apply bold from the selection floating toolbar')
+    await until('Selection toolbar applies strong mark', `Array.from(${subDialog}.querySelectorAll('.md-prosemirror strong')).some(e => e.textContent === '浮工具')`)
+    record(await evaluate(`Array.from(${subDialog}.querySelectorAll('.md-prosemirror strong')).some(e => e.textContent === '浮工具')`),
+      'Floating toolbar preserves selection and applies the requested inline format')
+    await realClick(`${subDialog}.querySelector('.md-selection-bubble button[aria-label="下划线"]')`, 'Underline the selected text')
+    await until('Underline applies to the current selection', `Array.from(${subDialog}.querySelectorAll('.md-prosemirror u')).some(u => u.textContent === '浮工具')`)
+    await realClick(`${subDialog}.querySelector('.md-selection-bubble button[aria-label="高亮颜色"]')`, 'Open selection highlight colors')
+    await until('Five color swatches are visible', `${subDialog}.querySelectorAll('.editor-tools-colors .editor-swatch').length === 5`)
+    await screenshotRegion(`${subDialog}`, 'subtask-selection-highlight-colors', 8)
+    await realClick(`${subDialog}.querySelector('.editor-tools-colors button[aria-label="绿色"]')`, 'Apply green highlight')
+    await until('Green highlighter marks the selected text', `Array.from(${subDialog}.querySelectorAll('.md-prosemirror mark[data-highlight="green"]')).some(mark => mark.textContent === '浮工具')`)
+    record(await evaluate(`${subDialog}.querySelector('.md-selection-bubble [aria-label="高亮"]').getAttribute('aria-pressed') === 'true'`),
+      'Selection tools apply underline and green highlight and reflect the active formatting')
+    await dispatchKey('Escape', 'Escape', 27)
+    await until('Escape hides only the selection toolbar', `!${subDialog}.querySelector('.md-selection-bubble') && !!document.querySelector('dialog.subtask-detail-dialog[open]')`)
+    record(await evaluate(`!${subDialog}.querySelector('.md-selection-bubble') && !!document.querySelector('dialog.subtask-detail-dialog[open]')`),
+      'Escape dismisses the floating toolbar without closing the subtask dialog')
+    await dispatchKey('ArrowRight', 'ArrowRight', 39)
+    await dispatchKey('Enter', 'Enter', 13)
+    await cdp.send('Input.insertText', { text: '键盘选择' })
+    await dispatchKey('Home', 'Home', 36, 8)
+    await until('Keyboard selection opens the floating toolbar', `!!${subDialog}.querySelector('.md-selection-bubble')`)
+    record(await evaluate(`!!${subDialog}.querySelector('.md-selection-bubble')`),
+      'Shift+Home keyboard selection opens the same floating toolbar')
+    await realClick(`${subDialog}.querySelector('.md-selection-bubble button[aria-label="链接"]')`, 'Open the selection link editor')
+    await realClick(`${subDialog}.querySelector('.md-link-input')`, 'Focus the scoped link input')
+    await cdp.send('Input.insertText', { text: 'javascript:alert(1)' })
+    await realClick(`${subDialog}.querySelector('.md-link-editor button[type="submit"]')`, 'Submit an unsafe link')
+    await until('Unsafe link remains in the editor with a visible error', `!!${subDialog}.querySelector('.md-link-editor [role="alert"]')`)
+    record(await evaluate(`!!${subDialog}.querySelector('.md-link-editor [role="alert"]') && !${subDialog}.querySelector('.md-prosemirror a[href^="javascript:"]')`),
+      'Link editor rejects javascript URLs without creating an anchor')
+    await realClick(`${subDialog}.querySelector('.md-link-input')`, 'Refocus link input for a safe URL')
+    await dispatchKey('a', 'KeyA', 65, 2)
+    await cdp.send('Input.insertText', { text: 'https://example.com' })
+    await realClick(`${subDialog}.querySelector('.md-link-editor button[type="submit"]')`, 'Save a safe HTTPS link')
+    await until('Safe link renders as an isolated external anchor', `(() => { const a = Array.from(${subDialog}.querySelectorAll('.md-prosemirror a')).find(e => e.textContent === '键盘选择'); return a && a.href === 'https://example.com/' && a.target === '_blank' && a.rel === 'noopener noreferrer'; })()`)
+    record(await evaluate(`(() => { const a = Array.from(${subDialog}.querySelectorAll('.md-prosemirror a')).find(e => e.textContent === '键盘选择'); return !!(a && a.href === 'https://example.com/' && a.target === '_blank' && a.rel === 'noopener noreferrer'); })()`),
+      'Safe HTTPS links render with a new-tab noopener/noreferrer contract')
+    await dispatchKey('ArrowRight', 'ArrowRight', 39)
+    await dispatchKey('Enter', 'Enter', 13)
+    await delay(1000)
+    const imePatchMark = server.apiLog.filter(e => e.method === 'PATCH' && e.path === '/api/v1/tasks/' + childCreated.id).length
+    await evaluate(`${subDialog}.querySelector('.md-prosemirror').dispatchEvent(new CompositionEvent('compositionstart', { bubbles: true, data: '' }))`)
+    await cdp.send('Input.insertText', { text: '中文' })
+    await until('Composition text reaches ProseMirror in Chrome 78', `${subDialog}.querySelector('.md-prosemirror').textContent.includes('中文')`)
+    await delay(950)
+    const imePatches = server.apiLog.slice(imePatchMark).filter(e => e.method === 'PATCH' && e.path === '/api/v1/tasks/' + childCreated.id)
+    record(!imePatches.some(e => e.body && String(e.body.body || '').includes('中文')),
+      'Synthetic composition events defer autosave before compositionend in Chrome 78')
+    record(await evaluate(`!${subDialog}.querySelector('.detail-footer > [role="status"], .detail-footer > .text-action')`),
+      'Unsaved body changes do not add a save action or status to the detail footer')
+    await evaluate(`${subDialog}.querySelector('.md-prosemirror').dispatchEvent(new CompositionEvent('compositionend', { bubbles: true, data: '中文' }))`)
+    await delay(1000)
+    record((server.state.tasks.find(t => t.id === childCreated.id).body || '').includes('中文'),
+      'Committed Chinese composition text autosaves after compositionend')
+    await evaluate(`(() => {
+      const editor = ${subDialog}.querySelector('.md-prosemirror');
+      const data = new DataTransfer();
+      data.setData('text/html', '<img src="https://invalid.example/x.png" onerror="alert(1)"><b>不保留 HTML</b>');
+      data.setData('text/plain', Array.from({ length: 36 }, (_, i) => '粘贴行' + (i + 1)).join('\\n') + '\\n定位行');
+      editor.dispatchEvent(new ClipboardEvent('paste', { bubbles: true, cancelable: true, clipboardData: data }));
+    })()`)
+    await until('Rich paste is reduced to multiline plain text', `${subDialog}.querySelector('.md-prosemirror').textContent.includes('定位行') && !${subDialog}.querySelector('.md-prosemirror img, .md-prosemirror b')`)
+    record(await evaluate(`${subDialog}.querySelector('.md-prosemirror').textContent.includes('粘贴行1') && ${subDialog}.querySelector('.md-prosemirror').textContent.includes('定位行') && !${subDialog}.querySelector('.md-prosemirror img, .md-prosemirror b')`),
+      'Synthetic rich HTML paste preserves multiline text without HTML or external images')
+    await evaluate(`${subDialog}.querySelector('.detail-scroll').scrollTop = ${subDialog}.querySelector('.detail-scroll').scrollHeight`)
+    await delay(120)
+    await dispatchKey('Home', 'Home', 36, 8)
+    await until('Long document selection reopens the visible toolbar', `!!${subDialog}.querySelector('.md-selection-bubble')`)
+    const longBubble = await evaluate(`(() => {
+      const bubble = ${subDialog}.querySelector('.md-selection-bubble');
+      const scroll = ${subDialog}.querySelector('.detail-scroll');
+      if (!bubble) return null;
+      const b = bubble.getBoundingClientRect(), s = scroll.getBoundingClientRect();
+      return { top: b.top, right: b.right, bottom: b.bottom, left: b.left, scrollTop: s.top, scrollRight: s.right, scrollBottom: s.bottom, scrollLeft: s.left };
+    })()`)
+    record(!!longBubble && longBubble.top >= longBubble.scrollTop - 1 && longBubble.right <= longBubble.scrollRight + 1 &&
+      longBubble.bottom <= longBubble.scrollBottom + 1 && longBubble.left >= longBubble.scrollLeft - 1,
+      'Long-document selection toolbar stays inside the visible detail scroll area', JSON.stringify(longBubble))
+    await screenshotRegion(`${subDialog}`, 'subtask-long-document-selection', 8)
+    await dispatchKey('z', 'KeyZ', 90, 2)
+    await until('Undo removes the multiline paste as one history entry', `!${subDialog}.querySelector('.md-prosemirror').textContent.includes('定位行')`)
+    record(await evaluate(`!${subDialog}.querySelector('.md-prosemirror').textContent.includes('定位行')`),
+      'Multiline paste can be undone without rebuilding the editor')
+    await dispatchKey('Enter', 'Enter', 13)
+    for (const ch of '- [ ] ') await cdp.send('Input.insertText', { text: ch })
+    await until('Checklist Markdown creates a structured item', `!!${subDialog}.querySelector('.md-checklist-item')`)
+    record(await evaluate(`(() => { const box = ${subDialog}.querySelector('.md-check-box'); const cs = getComputedStyle(box); const r = box.getBoundingClientRect(); return cs.borderTopStyle === 'solid' && cs.borderTopWidth === '1px' && r.width === 17 && r.height === 17; })()`),
+      'Structured checklist renders a visible 17px bordered checkbox')
+    await cdp.send('Input.insertText', { text: '检查项' })
+    await dispatchKey('Enter', 'Enter', 13)
+    await until('List Enter creates a second checklist item', `${subDialog}.querySelectorAll('.md-checklist-item').length === 2`)
+    await cdp.send('Input.insertText', { text: '后续项' })
+    record(await evaluate(`${subDialog}.querySelectorAll('.md-checklist-item').length === 2 && ${subDialog}.querySelectorAll('.md-checklist-item')[1].getAttribute('data-checked') === 'false'`),
+      'Checklist Enter creates a new unchecked item instead of plain text')
+    await realClick(`${subDialog}.querySelector('.md-check-box')`, 'Toggle the first structured checklist item')
+    await until('Checklist toggles checked state', `${subDialog}.querySelector('.md-checklist-item').getAttribute('data-checked') === 'true'`)
+    record(await evaluate(`${subDialog}.querySelector('.md-checklist-item').getAttribute('data-checked') === 'true' && ${subDialog}.querySelectorAll('.md-checklist-item')[1].getAttribute('data-checked') === 'false'`),
+      'Checklist pointer handling toggles only the intended item')
+    await dispatchKey('Enter', 'Enter', 13)
+    await dispatchKey('Enter', 'Enter', 13)
+    await cdp.send('Input.insertText', { text: '父级链接' })
+    await dispatchKey('Home', 'Home', 36, 8)
+    await until('Internal link text selection toolbar appears', `!!${subDialog}.querySelector('.md-selection-bubble')`)
+    await realClick(`${subDialog}.querySelector('.md-selection-bubble button[aria-label="链接"]')`, 'Open internal task link editor')
+    await realClick(`${subDialog}.querySelector('.md-link-input')`, 'Focus internal task link input')
+    await cdp.send('Input.insertText', { text: 'kl:00000000-0000-4000-8000-000000000005' })
+    await realClick(`${subDialog}.querySelector('.md-link-editor button[type="submit"]')`, 'Save internal task link')
+    await until('Internal kl link renders', `Array.from(${subDialog}.querySelectorAll('.md-prosemirror a')).some(a => a.textContent === '父级链接' && a.getAttribute('href') === 'kl:00000000-0000-4000-8000-000000000005')`)
+    await realClick(`Array.from(${subDialog}.querySelectorAll('.md-prosemirror a')).find(a => a.textContent === '父级链接')`, 'Follow internal kl task link')
+    await until('Internal link navigates inside the child dialog stack', `${subDialog}.querySelector('.detail .title-input').value === '门禁-右键戊'`)
+    record(await evaluate(`${subDialog}.querySelector('.detail .title-input').value === '门禁-右键戊'`),
+      'Internal kl links use application navigation instead of external protocol navigation')
+    await realClick(`${subDialog}.querySelector('button[aria-label="返回上一项"]')`, 'Return from linked parent to child in the dialog stack')
+    await until('Dialog back returns to the child editor', `${subDialog}.querySelector('.detail .title-input').value === ${JSON.stringify(childTitleText)}`)
+    record(await evaluate(`${subDialog}.querySelector('.detail .title-input').value === ${JSON.stringify(childTitleText)}`),
+      'Subtask dialog back preserves the nested navigation stack')
+    await realClick(`${subDialog}.querySelector('.md-prosemirror > p')`, 'Focus the task description for hashtag input')
+    await dispatchKey('End', 'End', 35, 2)
+    await dispatchKey('Enter', 'Enter', 13)
+    await cdp.send('Input.insertText', { text: '#' })
+    const tagPicker = `${subDialog}.querySelector('.md-tag-picker')`
+    await until('Hash alone shows existing tags', `${tagPicker} && ${tagPicker}.querySelectorAll('[role="option"]').length > 1`)
+    await cdp.send('Input.insertText', { text: 'cai' })
+    await until('Pinyin narrows suggestions to 微信采集', `${tagPicker} && ${tagPicker}.textContent.trim() === '微信采集'`)
+    record(await evaluate(`(() => {
+      const picker = ${tagPicker};
+      const caret = getSelection().getRangeAt(0).getBoundingClientRect();
+      const r = picker.getBoundingClientRect();
+      return !${subDialog}.querySelector('.detail-tags .tag-input') && getComputedStyle(picker).visibility === 'visible' && r.top >= caret.bottom + 4;
+    })()`), 'Description hashtag uses a caret-anchored popup without a separate tag field')
+    await screenshotRegion(`${subDialog}`, 'subtask-hashtag-pinyin', 8)
+    await dispatchKey('Enter', 'Enter', 13)
+    await cdp.send('Input.insertText', { text: '#ce' })
+    await until('No results offer to create exactly the typed label', `${tagPicker} && ${tagPicker}.textContent.includes('创建标签 “ce”')`)
+    await screenshotRegion(`${subDialog}`, 'subtask-hashtag-create', 8)
+    await realClick(`${tagPicker}.querySelector('button')`, 'Create the exact hashtag from the suggestion row')
+    await pollNode(() => (server.state.tasks.find(t => t.id === childCreated.id).tags || []).includes('ce'), 5000)
+    const taggedChild = server.state.tasks.find(t => t.id === childCreated.id)
+    record(taggedChild.tags.includes('微信采集') && taggedChild.tags.includes('ce') && !/#(?:cai|ce)/.test(taggedChild.body),
+      'Choosing and creating hashtags persists task metadata without leaving query tokens in the Markdown body')
+    await until('The child detail accepts attachments after saving the tag', `Array.from(${subDialog}.querySelectorAll('button')).some(button => button.textContent.trim() === '添加附件' && !button.disabled)`)
+    await evaluate(`(() => {
+      const data = new DataTransfer();
+      data.items.add(new File(['synthetic attachment'], '弹窗附件.txt', { type: 'text/plain' }));
+      ${subDialog}.querySelector('.detail-scroll').dispatchEvent(new DragEvent('drop', { bubbles: true, cancelable: true, dataTransfer: data }));
+    })()`)
+    await until('Dropping a file on the modal adds its attachment row', `!!${subDialog}.querySelector('.attachment-open[aria-label="打开附件：弹窗附件.txt"]')`)
+    record(server.state.tasks.find(t => t.id === childCreated.id).attachments.some(item => item.originalName === '弹窗附件.txt'),
+      'An attachment dropped on the child detail is uploaded to the child, not the visible parent')
+    await screenshotRegion(`${subDialog}`, 'subtask-markdown-tags-attachments', 8)
+    await cdp.send('Emulation.setDeviceMetricsOverride', { width: 390, height: 810, deviceScaleFactor: 1, mobile: false })
+    await delay(150)
+    const narrowDialog = await evaluate(`(() => { const r = ${subDialog}.getBoundingClientRect(); return { left: r.left, top: r.top, right: r.right, bottom: r.bottom, width: innerWidth, height: innerHeight }; })()`)
+    record(narrowDialog.left >= 0 && narrowDialog.top >= 0 && narrowDialog.right <= narrowDialog.width && narrowDialog.bottom <= narrowDialog.height,
+      'Subtask detail dialog stays inside a 390x810 viewport', JSON.stringify(narrowDialog))
+    await cdp.send('Emulation.setDeviceMetricsOverride', { width: 1440, height: 960, deviceScaleFactor: 1, mobile: false })
+    await delay(150)
+    await dispatchKey('Escape', 'Escape', 27)
+    await until('Subtask popup closes after flush', `!document.querySelector('dialog.subtask-detail-dialog[open]')`)
+    await delay(1000)
+    const childAfterPopup = server.state.tasks.find(t => t.id === childCreated.id)
+    record(!!childAfterPopup && childAfterPopup.body.includes('## 即时标题') && childAfterPopup.body.includes('**粗体**') &&
+      /<u>[^\n]*浮工具[^\n]*<\/u>/.test(childAfterPopup.body) && /<mark data-color="green">[^\n]*浮工具[^\n]*<\/mark>/.test(childAfterPopup.body) &&
+      childAfterPopup.body.includes('[键盘选择](https://example.com)') &&
+      childAfterPopup.body.includes('中文') && childAfterPopup.body.includes('- [x] 检查项') &&
+      childAfterPopup.body.includes('- [ ] 后续项') && childAfterPopup.body.includes('[父级链接](kl:00000000-0000-4000-8000-000000000005)'),
+      'Structured Markdown edits serialize and persist through the existing task body contract',
+      childAfterPopup && childAfterPopup.body)
+    record(await evaluate(`document.querySelector('.detail .title-input') && document.querySelector('.detail .title-input').value === '门禁-右键戊'`),
+      'Closing the child popup restores the original parent detail')
+    await dispatchKey('Escape', 'Escape', 27)
+    await until('Parent detail closes before narrow row inspection', `!document.querySelector('.detail .title-input')`)
+    await cdp.send('Emulation.setDeviceMetricsOverride', { width: 390, height: 810, deviceScaleFactor: 1, mobile: false })
+    await delay(150)
+    const narrowMetaAlignment = await evaluate(`(() => {
+      const row = Array.from(document.querySelectorAll('.task-row')).find(r => (r.textContent || '').indexOf('门禁-右键癸') !== -1);
+      if (!row) return { found: false };
+      const center = row.getBoundingClientRect().top + row.getBoundingClientRect().height / 2;
+      const boxes = [];
+      row.querySelectorAll('.task-title > svg.icon, .row-list > svg.icon, .row-list > span, .row-date').forEach(el => {
+        const r = el.getBoundingClientRect();
+        if (r.width && r.height) boxes.push({ name: el.tagName + '.' + String(el.getAttribute('class') || ''), delta: r.top + r.height / 2 - center });
+      });
+      return { found: true, boxes };
+    })()`)
+    record(narrowMetaAlignment.found && narrowMetaAlignment.boxes.length >= 4 && narrowMetaAlignment.boxes.every(box => Math.abs(box.delta) <= 1),
+      'Visible task row metadata remains vertically centered at 390px width', JSON.stringify(narrowMetaAlignment))
+    const narrowRowTags = await evaluate(rowTagLook)
+    record(narrowRowTags.colors.length < 2 && ['+2', '+3'].includes(narrowRowTags.count) && narrowRowTags.dateClear &&
+      narrowRowTags.titleWidth >= 42 && narrowRowTags.names === wideRowTags.names,
+      'Narrow task row collapses excess tags into +N while leaving usable space for the title and date', JSON.stringify(narrowRowTags))
+    await screenshotRegion(taggedRow, 'task-row-tag-chips-narrow', 5)
+    await cdp.send('Emulation.setDeviceMetricsOverride', { width: 1440, height: 960, deviceScaleFactor: 1, mobile: false })
+    await until('Expanding the same row restores both visible tag chips', `(${taggedRow}).querySelectorAll('.row-tag-visible .tag-chip').length === 2`)
+
     // 6g. 关联主任务: opens ParentPickerDialog, select candidate -> POST drop with targetParentId & parent in orderedIds.
     await rightClickRow('ctx-a6', 'Open context menu on ctx-a6 for 关联主任务')
     await clickContextItem('关联主任务', 'Click 关联主任务')
@@ -3503,36 +3961,20 @@ export async function runChrome78Gate(options = {}) {
     const parentDlgExpr = `Array.from(document.querySelectorAll('dialog[open]')).find(d => !!d.querySelector('#parent-picker-title'))`
     await until('Parent candidates include ctx-a1', `Array.from(${parentDlgExpr}.querySelectorAll('.parent-candidate')).some(b => (b.textContent || '').trim() === '门禁-右键甲')`)
     const preDropCount = server.apiLog.filter(e => e.method === 'POST' && e.path === '/api/v1/tasks/ctx-a6/drop').length
-    const preDropInboxListIds = server.state.tasks.filter(t => !t.deleted && t.listId === 'inbox').map(t => t.id)
+    const preDropRanks = Object.fromEntries(server.state.tasks.filter(task => task.id !== 'ctx-a6').map(task => [task.id, task.sortOrder]))
     await realClick(`Array.from(${parentDlgExpr}.querySelectorAll('.parent-candidate')).find(b => (b.textContent || '').trim() === '门禁-右键甲')`, 'Choose 门禁-右键甲 as parent candidate')
     await until('ParentPickerDialog closes after selection', `!(${parentDlgExpr}) || !(${parentDlgExpr}).open`)
     const dropLogged = await pollNode(() => server.apiLog.filter(e => e.method === 'POST' && e.path === '/api/v1/tasks/ctx-a6/drop').length > preDropCount, 5000)
     await delay(200)
     const dropReq = server.apiLog.slice().reverse().find(e => e.method === 'POST' && e.path === '/api/v1/tasks/ctx-a6/drop')
     const ctxA6After = server.state.tasks.find(t => t.id === 'ctx-a6')
-    const ordered = (dropReq && dropReq.body && Array.isArray(dropReq.body.orderedIds)) ? dropReq.body.orderedIds : []
-    // Every non-deleted inbox peer appears exactly once in orderedIds (full target order, no reordering of unrelated rows).
-    const remainingSet = new Set(preDropInboxListIds.filter(x => x !== 'ctx-a6'))
-    const nonMovedInOrder = ordered.filter(x => x !== 'ctx-a6' && x !== 'ctx-a1')
-    const originalNonMovedOrder = preDropInboxListIds.filter(x => x !== 'ctx-a6' && x !== 'ctx-a1' && x !== 'ctx-a1')
-    const expectedNonMovedOrder = preDropInboxListIds.filter(x => x !== 'ctx-a6')
-    // Remove existing ctx-a1 children (none before) when comparing untouched non-parent peers:
-    const peersOtherThanParentAndSource = ordered.filter(x => x !== 'ctx-a6' && x !== 'ctx-a1')
-    const untouchedOriginalOrder = expectedNonMovedOrder.filter(x => !ctxA6After || true).filter(x => {
-      // All tasks after ctx-a1 in original order that aren't moved descendants keep their relative order.
-      const t = server.state.tasks.find(row => row.id === x)
-      return !(t && t.parentId === 'ctx-a1')
-    })
-    void nonMovedInOrder; void originalNonMovedOrder; void untouchedOriginalOrder
     record(
-      dropLogged && !!dropReq && dropReq.body.targetParentId === 'ctx-a1' &&
-        new Set(ordered).size === ordered.length &&
-        preDropInboxListIds.every(tid => ordered.includes(tid)) &&
-        ordered.indexOf('ctx-a1') < ordered.indexOf('ctx-a6') &&
-        dropReq.body.adjustDate === false && dropReq.body.adjustPinned === false &&
-        dropReq.body.targetSection === 'list:inbox' &&
-        ctxA6After.parentId === 'ctx-a1',
-      '关联主任务 sends full-snapshot /drop (targetParentId, all inbox peers once, parent before child, adjust false) and sets parentId',
+      dropLogged && !!dropReq && dropReq.body.targetId === 'ctx-a1' &&
+        dropReq.body.mode === 'manual' && dropReq.body.placement === 'inside' &&
+        /^[1-9][0-9]*$/.test(dropReq.body.version) && !('orderedIds' in dropReq.body) &&
+        ctxA6After.parentId === 'ctx-a1' &&
+        server.state.tasks.filter(task => task.id !== 'ctx-a6').every(task => task.sortOrder === preDropRanks[task.id]),
+      '关联主任务 sends the versioned inside intent without rewriting unrelated sibling ranks',
       `dropBody=${JSON.stringify(dropReq && dropReq.body)}, parentId=${ctxA6After && ctxA6After.parentId}, cmdError=${await evaluate(`Array.from(document.querySelectorAll('.tasks .notice[role="alert"], dialog[open] [role="alert"]')).map(e => e.textContent.trim()).join('|')`)}`,
     )
 
@@ -3546,6 +3988,37 @@ export async function runChrome78Gate(options = {}) {
     await clickContextItem('取消置顶', 'Execute 取消置顶 from context menu')
     await pollNode(() => server.state.tasks.find(t => t.id === 'ctx-a7').starred === false, 5000)
     record(hasUnpinItem && server.state.tasks.find(t => t.id === 'ctx-a7').starred === false, 'Pinned task shows 取消置顶 and executing it sets starred=false')
+
+    const desktopContextButton = label => `Array.from(document.querySelectorAll(${JSON.stringify(rootMenuExpr + ' > .context-entry > button')})).find(b => b.textContent.trim() === ${JSON.stringify(label)})`
+    const desktopContextRoundTrip = async (id, openMenu, scene, verifyDetail) => {
+      const start = server.apiLog.length
+      const baseline = server.state.tasks.map(task => [task.id, !!task.desktopOpen, !!task.starred])
+      const target = () => server.state.tasks.find(task => task.id === id)
+      await openMenu(`${scene}: open task context menu`)
+      await screenshotRegion(rootMenuExpr, scene === 'List row' ? 'desktop-task-list-menu' : 'desktop-task-board-menu', 8)
+      await realClick(desktopContextButton('贴到桌面'), `${scene}: pin only this task to the desktop`)
+      record(await pollNode(() => target().desktopOpen === true), `${scene}: task is attached to the desktop`)
+      record(await evaluate(`!document.querySelector('.detail .title-input')`), `${scene}: desktop action does not open task detail`)
+      if (verifyDetail) await verifyDetail()
+      await openMenu(`${scene}: reopen the same task context menu`)
+      await realClick(desktopContextButton('从桌面移除便签'), `${scene}: remove only this desktop note`)
+      record(await pollNode(() => target().desktopOpen === false), `${scene}: desktop note is removed`)
+      const writes = server.apiLog.slice(start).filter(entry => entry.method !== 'GET')
+      record(writes.length === 2 && writes.every((entry, index) => entry.method === 'PUT' &&
+        entry.path === `/api/v1/tasks/${encodeURIComponent(id)}/desktop-note` && entry.body.open === (index === 0)) &&
+        JSON.stringify(baseline) === JSON.stringify(server.state.tasks.map(task => [task.id, !!task.desktopOpen, !!task.starred])),
+      `${scene}: desktop actions never change another task or its task-list pin`, JSON.stringify(writes))
+    }
+    await closeDetailViaEsc()
+    await desktopContextRoundTrip('ctx-a7', label => rightClickRow('ctx-a7', label), 'List row', async () => {
+      await realClick(`(${rowByIdExpr('ctx-a7')}).querySelector('.task-title')`, 'Open the same task in detail')
+      await realClick('.detail summary[aria-label="详情更多操作"]', 'Open detail menu after pinning via the task row')
+      record(await evaluate(`Array.from(document.querySelectorAll('.detail .popup button')).some(b =>
+        b.textContent.trim() === '从桌面移除便签' && b.getAttribute('aria-pressed') === 'true')`),
+      'The existing detail menu reflects the desktop state set by the task row')
+      await dispatchKey('Escape', 'Escape', 27)
+      await closeDetailViaEsc()
+    })
 
     // 6i. 放弃 / 恢复为待办 on ctx-a8.
     await rightClickRow('ctx-a8', 'Open context menu on ctx-a8 for 放弃')
@@ -3755,6 +4228,37 @@ export async function runChrome78Gate(options = {}) {
       JSON.stringify(miniCollapsedInfo),
     )
 
+    const listMiniHandle = `document.querySelector('.list-mini-calendar .mini-handle')`
+    const readMiniHandle = `(() => {
+      const button = ${listMiniHandle};
+      const box = button.getBoundingClientRect(), style = getComputedStyle(button);
+      const icon = getComputedStyle(button.querySelector('.icon'));
+      return { opacity: style.opacity, width: box.width, height: box.height,
+        inset: box.top - button.parentElement.getBoundingClientRect().top,
+        radius: style.borderRadius, bg: style.backgroundColor, icon: icon.color, transform: icon.transform };
+    })()`
+    await cdp.send('Input.dispatchMouseEvent', { type: 'mouseMoved', x: 550, y: 300 })
+    await evaluate(`document.activeElement.blur()`)
+    await until('Mini handle is hidden outside the calendar', `getComputedStyle(${listMiniHandle}).opacity === '0'`)
+    record((await evaluate(readMiniHandle)).opacity === '0', 'List mini calendar hides the handle with no hover or focus')
+    await screenshotRegion('.list-mini-calendar', 'list-mini-calendar-idle')
+    const miniHover = await evaluate(`(() => {
+      const r = document.querySelector('.list-mini-calendar .mini-day').getBoundingClientRect();
+      return { x: Math.round(r.left + r.width / 2), y: Math.round(r.top + r.height / 2) };
+    })()`)
+    await cdp.send('Input.dispatchMouseEvent', { type: 'mouseMoved', ...miniHover })
+    await until('Mini calendar hover reveals the expand control', `getComputedStyle(${listMiniHandle}).opacity === '1'`)
+    const collapsedHandle = await evaluate(readMiniHandle)
+    record(collapsedHandle.opacity === '1' && collapsedHandle.width === 36 && collapsedHandle.height === 12 && collapsedHandle.inset === 1 &&
+      collapsedHandle.radius === '0px 0px 4px 4px' && collapsedHandle.bg === 'rgba(25, 25, 25, 0.2)' &&
+      collapsedHandle.icon === 'rgb(255, 255, 255)' && /^matrix\(-1, [^,]+, [^,]+, -1,/.test(collapsedHandle.transform),
+      'Hover shows a gray tab with a white upward expand triangle at the separator', JSON.stringify(collapsedHandle))
+    await screenshotRegion('.list-mini-calendar', 'list-mini-calendar-hover-collapsed')
+    await cdp.send('Input.dispatchMouseEvent', { type: 'mouseMoved', x: 550, y: 300 })
+    await evaluate(`${listMiniHandle}.focus()`)
+    await until('Keyboard focus reveals the mini calendar handle', `getComputedStyle(${listMiniHandle}).opacity === '1'`)
+    record((await evaluate(readMiniHandle)).opacity === '1', 'Mini calendar arrow remains available to keyboard users without hover')
+
     await miniClick('.mini-handle', 'Expand mini calendar via handle')
     await delay(120)
     const expandedInfo = await evaluate(`(() => {
@@ -3776,6 +4280,9 @@ export async function runChrome78Gate(options = {}) {
       'Expanded mini calendar renders exactly 42 day cells and 7 weekday headers',
       JSON.stringify(expandedInfo),
     )
+    await until('Expand animation finishes with a down arrow', `getComputedStyle(${listMiniHandle}.querySelector('.icon')).transform === 'none'`)
+    const expandedHandle = await evaluate(readMiniHandle)
+    record(expandedHandle.opacity === '1' && expandedHandle.transform === 'none', 'Expanded list mini calendar shows the white downward collapse triangle', JSON.stringify(expandedHandle))
     await screenshotRegion('.mini-calendar', 'mini-calendar-expanded')
 
     // 12-month panel via title button, prev/next year, pick month.
@@ -4139,7 +4646,7 @@ export async function runChrome78Gate(options = {}) {
     )
     const getBeforeSeedRefresh = server.apiLog.filter(e => e.method === 'GET' && e.path === '/api/v1/tasks').length
     await realClick(`document.querySelector('.task-header summary[aria-label="清单选项"]')`, 'Open list options to refresh seeded filter data')
-    await delay(120)
+    await until('Seed refresh control finishes any in-flight snapshot load', `Array.from(document.querySelectorAll('.task-header details.menu[open] .popup button')).some(b => (b.textContent || '').includes('刷新') && !b.disabled)`)
     await clickByText('.task-header details.menu[open] .popup button', '刷新', 'Refresh snapshot after filter seed tasks')
     await pollNode(() => server.apiLog.filter(e => e.method === 'GET' && e.path === '/api/v1/tasks').length > getBeforeSeedRefresh, 5000)
     await until('Seeded overdue task appears after snapshot refresh', `Array.from(document.querySelectorAll('.task-row')).some(r => (r.textContent || '').indexOf(${JSON.stringify(overdueSeedTitle)}) !== -1)`)
@@ -4751,6 +5258,302 @@ export async function runChrome78Gate(options = {}) {
       JSON.stringify({ post: resetCopy.post && resetCopy.post.body, tasks: resetTasks.map(task => ({ title: task.title, completed: task.completed, status: task.status, kind: task.kind })) }),
     )
 
+    const boardSections = Array.from({ length: 6 }, (_, i) => ({
+      id: `gate-board-section-${i}`, listId: resetCopy.created.id,
+      name: `门禁分组 ${i + 1}`, revision: '1', sortOrder: 100 + i,
+    }))
+    server.state.sections.push(...boardSections)
+    const boardParent = resetTasks.find(task => task.title === '门禁复制-未完成任务')
+    const boardLast = resetTasks.find(task => task.title === '门禁复制-完成任务')
+    boardParent.sectionId = boardSections[0].id
+    resetTasks.find(task => task.kind === 'note').sectionId = boardSections[0].id
+    boardLast.sectionId = boardSections[5].id
+    const boardChild = { ...boardParent, id: 'gate-board-child', parentId: boardParent.id,
+      title: '随父任务显示的子任务，长标题会换行，不能把元信息挤到下一列' }
+    server.state.tasks.push(boardChild, ...['整理长标题和日期信息', '核对桌面启动', '检查离线安装包', '补齐不同清单的待办'].map((title, index) => ({
+      ...boardParent, id: `gate-board-preview-${index}`, sectionId: boardSections[index + 1].id, title,
+    })))
+    await until('Background refresh loads the synthetic groups', `Array.from(document.querySelectorAll('.group-title')).some(b => b.textContent.includes('门禁分组 6'))`)
+    const taskOptions = 'summary[aria-label="清单选项"]'
+    const openTaskOptions = async label => {
+      if (!await evaluate(`document.querySelector('.task-header ${taskOptions}').parentElement.open`))
+        await realClick(`.task-header ${taskOptions}`, label)
+      await until(`${label}: options are visible`, `Array.from(document.querySelectorAll('.view-quick-row button')).some(b => b.getClientRects().length > 0)`)
+    }
+    const viewLogStart = server.apiLog.length
+    const switchListView = async (label, selector) => {
+      await openTaskOptions(`Open list options for ${label}`)
+      record(await evaluate(`document.querySelectorAll('.view-quick-row button').length === 2 &&
+        !document.querySelector('button[aria-label="时间线视图"]')`), 'View picker shows only list and board')
+      await realClick(`document.querySelector('.view-quick-row button[aria-label=${JSON.stringify(label)}]')`, `Choose ${label}`)
+      await until(`${label} renders its own content`, `!!document.querySelector(${JSON.stringify(selector)})`)
+    }
+    await switchListView('看板视图', '.board-view .board-column')
+    const parentCard = `.board-card[data-task-id="${boardParent.id}"]`
+    const lastCard = `.board-card[data-task-id="${boardLast.id}"]`
+    const boardDesktopPath = `/api/v1/tasks/${encodeURIComponent(boardParent.id)}/desktop-note`
+    const openBoardTaskMenu = async label => {
+      const point = await evaluate(`(() => {
+        const r = document.querySelector(${JSON.stringify(parentCard + ' .board-card-open')}).getBoundingClientRect();
+        return { x: Math.round(r.left + r.width / 2), y: Math.round(r.top + r.height / 2) };
+      })()`)
+      await rightClickContext(point, label)
+    }
+    const lastColumn = `.board-column[data-column-key="section:${boardSections[5].id}"]`
+    const boardWidth = await evaluate(`document.querySelector('.board-scroll').clientWidth`)
+    const boardSpace = await evaluate(`({
+      hasDock: !!document.querySelector('#workspace-detail, .detail-divider'),
+      right: document.querySelector('.board-view').closest('.tasks').getBoundingClientRect().right,
+      viewport: innerWidth, groups: document.querySelectorAll('.board-column').length,
+    })`)
+    record(!boardSpace.hasDock && Math.abs(boardSpace.right - boardSpace.viewport) <= 1 && boardSpace.groups >= 6,
+      'Board uses the whole task workspace without a detail column', JSON.stringify(boardSpace))
+    record(await evaluate(`(() => {
+      const p = document.querySelector(${JSON.stringify(parentCard)});
+      const child = document.querySelector('[data-task-id="gate-board-child"]');
+      const column = p.closest('.board-column');
+      const r = column.getBoundingClientRect();
+      const next = column.nextElementSibling.getBoundingClientRect();
+      const stack = p.closest('.board-card-stack');
+      const nextStack = Array.from(stack.parentElement.children).filter(el => el.classList.contains('board-card-stack'));
+      const between = nextStack[1].getBoundingClientRect().top - nextStack[0].getBoundingClientRect().bottom;
+      return p.parentElement === child.parentElement && child.getBoundingClientRect().top >= p.getBoundingClientRect().bottom &&
+        next.left - r.right >= 20 && between >= 7 && between <= 12;
+    })()`), 'Board has separated groups and evenly spaced cards, with child tasks within the parent card')
+    await screenshotRegion('.board-view', 'group-board-layout', 4)
+
+    const sortTrigger = '.task-header summary[aria-label="排序与分组"]'
+    await realClick(sortTrigger, 'Open sort and grouping menu over the board')
+    const menuOnTop = selector => `(() => {
+      const menu = document.querySelector(${JSON.stringify(selector)});
+      if (!menu) return false;
+      const r = menu.getBoundingClientRect();
+      return r.left >= 7 && r.right <= innerWidth - 7 && r.top >= 7 && r.bottom <= innerHeight - 7 &&
+        menu.contains(document.elementFromPoint(r.left + r.width / 2, r.top + r.height / 2)) &&
+        Array.from(menu.querySelectorAll('button')).filter(b => { const rect = b.getBoundingClientRect(); return !b.disabled && rect.top >= r.top && rect.bottom <= r.bottom; })
+          .every(b => { const rect = b.getBoundingClientRect(); return b.contains(document.elementFromPoint(rect.left + rect.width / 2, rect.top + rect.height / 2)); });
+    })()`;
+    record(await evaluate(menuOnTop('.popup.popup-viewport')), 'Sorting menu is above the board and stays inside the viewport')
+    await screenshotRegion('.tasks[aria-labelledby="view-name"]', 'group-board-sort-menu', 4)
+    await dispatchKey('ArrowDown', 'ArrowDown', 40)
+    record(await evaluate(`!!document.activeElement.closest('.popup-viewport button')`), 'Arrow keys stay in the floating sort menu')
+    await dispatchKey('Escape', 'Escape', 27)
+    await until('Escape returns focus to the sort trigger', `document.activeElement.matches(${JSON.stringify(sortTrigger)}) && !document.querySelector('.popup-viewport')`)
+
+    await realClick(`${parentCard} .board-card-arrow`, 'Collapse a card subtree without opening detail')
+    record(await evaluate(`!document.querySelector('.board-detail, [data-task-id="gate-board-child"]')`), 'Card folding is separate from opening detail')
+    await realClick(`${parentCard} .board-card-arrow`, 'Expand the card subtree again')
+    await realClick(`${parentCard} .board-card-open`, 'Open a card in the floating editor')
+    await until('The existing editor opens as a floating board detail', `!!document.querySelector('.board-detail[role="dialog"] .title-input')`)
+    record(await evaluate(`(() => {
+      const a = document.querySelector(${JSON.stringify(parentCard)}).getBoundingClientRect();
+      const d = document.querySelector('.board-detail').getBoundingClientRect();
+      return d.left > a.right && d.height < innerHeight - 60 && document.querySelector('.board-scroll').clientWidth === ${boardWidth};
+    })()`), 'Detail opens to the right of the clicked card without shrinking the board')
+    await screenshotRegion('.tasks[aria-labelledby="view-name"]', 'group-board-floating-detail', 4)
+    await setInputValue('.board-detail .title-input', '', 'Enter an invalid title in the board detail')
+    await realClick('.board-detail .close-detail', 'Attempt to close the invalid board draft')
+    await until('An invalid draft remains visible with its save error', `!!document.querySelector('.board-detail .draft-alert')`)
+    const beforeRejectedDesktopAction = server.apiLog.length
+    await openBoardTaskMenu('Open card context menu while its draft cannot save')
+    await realClick(desktopContextButton('贴到桌面'), 'Try to pin a task with an invalid draft to the desktop')
+    await until('The failed desktop action keeps the draft and closes the context menu',
+      `!!document.querySelector('.board-detail .draft-alert') && !document.querySelector(${JSON.stringify(rootMenuExpr)})`)
+    await openBoardTaskMenu('Reopen context menu after the failed desktop action')
+    record((await contextLabels()).includes('贴到桌面') && !boardParent.desktopOpen &&
+      !server.apiLog.slice(beforeRejectedDesktopAction).some(entry => entry.path === boardDesktopPath),
+    'A failed save leaves the desktop action unpinned and makes no desktop request')
+    await dispatchKey('Escape', 'Escape', 27)
+    await openTaskOptions('Open view menu while the board draft cannot save')
+    await realClick('.view-quick-row button[aria-label="列表视图"]', 'Attempt to switch away from the invalid draft')
+    record(await evaluate(`!!document.querySelector('.board-detail .draft-alert') && !!document.querySelector('.board-scroll')`),
+      'Switching views cannot hide an invalid board draft')
+    await setInputValue('.board-detail .title-input', boardParent.title, 'Restore the valid title')
+    await dispatchKey('Escape', 'Escape', 27)
+    await until('Closing detail restores card focus and board width', `!document.querySelector('.board-detail') &&
+      document.activeElement.matches(${JSON.stringify(parentCard + ' .board-card-open')}) && document.querySelector('.board-scroll').clientWidth === ${boardWidth}`)
+    await desktopContextRoundTrip(boardParent.id, openBoardTaskMenu, 'Board card')
+
+    await evaluate(`(() => { const b = document.querySelector('.board-scroll'); b.scrollLeft = b.scrollWidth; })()`)
+    record(await evaluate(`(() => {
+      const b = document.querySelector('.board-scroll');
+      const c = document.querySelector(${JSON.stringify(lastColumn)}).getBoundingClientRect();
+      return b.scrollLeft > 0 && c.left >= b.getBoundingClientRect().left && c.right <= b.getBoundingClientRect().right - 10;
+    })()`), 'The last group and right-hand breathing room are reachable by scrolling')
+    await realClick(`${lastColumn} summary`, 'Open the last group menu near the right edge')
+    record(await evaluate(menuOnTop('.board-column-popup')), 'Rightmost group menu is not clipped by the horizontal scroller')
+    await screenshotRegion('.tasks[aria-labelledby="view-name"]', 'group-board-last-menu', 4)
+    await dispatchKey('Escape', 'Escape', 27)
+    await realClick(`${lastCard} .board-card-open`, 'Open the card at the right edge')
+    record(await evaluate(`document.querySelector('.board-detail').getBoundingClientRect().right <
+      document.querySelector(${JSON.stringify(lastCard)}).getBoundingClientRect().left`), 'Rightmost card detail flips to the left')
+    await dispatchKey('Escape', 'Escape', 27)
+    await cdp.send('Emulation.setDeviceMetricsOverride', { width: 390, height: 810, deviceScaleFactor: 1, mobile: false })
+    await until('Narrow board is sized to the test viewport', `innerWidth === 390 && !!document.querySelector('.board-scroll')`)
+    await realClick(`${lastCard} .board-card-open`, 'Open a task from the narrow board')
+    record(await evaluate(`(() => {
+      const r = document.querySelector('.board-detail').getBoundingClientRect();
+      return r.left >= 10 && r.right <= innerWidth - 10 && r.top >= 10 && r.bottom <= innerHeight - 10 &&
+        !!document.querySelector('.board-detail-scrim') && !document.querySelector('.detail-divider');
+    })()`), 'Narrow board detail remains a fully visible, usable pop-up')
+    await screenshotRegion('.board-detail', 'group-board-narrow-detail', 10)
+    await dispatchKey('Escape', 'Escape', 27)
+    await cdp.send('Emulation.setDeviceMetricsOverride', { width: 1440, height: 960, deviceScaleFactor: 1, mobile: false })
+
+    await switchListView('列表视图', '.task-row')
+    const viewWrites = server.apiLog.slice(viewLogStart).filter(entry => entry.method !== 'GET' && entry.path !== boardDesktopPath)
+    record(
+      viewWrites.length === 2 && viewWrites.every((entry, index) => entry.method === 'PUT' &&
+        entry.path === '/api/v1/view-preferences' && entry.body.scope === `list:${resetCopy.created.id}` &&
+        entry.body.mode === ['board', 'list'][index]),
+      'Switching list and board writes only the current list preference',
+      JSON.stringify(viewWrites.map(entry => ({ method: entry.method, path: entry.path, body: entry.body }))),
+    )
+
+    // Docked columns are resized by real pointer capture and keyboard input.
+    const rectWidth = selector => evaluate(`Math.round(document.querySelector(${JSON.stringify(selector)}).getBoundingClientRect().width)`)
+    const dragDivider = async (selector, column, distance) => {
+      const width = await rectWidth(column)
+      const point = await evaluate(`(() => { const r = document.querySelector(${JSON.stringify(selector)}).getBoundingClientRect();
+        return { x: Math.round(r.left + r.width / 2), y: Math.round(r.top + r.height / 2) }; })()`)
+      const prior = server.apiLog.filter(e => e.path === '/api/v1/workspace-widths' && e.method === 'PUT').length
+      await cdp.send('Input.dispatchMouseEvent', { type: 'mouseMoved', ...point })
+      await cdp.send('Input.dispatchMouseEvent', { type: 'mousePressed', ...point, button: 'left', buttons: 1, clickCount: 1 })
+      const moved = { x: point.x + distance, y: point.y }
+      await cdp.send('Input.dispatchMouseEvent', { type: 'mouseMoved', ...moved, button: 'left', buttons: 1 })
+      const expected = width + (selector === '.detail-divider' ? -distance : distance)
+      await until(`${selector}: width follows the held pointer`, `Math.round(document.querySelector(${JSON.stringify(column)}).getBoundingClientRect().width) === ${expected}`)
+      record(server.apiLog.filter(e => e.path === '/api/v1/workspace-widths' && e.method === 'PUT').length === prior,
+        `${selector}: pointer preview does not save`)
+      await cdp.send('Input.dispatchMouseEvent', { type: 'mouseReleased', ...moved, button: 'left', clickCount: 1 })
+      const saved = await pollNode(() => server.apiLog.filter(e => e.path === '/api/v1/workspace-widths' && e.method === 'PUT').length === prior + 1)
+      record(saved, `${selector}: releasing saves exactly once`)
+      return expected
+    }
+    const savedNav = await dragDivider('.nav-divider', '#sidebar', 38)
+    const savedDetail = await dragDivider('.detail-divider', '#workspace-detail', -45)
+    await dispatchKey('ArrowRight', 'ArrowRight', 39)
+    record(await pollNode(() => server.state.workspaceWidths.detail === savedDetail - 8), 'Focused right divider moves right with ArrowRight')
+    for (const [width, count] of [[1000, 1], [800, 0], [390, 0]]) {
+      await cdp.send('Emulation.setDeviceMetricsOverride', { width, height: 810, deviceScaleFactor: 1, mobile: false })
+      await until(`Only docked dividers are rendered at width ${width}`, `innerWidth === ${width} && document.querySelectorAll('.workspace-divider').length === ${count}`)
+    }
+    await cdp.send('Emulation.setDeviceMetricsOverride', { width: 1440, height: 960, deviceScaleFactor: 1, mobile: false })
+
+    const avatarFile = resolve(SCRIPT_DIR, '../src/favicon.png')
+    await until('Default avatar loads the bundled logo and Chrome 78 receives a PNG favicon', `(() => {
+      const image = document.querySelector('nav.rail .profile-avatar');
+      const icon = document.querySelector('link[rel=icon]');
+      return image.naturalWidth > 0 && !image.src.startsWith('blob:') && /\\.png$/.test(icon.href) && document.title === '麒麟备忘录';
+    })()`)
+    await realClick('.avatar-trigger', 'Open avatar settings from the rail')
+    await until('The avatar settings dialog takes focus', `document.activeElement.textContent === '更换头像'`)
+    record(await evaluate(`!document.querySelector('.avatar-settings input[type=file]').getClientRects().length`),
+      'Avatar settings show only the app button, not the native Choose File input')
+    const tree = await cdp.send('DOM.getDocument')
+    const input = await cdp.send('DOM.querySelector', { nodeId: tree.root.nodeId, selector: '.avatar-settings input[type=file]' })
+    await cdp.send('DOM.setFileInputFiles', { nodeId: input.nodeId, files: [avatarFile] })
+    await until('Avatar upload loads a protected PNG through a blob URL in both locations', `Array.from(document.querySelectorAll('.profile-avatar')).filter(i => i.src.startsWith('blob:') && i.naturalWidth > 0).length === 2`)
+    await screenshotRegion('.avatar-settings', 'custom-avatar')
+    await realClick('.app-settings footer .primary', 'Close the avatar settings')
+    const previousDocument = await evaluate('performance.timeOrigin')
+    await cdp.send('Page.reload')
+    await until('Reload restores both column widths and the avatar', `(() => {
+      if (performance.timeOrigin === ${previousDocument}) return false;
+      const nav = document.querySelector('#sidebar'); const detail = document.querySelector('#workspace-detail');
+      const avatar = document.querySelector('nav.rail .profile-avatar');
+      return nav && detail && avatar && Math.round(nav.getBoundingClientRect().width) === ${savedNav} &&
+        Math.round(detail.getBoundingClientRect().width) === ${savedDetail - 8} && avatar.src.startsWith('blob:') && avatar.naturalWidth > 0;
+    })()`)
+    await realClick('.avatar-trigger', 'Reopen avatar settings after reload')
+    await realClick('.avatar-setting-actions .text-action', 'Restore the product logo')
+    await until('Reset shows the product logo again', `!document.querySelector('nav.rail .profile-avatar').src.startsWith('blob:')`)
+    await realClick('.app-settings footer .primary', 'Close settings after reset')
+
+    await realClick('.task-row .task-title', 'Open a task to verify the detail footer')
+    await realClick('.detail-footer summary[aria-label="移动到清单"]', 'Open the list picker from the aligned footer')
+    await until('The list picker focuses its search field', `document.activeElement.getAttribute('aria-label') === '搜索目标清单'`)
+    const picker = await evaluate(`(() => {
+      const menu = document.querySelector('.detail-footer .list-name');
+      const trigger = menu.querySelector('summary').getBoundingClientRect();
+      const card = menu.querySelector('.popup').getBoundingClientRect();
+      const center = el => { const r = el.getBoundingClientRect(); return r.top + r.height / 2; };
+      return { dx: card.left - trigger.left, gap: trigger.top - card.bottom, right: innerWidth - card.right,
+        triggerAlignment: Math.abs(center(menu.querySelector('summary .icon')) - center(menu.querySelector('summary span'))),
+        optionAlignment: Math.abs(center(menu.querySelector('.popup button .icon')) - center(menu.querySelector('.popup button span'))) };
+    })()`)
+    record(Math.abs(picker.dx) <= 1 && picker.gap >= 3 && picker.gap <= 5 && picker.right >= 8 &&
+      picker.triggerAlignment <= 1 && picker.optionAlignment <= 1, 'Picker is left-aligned, 4 px above trigger, and centers icons with text', JSON.stringify(picker))
+    await screenshotRegion('.detail-footer .list-name .popup', 'list-picker-alignment')
+    await dispatchKey('ArrowDown', 'ArrowDown', 40)
+    record(await evaluate(`!!document.activeElement.closest('.list-name .popup button')`), 'ArrowDown moves focus into the list options')
+    await dispatchKey('Escape', 'Escape', 27)
+    record(await evaluate(`document.activeElement.getAttribute('aria-label') === '移动到清单'`), 'Escape closes only the list picker and restores trigger focus')
+
+    await realClick(`Array.from(document.querySelectorAll('#sidebar button.nav-item')).find(b => b.textContent.includes('门禁工作清单'))`, 'Open the work list for right-drag nesting')
+    const rowOf = title => `Array.from(document.querySelectorAll('.task-row')).find(r => r.querySelector('.task-copy > span').textContent === ${JSON.stringify(title)})`
+    const parentRow = rowOf('门禁-alpha-计划')
+    const childRow = rowOf('门禁-beta-纪要')
+    await until('Pinned parent and unpinned source are visible', `!!(${parentRow}) && !!(${childRow}) && !!(${parentRow}).closest('.task-group').querySelector('.group-title')`)
+    record(await evaluate(`!(${parentRow}).querySelector('[aria-label="取消置顶"]') && !(${childRow}).querySelector('[aria-label="置顶"]')`),
+      'Neither pinned nor unpinned task has an inline pin control')
+    // Chrome 78 DevTools mouse input starts the platform drag but does not drive its drop loop.
+    // Exercise the browser's hit testing and real DragEvent/DataTransfer handlers separately.
+    const dragTask = async (source, target) => evaluate(`(async () => {
+      const fromRow = ${source}; const toRow = ${target};
+      const from = fromRow.querySelector('.task-copy').getBoundingClientRect();
+      const row = toRow.getBoundingClientRect();
+      const title = toRow.querySelector('.task-copy').getBoundingClientRect();
+      const sx = from.left + 15, sy = from.top + from.height / 2;
+      const x = title.left + 30, y = row.top + row.height * .75;
+      const origin = document.elementFromPoint(sx, sy), destination = document.elementFromPoint(x, y);
+      if (!origin || !destination || origin.closest('.task-row') !== fromRow || destination.closest('.task-row') !== toRow) {
+        throw new Error('Drag points do not hit the two task rows');
+      }
+      const dataTransfer = new DataTransfer();
+      const emit = (node, type, clientX, clientY) => node.dispatchEvent(new DragEvent(type, {
+        bubbles: true, cancelable: true, dataTransfer, clientX, clientY
+      }));
+      emit(origin, 'dragstart', sx, sy);
+      if (!dataTransfer.getData('text/plain')) throw new Error('Task drag was not started');
+      const accepts = !emit(destination, 'dragover', x, y);
+      await Promise.resolve();
+      const inside = toRow.classList.contains('drop-inside');
+      if (accepts) emit(destination, 'drop', x, y);
+      emit(origin, 'dragend', x, y);
+      return { inside, accepts, beforeMidpoint: x < row.left + row.width / 2 };
+    })()`)
+    const nestedPreview = await dragTask(childRow, parentRow)
+    record(nestedPreview.inside && nestedPreview.accepts && nestedPreview.beforeMidpoint,
+      'Right-lower hit near pinned title accepts nesting before the old row midpoint', JSON.stringify(nestedPreview))
+    record(await pollNode(() => server.state.tasks.find(task => task.id === 'gate-t2').parentId === 'gate-t1'),
+      'Browser drop handler places an unpinned task under its pinned same-list parent')
+    await until('Nest shows the new child', `!!(${childRow}) && (${childRow}).classList.contains('child')`)
+    const dropCount = server.apiLog.filter(e => e.path.endsWith('/drop')).length
+    const cyclePreview = await dragTask(parentRow, childRow)
+    record(!cyclePreview.inside && !cyclePreview.accepts, 'Dragging onto a descendant shows no nesting preview')
+    record(server.apiLog.filter(e => e.path.endsWith('/drop')).length === dropCount, 'Cycle drop issues no write')
+
+    // These endpoints model the native coordinator in the browser gate; actual process exit is covered separately.
+    await typeRealText('document.querySelector("#quick-add")', '不应自动提交的快添草稿', 'Enter an unsubmitted quick add')
+    Object.assign(server.state.handoff, { phase: 'saving', handshakeId: '1'.repeat(32), acknowledged: false })
+    const denied = await pollNode(() => server.state.handoffEvents.find(e => e.handshakeId === '1'.repeat(32)))
+    record(denied && denied.ok === false && denied.message.includes('快添'), 'Unsubmitted quick add blocks native update acknowledgement')
+    record(await evaluate(`document.querySelector('#quick-add').value === '不应自动提交的快添草稿'`), 'The rejected update does not wipe the quick-add draft')
+    Object.assign(server.state.handoff, { phase: 'idle', handshakeId: '', acknowledged: false, message: '' })
+    await setInputValue('#quick-add', '', 'Clear the synthetic quick-add draft')
+    await realClick(`(${parentRow}).querySelector('.task-title')`, 'Select a task for the save-before-exit handshake')
+    await realClick('#workspace-detail .title-input', 'Focus the task title before update')
+    await dispatchKey('a', 'KeyA', 65, 2)
+    await cdp.send('Input.insertText', { text: '门禁-退出前自动保存' })
+    Object.assign(server.state.handoff, { phase: 'saving', handshakeId: '2'.repeat(32), acknowledged: false })
+    const acknowledged = await pollNode(() => server.state.handoffEvents.find(e => e.handshakeId === '2'.repeat(32)))
+    record(acknowledged && acknowledged.ok === true && acknowledged.titleAtAck === '门禁-退出前自动保存',
+      'The task draft is stored before acknowledging a safe exit')
+    await until('An acknowledged page shows the update curtain', `!!document.querySelector('.update-curtain')`)
+    Object.assign(server.state.handoff, { phase: 'failed', message: '合成安装失败；应用仍在运行。' })
+    await until('A coordinator failure removes the curtain and restores edits', `!document.querySelector('.update-curtain')`)
+    Object.assign(server.state.handoff, { phase: 'idle', handshakeId: '', acknowledged: false, message: '' })
     record(!(await evaluate(`document.body.innerText.includes('北京时间')`)), 'Application UI contains no 北京时间 text')
 
     const probe = await evaluate('window.__KL78_PROBE__')
@@ -4807,6 +5610,7 @@ export function parseArgs(argv) {
     const a = argv[i]
     if (a === '--dist') opts.distDir = argv[++i]
     else if (a === '--evidence-dir') opts.evidenceDir = argv[++i]
+    else if (a === '--dark') opts.dark = true
     else if (a === '--self-test-missing-browser') opts.selfTestMissingBrowser = true
     else if (a === '--help' || a === '-h') opts.help = true
     else throw new Error(`Unknown argument: ${a}`)
@@ -4824,7 +5628,7 @@ async function main(argv = process.argv.slice(2)) {
     return
   }
   if (opts.help) {
-    console.log('Usage: node scripts/test-chrome78.mjs [--dist <dir>] [--evidence-dir <dir>] [--self-test-missing-browser]')
+    console.log('Usage: node scripts/test-chrome78.mjs [--dist <dir>] [--evidence-dir <dir>] [--dark] [--self-test-missing-browser]')
     return
   }
   try {

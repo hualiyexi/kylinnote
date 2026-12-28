@@ -50,6 +50,7 @@ check_data() {
 }
 fixture() {
     local dir="$1" version="$2" arch="${3:-$(native_arch)}" variant="${4:-user-bundle}" item
+    local with_helper="${5:-yes}"
     mkdir -p -- "$dir/bin" "$dir/lib/kylinlist" "$dir/share/kylinlist/web/assets" "$dir/share/icons/hicolor/scalable/apps"
     for item in index.html assets/app.js assets/app.css; do
         printf 'offline fixture\n' > "$dir/share/kylinlist/web/$item"
@@ -67,7 +68,26 @@ fixture() {
         '[[ $HOME == */.kylinlist-stage.*/probe && $PWD == "$HOME" && -z ${KYLINLIST_DATA_DIR:-} ]]' \
         'mkdir -p "$4"; printf ok > "$4/kylinlist.db"' > "$dir/lib/kylinlist/kylinlist"
     chmod +x "$dir/安装麒麟清单" "$dir/bin/kylinlist" "$dir/lib/kylinlist/kylinlist"
+    # with_helper=yes models post-updater archives; with_helper=no models pre-updater
+    # payloads that are still validated as retained versions during upgrades/uninstalls.
+    # Exact membership is always pinned by .kylinlist-files regardless of presence.
+    if [[ $with_helper == yes ]]; then
+        printf '#!/bin/sh\nexit 0\n' > "$dir/lib/kylinlist/kylinlist-updater"
+        chmod +x "$dir/lib/kylinlist/kylinlist-updater"
+    fi
     payload_manifest "$dir" > "$dir/.kylinlist-files"
+}
+# Exact legacy menu template as emitted by the pre-rename script for a plain (no
+# special-char) $current path; literal so template drift fails loudly.
+write_literal_legacy_menu() {
+    printf '%s\n' '[Desktop Entry]' 'Type=Application' 'Version=1.0' 'Name=KylinList (User)' \
+        'Name[zh_CN]=麒麟清单（用户版）' 'X-KylinList-Managed=user-bundle' \
+        "Exec=\"$current/bin/kylinlist\"" \
+        "Icon=$current/share/icons/hicolor/scalable/apps/kylinlist.svg" 'Terminal=false' \
+        'Categories=Utility;Office;' 'StartupNotify=false' 'Actions=Uninstall;' '' \
+        '[Desktop Action Uninstall]' 'Name=Uninstall KylinList (User)' \
+        'Name[zh_CN]=卸载麒麟清单（用户版）' \
+        "Exec=\"$current/安装麒麟清单\" --uninstall" > "$menu"
 }
 transaction() { /bin/bash -p "$1/bin/kylinlist-setup.sh" "$2"; }
 
@@ -107,6 +127,10 @@ previous="$(readlink -- "$current")"
 expected="Exec=\"${current//%/%%}/bin/kylinlist\""
 grep -Fxq "$expected" "$menu" || fail 'desktop Exec quoting'
 grep -Fxq "Icon=$current/share/icons/hicolor/scalable/apps/kylinlist.svg" "$menu" || fail 'desktop Icon'
+grep -Fxq 'Name[zh_CN]=麒麟备忘录（用户版）' "$menu" || fail 'new brand menu Name'
+grep -Fxq 'Name[zh_CN]=卸载麒麟备忘录（用户版）' "$menu" || fail 'new brand menu action Name'
+! grep -Eq '^Name.*麒麟清单' "$menu" || fail 'stale legacy brand left in new menu display names'
+grep -Fq '安装麒麟清单' "$menu" || fail 'technical uninstaller filename must stay unchanged'
 printf '%s\n' '[Desktop Entry]' 'X-KylinList-Managed=user-bundle' "$expected --background" > "$start"
 cp -- "$menu" "$scratch/old-menu"
 ln -sfnT -- "$KYLINLIST_DATA_DIR" "$current"
@@ -166,6 +190,67 @@ transaction "$current" uninstall
 [[ ! -e $root && ! -e $menu && ! -e $start ]] || fail 'uninstall incomplete'
 check_data
 
+# Old/new payload and managed menu compatibility: pre-updater release (no helper on
+# disk) + exact legacy menu -> upgrade to new payload (with helper + 麒麟备忘录 menu).
+new_home '旧安装升级兼容'
+legacy_src="$scratch/旧离线包 1"
+fixture "$legacy_src" 1.9.0 "$(native_arch)" user-bundle no
+fixture "$second" 1.10.0 "$(native_arch)" user-bundle yes
+[[ ! -e $legacy_src/lib/kylinlist/kylinlist-updater ]] || fail 'legacy fixture has helper'
+check_payload "$legacy_src" || fail 'check_payload rejected pre-updater payload'
+transaction "$legacy_src" install
+[[ $(readlink -- "$current") == versions/1.9.0-* ]] || fail 'legacy payload install failed'
+write_literal_legacy_menu
+transaction "$second" install
+[[ $(readlink -- "$current") == versions/1.10.0-* ]] || fail 'upgrade over legacy payload failed'
+grep -Fxq 'Name[zh_CN]=麒麟备忘录（用户版）' "$menu" || fail 'legacy menu was not refreshed'
+! grep -Eq '^Name.*麒麟清单' "$menu" || fail 'legacy menu still has old brand display name after upgrade'
+# A second cycle where the retained previous release is a pre-updater release and
+# current is a new payload: both must pass check_payload inside transaction.sh.
+third="$scratch/新离线包 1.11.0"
+fixture "$third" 1.11.0
+transaction "$third" install
+[[ $(readlink -- "$current") == versions/1.11.0-* ]] || fail 'second upgrade failed'
+check_data
+
+# Exact file-set check via .kylinlist-files catches deleting or adding a helper file.
+helper_backup="$scratch/helper-bak"
+cp -- "$current/lib/kylinlist/kylinlist-updater" "$helper_backup"
+rm -- "$current/lib/kylinlist/kylinlist-updater"
+reject '已保留' transaction "$current" uninstall
+cp -- "$helper_backup" "$current/lib/kylinlist/kylinlist-updater"
+printf 'unexpected\n' > "$current/unexpected-file"
+reject '已保留' transaction "$current" uninstall
+rm -- "$current/unexpected-file"
+check_data
+transaction "$current" uninstall
+[[ ! -e $root && ! -e $menu ]] || fail 'clean uninstall after legacy upgrade failed'
+check_data
+
+# Uninstall from an untouched legacy menu removes it as a managed menu.
+new_home '旧菜单卸载'
+transaction "$legacy_src" install
+write_literal_legacy_menu
+transaction "$legacy_src" uninstall
+[[ ! -e $root && ! -e $menu ]] || fail 'uninstall did not remove exact legacy managed menu'
+check_data
+
+# Near-miss menu that contains the managed marker but is hand-modified must never be
+# overwritten by install and never deleted by uninstall.
+new_home '近似手工菜单保护'
+transaction "$first" install
+near_miss_copy="$scratch/near-miss-before"
+write_literal_legacy_menu
+printf '# user edited this menu\n' >> "$menu"
+cp -- "$menu" "$near_miss_copy"
+reject '同名应用菜单不属于' transaction "$second" install
+cmp -s "$menu" "$near_miss_copy" || fail 'near-miss menu overwritten on failed install'
+[[ $(readlink -- "$current") == versions/1.9.0-* ]] || fail 'current switched despite foreign menu'
+transaction "$first" uninstall
+[[ ! -e $root && -f $menu ]] || fail 'uninstall removed near-miss manual menu'
+cmp -s "$menu" "$near_miss_copy" || fail 'manual menu modified by uninstall'
+check_data
+
 new_home '转义 $x "a" `b` \c'
 transaction "$first" install
 expected='Exec="'"$scratch"'/转义 \\$x \\"a\\" \\`b\\` \\\\c/用户 甲/.local/opt/kylinlist/current/bin/kylinlist"'
@@ -202,6 +287,8 @@ if [[ $# == 1 ]]; then
     installer="${archive##*/}"
     dir="$unpack/${installer%.tar.gz}"
     check_payload "$dir" || fail 'bad payload or lost executable permissions'
+    [[ -f "$dir/lib/kylinlist/kylinlist-updater" && -x "$dir/lib/kylinlist/kylinlist-updater" ]] \
+        || fail 'user-bundle archive is missing lib/kylinlist/kylinlist-updater'
     x11=(timeout -k 3s 60s xvfb-run -a -s '-screen 0 1280x800x24')
     QT_DEBUG_PLUGINS=1 "${x11[@]}" "$dir/安装麒麟清单" --check-ui > "$scratch/gui.log" 2>&1 \
         || { tail -n 80 "$scratch/gui.log"; fail 'installer UI did not load'; }

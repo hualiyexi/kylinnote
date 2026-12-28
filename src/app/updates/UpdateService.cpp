@@ -53,9 +53,6 @@ UpdateService::UpdateService(InstallIdentity identity, QObject *parent)
 {
     if (!m_identity.isValid())
         m_identityError = QStringLiteral("当前安装缺少有效的 install-info.json 安装身份");
-    // v1 的 Linux 产物全是 deb。用户安装身份有效，但不能启用这条更新链路。
-    if (m_identity.isUserBundle())
-        m_error = QStringLiteral("用户级安装不适用 deb 更新，请使用新版用户级离线安装器升级。");
     m_autoTimer.setInterval(m_autoCheckIntervalMs);
     m_stallTimer.setSingleShot(true);
     connect(&m_autoTimer, &QTimer::timeout, this, [this]() {
@@ -85,7 +82,6 @@ void UpdateService::setState(State state, const QString &error)
 
 void UpdateService::setBaseUrl(const QString &baseUrl)
 {
-    if (m_identity.isUserBundle()) return;  // 保持 Disabled，自动检查也不会排程
     const QString trimmed = baseUrl.trimmed();
     stopAutomaticChecks();
     if (trimmed.isEmpty()) {
@@ -146,8 +142,7 @@ void UpdateService::stopAutomaticChecks()
 
 const UpdateArtifact *UpdateService::targetArtifact() const
 {
-    // 下载及安装交接都必须经过这里，即使将来扩展清单也不能交给 deb 安装器。
-    if (m_identity.isUserBundle()) return nullptr;
+    // user-bundle 身份只匹配清单顶层 userBundles，其余身份只匹配 artifacts。
     return m_manifest.findArtifact(m_identity.platform, m_identity.arch, m_identity.variant);
 }
 
@@ -159,8 +154,12 @@ QString UpdateService::cacheDirPath() const
 QString UpdateService::cacheFilePath(const UpdateArtifact &artifact) const
 {
     QString suffix;
-    const int dot = artifact.path.lastIndexOf(QLatin1Char('.'));
-    if (dot >= 0) suffix = artifact.path.mid(dot);
+    if (artifact.path.endsWith(QStringLiteral(".tar.gz")))
+        suffix = QStringLiteral(".tar.gz");
+    else {
+        const int dot = artifact.path.lastIndexOf(QLatin1Char('.'));
+        if (dot >= 0) suffix = artifact.path.mid(dot);
+    }
     return cacheDirPath() + QStringLiteral("/kylinlist_%1_%2_%3%4")
         .arg(m_manifest.version, m_identity.arch, m_identity.variant, suffix);
 }
@@ -181,11 +180,8 @@ void UpdateService::runCheck(bool automatic)
         return;
     }
     if (m_baseUrl.isEmpty()) {
-        if (!automatic) {
-            const QString message = m_identity.isUserBundle()
-                ? m_error : QStringLiteral("未配置更新服务器地址");
-            emit checkFinished(false, message, false);
-        }
+        if (!automatic)
+            emit checkFinished(false, QStringLiteral("未配置更新服务器地址"), false);
         return;
     }
     if (!m_identity.isValid()) {
@@ -199,7 +195,12 @@ void UpdateService::runCheck(bool automatic)
     m_checkAutomatic = automatic;
     m_verifiedFilePath.clear();
     setState(State::Checking);
-    QNetworkRequest request(m_base.resolved(QUrl(QStringLiteral("updates/v1/stable/manifest.json"))));
+    const QUrl manifestRequestUrl = m_base.resolved(QUrl(QStringLiteral("updates/v1/stable/manifest.json")));
+    m_lastManifestUrl = manifestRequestUrl;
+    QNetworkRequest request(manifestRequestUrl);
+    // 禁止 QNAM 自动跟随 3xx：跨源跳转或 https 降级到 http 一律拒绝。
+    request.setAttribute(QNetworkRequest::RedirectPolicyAttribute,
+                         QNetworkRequest::ManualRedirectPolicy);
     request.setRawHeader("User-Agent", "KylinList-Update");
     QNetworkReply *reply = m_nam->get(request);
     m_checkReply = reply;
@@ -228,6 +229,12 @@ void UpdateService::runCheck(bool automatic)
             return;
         }
         const int status = reply->attribute(QNetworkRequest::HttpStatusCodeAttribute).toInt();
+        if (status >= 300 && status < 400) {
+            const QString message = QStringLiteral("更新服务器返回重定向（HTTP %1），已拒绝跟随").arg(status);
+            setState(State::Failed, message);
+            emit checkFinished(false, message, automatic);
+            return;
+        }
         const QByteArray body = reply->readAll();
         if (status != 200) {
             const QString message = QStringLiteral("服务器没有返回更新清单（HTTP %1）").arg(status);
@@ -312,6 +319,9 @@ void UpdateService::download()
         return;
     }
     QNetworkRequest request(url);
+    m_downloadUrl = url;
+    request.setAttribute(QNetworkRequest::RedirectPolicyAttribute,
+                         QNetworkRequest::ManualRedirectPolicy);
     request.setRawHeader("User-Agent", "KylinList-Update");
     QNetworkReply *reply = m_nam->get(request);
     m_downloadReply = reply;
@@ -348,6 +358,14 @@ void UpdateService::download()
             return;
         }
         const int status = reply->attribute(QNetworkRequest::HttpStatusCodeAttribute).toInt();
+        if (status >= 300 && status < 400) {
+            m_downloadFile.close();
+            QFile::remove(partPath);
+            const QString message = QStringLiteral("下载更新返回重定向（HTTP %1），已拒绝跟随").arg(status);
+            setState(State::UpdateAvailable, message);
+            emit downloadFailed(message);
+            return;
+        }
         if (status != 200) {
             m_downloadFile.close();
             QFile::remove(partPath);

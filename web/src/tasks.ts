@@ -1,13 +1,16 @@
 import { computed, ref, shallowRef } from 'vue'
 import { defineStore } from 'pinia'
-import { ApiError, createApi, type AppSettings, type Attachment, type Changes, type CreateSchedule, type DisplayPreferences, type Folder, type Section, type Snapshot, type Task, type TaskList } from './api.ts'
+import { ApiError, createApi, type AppSettings, type Attachment, type Changes, type CreateSchedule, type DisplayPreferences, type Folder, type Section, type Snapshot, type Task, type TaskList, type DropIntent, type ViewPreference, type ViewMode, type ViewGroup, type ViewOrder } from './api.ts'
 import { localTime, matches, matchesSearch, scopeDate, shortDate, taskGroups, viewCounts, viewNames, emptySearchFilters, type Order, type Scope } from './views.ts'
 import { builtinSpec, matchesFilter, type FilterSpec, type SavedFilter } from './filters.ts'
+import { sameTags } from './tags.ts'
+import { useLocalProfile } from './profile.ts'
 
 interface Draft {
   base: Task
   title: string
   body: string
+  tags?: string[]
 }
 
 interface UndoAction {
@@ -26,12 +29,24 @@ function reverseStatus(changes: Changes): { message: string; changes: Changes } 
   return null
 }
 
+function sameRevisions<T extends { id: string; revision?: string }>(before: T[], after: T[]) {
+  if (before.length !== after.length) return false
+  const revisions = new Map(before.map(item => [item.id, item.revision]))
+  return after.every(item => revisions.has(item.id) && revisions.get(item.id) === item.revision)
+}
+
 export const useTasks = defineStore('tasks', () => {
   // Keep the credential out of Pinia state, devtools and error messages.
   let api = createApi('')
+  const profile = useLocalProfile(() => api)
   let launchId = ''
   let generation = 0
   const data = shallowRef<Snapshot>({ tasks: [], lists: [], folders: [], sections: [], filters: [], inboxId: '' })
+  let fullSnapshot: Snapshot | undefined
+  function applySnapshot(snapshot: Snapshot) {
+    fullSnapshot = snapshot
+    data.value = snapshot
+  }
   const ready = ref(false)
   const loading = ref(false)
   const expired = ref(false)
@@ -117,11 +132,22 @@ export const useTasks = defineStore('tasks', () => {
     for (const task of calendarTasks.value) for (const tag of task.tags || []) counts.set(tag, (counts.get(tag) || 0) + 1)
     return counts
   })
-  const order = ref<Order>('default')
-  const groups = computed(() => taskGroups(visible.value, scope.value, lists.value, today.value, order.value, sections.value))
+  const viewPreferences = shallowRef<Record<string, ViewPreference>>({})
+  const searchOptions = ref<{ order?: ViewOrder; group?: ViewGroup }>({})
+  const viewScope = computed(() => scope.value.startsWith('day:') ? 'day' : scope.value)
+  // Only list/board exist. A legacy `timeline` or unknown stored mode reads as list and takes the
+  // list view's own order/group below; nothing here writes the stored preference back.
+  const viewMode = computed<ViewMode>(() => scope.value === 'search' || viewPreferences.value[viewScope.value]?.mode !== 'board' ? 'list' : 'board')
+  const viewOptions = computed(() => scope.value === 'search' ? searchOptions.value : viewPreferences.value[viewScope.value]?.views?.[viewMode.value])
+  const order = computed<Order>(() => viewOptions.value?.order || 'default')
+  const group = computed<ViewGroup>(() => viewOptions.value?.group || 'default')
+  const dropVersion = computed(() => data.value.dropVersion || '')
+  const groups = computed(() => taskGroups(visible.value, scope.value, lists.value, today.value, order.value,
+    sections.value, data.value.tasks, group.value))
   const current = computed(() => draft.value ? tasks.value.get(draft.value.base.id) : undefined)
   const dirty = computed(() => !!draft.value && (draft.value.title !== draft.value.base.title ||
-    draft.value.body !== draft.value.base.body))
+    draft.value.body !== draft.value.base.body ||
+    !!draft.value.tags && !sameTags(draft.value.tags, draft.value.base.tags || [])))
   const hasInputDraft = computed(() => !!(detailInputs.value.check.trim() || detailInputs.value.child.trim()) ||
     detailInputs.value.tag !== null)
 
@@ -151,7 +177,7 @@ export const useTasks = defineStore('tasks', () => {
     if (error instanceof ApiError) {
       if (error.status === 401 || error.status === 403) {
         expired.value = true
-        return '连接已失效，请从托盘重新打开麒麟清单。'
+        return '连接已失效，请从托盘重新打开应用。'
       }
       return error.message
     }
@@ -165,7 +191,7 @@ export const useTasks = defineStore('tasks', () => {
     try {
       const snapshot = await api.snapshot()
       if (ticket !== generation) return false
-      data.value = snapshot
+      applySnapshot(snapshot)
       const validLists = new Set(snapshot.lists.map(list => list.id))
       calendarListIds.value = calendarListIds.value.filter(id => validLists.has(id))
       if (calendarFilterId.value && !calendarFilterId.value.startsWith('builtin:') && !snapshot.filters.some(filter => filter.id === calendarFilterId.value)) calendarFilterId.value = ''
@@ -194,11 +220,55 @@ export const useTasks = defineStore('tasks', () => {
     }
   }
 
-  function start(token: string, taskId = '') {
-    api = createApi(token)
+  async function start(token: string, taskId = '') {
+    const client = api = createApi(token)
     launchId = taskId
-    return refresh()
+    const initial = refresh()
+    const preferences = client.viewPreferences().then(saved => {
+      if (api === client) viewPreferences.value = saved
+    }).catch(error => {
+      if (api === client && !(error instanceof ApiError && error.status === 404)) commandError.value = failure(error)
+    })
+    const [result] = await Promise.all([initial, preferences])
+    return result
   }
+
+  let preferenceWrite = Promise.resolve(true)
+  function saveViewPreference(changes: { mode?: ViewMode; order?: ViewOrder; group?: ViewGroup }) {
+    const client = api
+    const key = viewScope.value
+    const view = viewMode.value
+    if (expired.value) return Promise.resolve(false)
+    if (key === 'search') {
+      if (changes.mode) return Promise.resolve(false)
+      searchOptions.value = { ...searchOptions.value, ...changes }
+      return Promise.resolve(true)
+    }
+    preferenceWrite = preferenceWrite.then(async () => {
+      if (api !== client) return false
+      try {
+        await client.saveViewPreference(key, view, changes)
+        if (api !== client) return false
+        const preference = viewPreferences.value[key]
+        viewPreferences.value = { ...viewPreferences.value, [key]: {
+          mode: changes.mode || preference?.mode,
+          views: { ...preference?.views, [view]: {
+            ...preference?.views?.[view],
+            ...(changes.order ? { order: changes.order } : {}),
+            ...(changes.group ? { group: changes.group } : {}),
+          } },
+        } }
+        return true
+      } catch (error) {
+        commandError.value = failure(error)
+        return false
+      }
+    })
+    return preferenceWrite
+  }
+  const setViewMode = (mode: ViewMode) => saveViewPreference({ mode })
+  const setOrder = (order: ViewOrder) => saveViewPreference({ order })
+  const setGroup = (group: ViewGroup) => saveViewPreference({ group })
 
   async function write<T>(kind: 'edit' | 'command', action: () => Promise<T>) {
     if (writing.value || expired.value) return
@@ -232,7 +302,7 @@ export const useTasks = defineStore('tasks', () => {
     if (writing.value || composing.value || conflict.value) return false
     const edit = draft.value
     if (!edit || !dirty.value) return true
-    const { title, body, base } = edit
+    const { title, body, tags, base } = edit
     if (lists.value.get(base.listId)?.archived) {
       saveError.value = '清单已归档。请先复制草稿，再重新加载。'
       return false
@@ -244,6 +314,7 @@ export const useTasks = defineStore('tasks', () => {
     const changes: Changes = {}
     if (title !== base.title) changes.title = title.trim()
     if (body !== base.body) changes.body = body
+    if (tags && !sameTags(tags, base.tags || [])) changes.tags = tags
     const task = await write('edit', () => api.patch(base, changes))
     if (!task) return false
     upsert(task)
@@ -251,6 +322,7 @@ export const useTasks = defineStore('tasks', () => {
     edit.base = task
     if (edit.title === title) edit.title = task.title
     if (edit.body === body) edit.body = task.body
+    if (edit.tags === tags) edit.tags = undefined
     return !dirty.value && !composing.value
   }
 
@@ -400,11 +472,28 @@ export const useTasks = defineStore('tasks', () => {
     return saved
   }
 
-  async function moveTask(id: string, orderedIds: string[], targetSection: string) {
+  async function dropTaskIntent(id: string, intent: DropIntent) {
+    const stale = () => {
+      commandError.value = '任务顺序或分组已变化，请重新拖动。'
+      return false
+    }
+    if (!intent.version || intent.version !== dropVersion.value) return stale()
     if (!await flush()) return false
-    const saved = await write('command', () => api.drop(id, orderedIds, targetSection))
+    if (intent.version !== dropVersion.value) return stale()
+    if (data.value !== fullSnapshot) {
+      // Single-record writes (including our own autosave) don't carry a complete
+      // snapshot. Only renew the drag token if the server confirms the exact
+      // revisions already presented by this browser; never rebase a stale drag.
+      const shown = data.value
+      if (!await refresh(true)) return false
+      const latest = data.value
+      if (!sameRevisions(shown.tasks, latest.tasks) || !sameRevisions(shown.lists, latest.lists) ||
+          !sameRevisions(shown.sections, latest.sections)) return stale()
+      intent = { ...intent, version: dropVersion.value }
+    }
+    const saved = await write('command', () => api.dropTaskIntent(id, intent))
     if (!saved) return false
-    data.value = saved
+    applySnapshot(saved)
     reconcile()
     return true
   }
@@ -436,48 +525,10 @@ export const useTasks = defineStore('tasks', () => {
   }
 
   async function setParent(task: Task, parentId: string) {
-    if (!await flush()) return false
+    if (!await flush() || !await refresh(true)) return false
     const latest = tasks.value.get(task.id)
-    if (!latest || latest.parentId === parentId) return false
-    const sourceIds = new Set<string>([latest.id])
-    for (let grew = true; grew;) {
-      grew = false
-      for (const item of data.value.tasks) {
-        if (!item.deleted && item.parentId && sourceIds.has(item.parentId) && !sourceIds.has(item.id)) {
-          sourceIds.add(item.id)
-          grew = true
-        }
-      }
-    }
-    const peers = data.value.tasks.filter(item => !item.deleted && item.listId === latest.listId)
-      .sort((a, b) => (a.sortOrder || 0) - (b.sortOrder || 0) ||
-        (b.createdAtUtcMs || 0) - (a.createdAtUtcMs || 0) || a.id.localeCompare(b.id))
-    const remaining = peers.filter(item => !sourceIds.has(item.id))
-    const sourceBlock = peers.filter(item => sourceIds.has(item.id))
-    const parentIndex = remaining.findIndex(item => item.id === parentId)
-    if (parentIndex < 0) {
-      commandError.value = '主任务已变化，请刷新后重试。'
-      return false
-    }
-    const isChildOfParent = (id: string) => {
-      const visited = new Set<string>()
-      let currentId = tasks.value.get(id)?.parentId
-      while (currentId && !visited.has(currentId)) {
-        if (currentId === parentId) return true
-        visited.add(currentId)
-        currentId = tasks.value.get(currentId)?.parentId
-      }
-      return false
-    }
-    // Match the native drop contract: submit the whole target order, including
-    // the parent and moved subtree, without resetting an already ordered parent.
-    let insertAt = parentIndex + 1
-    while (insertAt < remaining.length && isChildOfParent(remaining[insertAt].id)) ++insertAt
-    const orderedIds = [...remaining.slice(0, insertAt), ...sourceBlock, ...remaining.slice(insertAt)].map(item => item.id)
-    const saved = await write('command', () => api.setParent(latest, parentId, orderedIds))
-    if (!saved) return false
-    data.value = saved
-    reconcile()
+    if (!latest || latest.parentId === parentId || !dropVersion.value) return false
+    if (!await dropTaskIntent(latest.id, { mode: 'manual', placement: 'inside', targetId: parentId, version: dropVersion.value })) return false
     notice.value = '已关联主任务'
     return true
   }
@@ -486,7 +537,7 @@ export const useTasks = defineStore('tasks', () => {
     if (!ids.length || !await flush()) return false
     const saved = await write('command', () => api.postpone(ids))
     if (!saved) return false
-    data.value = saved
+    applySnapshot(saved)
     reconcile()
     undo.value = null
     notice.value = '已顺延'
@@ -497,7 +548,7 @@ export const useTasks = defineStore('tasks', () => {
     if (!await flush()) return false
     const saved = await write('command', () => api.deletePermanently(task))
     if (!saved) return false
-    data.value = saved
+    applySnapshot(saved)
     begin()
     scope.value = 'trash'
     undo.value = null
@@ -546,7 +597,7 @@ export const useTasks = defineStore('tasks', () => {
     if (!await flush()) return false
     const saved = await write('command', () => api.duplicateList(list, mode))
     if (!saved) return false
-    data.value = saved.snapshot
+    applySnapshot(saved.snapshot)
     begin()
     scope.value = `list:${saved.list.id}`
     notice.value = '清单已复制'
@@ -571,7 +622,7 @@ export const useTasks = defineStore('tasks', () => {
     if (!await flush()) return false
     const saved = await write('command', () => api.deleteFilter(filter))
     if (!saved) return false
-    data.value = saved
+    applySnapshot(saved)
     if (calendarFilterId.value === filter.id) calendarFilterId.value = ''
     notice.value = '过滤器已删除'
     return true
@@ -581,7 +632,7 @@ export const useTasks = defineStore('tasks', () => {
     if (!await flush()) return false
     const saved = await write('command', () => api.deleteList(list))
     if (!saved) return false
-    data.value = saved
+    applySnapshot(saved)
     begin()
     scope.value = 'all'
     undo.value = null
@@ -603,7 +654,7 @@ export const useTasks = defineStore('tasks', () => {
     if (!await flush()) return false
     const saved = await write('command', () => api.deleteFolder(folder))
     if (!saved) return false
-    data.value = saved
+    applySnapshot(saved)
     if (scope.value === `folder:${folder.id}`) scope.value = 'all'
     reconcile()
     return true
@@ -622,7 +673,7 @@ export const useTasks = defineStore('tasks', () => {
     if (!await flush()) return false
     const saved = await write('command', () => api.deleteSection(section))
     if (!saved) return false
-    data.value = saved
+    applySnapshot(saved)
     reconcile()
     return true
   }
@@ -632,6 +683,18 @@ export const useTasks = defineStore('tasks', () => {
     showCompleted.value = saved.showCompleted
     showBody.value = saved.showDetails
     calendarWeeks.value = saved.calendarWeeks
+  }
+
+  function workspaceWidths(changes?: Parameters<typeof api.workspaceWidths>[0]) {
+    return api.workspaceWidths(changes)
+  }
+
+  function updateHandoff(...args: Parameters<typeof api.updateHandoff>) {
+    return api.updateHandoff(...args)
+  }
+
+  function leaveUpdateHandoff(...args: Parameters<typeof api.leaveUpdateHandoff>) {
+    return api.leaveUpdateHandoff(...args)
   }
 
   async function loadSettings() {
@@ -655,10 +718,10 @@ export const useTasks = defineStore('tasks', () => {
     return true
   }
 
-  return { data, ready, loading, expired, loadError, commandError, saveError, writing, today,
+  return { ...profile, data, ready, loading, expired, loadError, commandError, saveError, writing, today,
     scope, query, searchFilters, showCompleted, calendarWeeks, calendarListIds, calendarTags, calendarFilterId, showBody, draft, detailInputs, conflict, composing, settings, undo, notice, lists, folders, sections, tasks, list, folder, creationList, heading,
-    counts, visible, calendarTasks, calendarViewTasks, calendarFilterCounts, calendarTagCounts, selectedCalendarSpec, groups, order, current, dirty, hasInputDraft, isActive, searchListTargets, start, refresh, flush, reloadDraft, select, navigate,
+    counts, visible, calendarTasks, calendarViewTasks, calendarFilterCounts, calendarTagCounts, selectedCalendarSpec, groups, order, group, viewMode, setViewMode, setOrder, setGroup, dropVersion, current, dirty, hasInputDraft, isActive, searchListTargets, start, refresh, flush, reloadDraft, select, navigate,
     toggleCalendarList, toggleCalendarTag, selectCalendarFilter,
-    add, uploadAttachments, openAttachment, change, undoLast, moveTask, duplicateTask, convertTask, setParent, postpone, measureText, removePermanently, saveList, setListPinned, duplicateList, removeList, saveFilter, removeFilter, saveFolder, removeFolder, saveSection, removeSection,
-    loadSettings, changeAutostart, changeDisplayPreferences }
+    add, uploadAttachments, openAttachment, change, undoLast, dropTaskIntent, duplicateTask, convertTask, setParent, postpone, measureText, removePermanently, saveList, setListPinned, duplicateList, removeList, saveFilter, removeFilter, saveFolder, removeFolder, saveSection, removeSection,
+    loadSettings, changeAutostart, changeDisplayPreferences, workspaceWidths, updateHandoff, leaveUpdateHandoff }
 })

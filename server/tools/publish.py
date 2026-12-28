@@ -60,6 +60,10 @@ ARCHIVE_RE = re.compile(r"^manifest-(\d+\.\d+\.\d+)-(\d{8}T\d{6}Z)(?:-(\d+))?\.j
 PLATFORMS = ("linux", "windows")
 ARCHES = ("arm64", "amd64")
 VARIANTS = ("system-qt", "bundled-qt", "setup", "portable")
+# 顶层可选 userBundles：只允许 Linux 用户级离线安装包，variant 固定 user-bundle
+USER_BUNDLE_PLATFORMS = ("linux",)
+USER_BUNDLE_ARCHES = ("arm64", "amd64")
+USER_BUNDLE_VARIANT = "user-bundle"
 
 # ---------------------------------------------------------------- watch 常量
 LOCK_FILENAME = ".publisher.lock"       # data/ 下，publish/rollback/watch 共用
@@ -87,6 +91,10 @@ REQUIRED_TARGETS = (
     "linux-amd64-bundled-qt",
     "windows-amd64-setup",
     "windows-amd64-portable",
+)
+REQUIRED_USER_BUNDLE_TARGETS = (
+    "linux-arm64-user-bundle",
+    "linux-amd64-user-bundle",
 )
 # sha256sum 文本行：<64位小写hex><空格><空格|*><相对路径>
 SUMS_LINE_RE = re.compile(r"^([0-9a-f]{64}) ([ *])(.+)$")
@@ -234,55 +242,40 @@ def publisher_lock_guard(data_dir, purpose="发布"):
 
 # ---------------------------------------------------------------- 清单校验
 
-def validate_manifest(manifest, source="manifest.json"):
-    """严格校验清单结构，返回 (version, 规范化 artifacts, 规范化 history 或 None)。
+def _validate_artifact_entries(entries, source, label, version, platforms, arches,
+                               variants, require_nonempty=True):
+    """严格校验一组 artifact 形式条目，返回规范化副本。
 
-    history 是可选字段：新发布输入可以不带；一旦带就必须是合法数组。
-    任何不符合直接抛错。
+    原始 v1 的 artifacts 只允许六个标准 variant；可选的顶层 userBundles 复用
+    完全相同的字段与路径规则，但只允许 Linux 且 variant 固定为 user-bundle。
     """
 
     def err(msg):
         raise PublishError("%s: %s" % (source, msg))
 
-    if not isinstance(manifest, dict):
-        err("清单必须是 JSON 对象")
-    schema = manifest.get("schemaVersion")
-    if type(schema) is not int or schema != 1:
-        err("schemaVersion 必须为整数 1")
-    if manifest.get("channel") != "stable":
-        err('channel 必须为 "stable"')
-    version = manifest.get("version")
-    if not isinstance(version, str) or not VERSION_RE.match(version):
-        err("version 非法: %r（应形如 1.2.0，各段无前导零）" % (version,))
-    published_at = manifest.get("publishedAt")
-    if not isinstance(published_at, str) or not published_at:
-        err("publishedAt 必须是非空字符串")
-    notes = manifest.get("notes")
-    if not isinstance(notes, str):
-        err("notes 必须是字符串（可为空）")
-    arts = manifest.get("artifacts")
-    if not isinstance(arts, list) or not arts:
-        err("artifacts 必须为非空数组")
-
+    if not isinstance(entries, list) or (require_nonempty and not entries):
+        if require_nonempty:
+            err("%s 必须为非空数组" % label)
+        err("%s 必须是数组" % label)
     seen = set()
     normalized = []
-    for i, art in enumerate(arts):
-        prefix = "%s: artifacts[%d]" % (source, i)
+    for i, art in enumerate(entries):
+        prefix = "%s[%d]" % (label, i)
 
         def aerr(msg, prefix=prefix):
-            raise PublishError("%s: %s" % (prefix, msg))
+            raise PublishError("%s: %s: %s" % (source, prefix, msg))
 
         if not isinstance(art, dict):
             aerr("必须是 JSON 对象")
         platform = art.get("platform")
         arch = art.get("arch")
         variant = art.get("variant")
-        if platform not in PLATFORMS:
-            aerr("platform 非法: %r（允许 %s）" % (platform, "/".join(PLATFORMS)))
-        if arch not in ARCHES:
-            aerr("arch 非法: %r（允许 %s）" % (arch, "/".join(ARCHES)))
-        if variant not in VARIANTS:
-            aerr("variant 非法: %r（允许 %s）" % (variant, "/".join(VARIANTS)))
+        if platform not in platforms:
+            aerr("platform 非法: %r（允许 %s）" % (platform, "/".join(platforms)))
+        if arch not in arches:
+            aerr("arch 非法: %r（允许 %s）" % (arch, "/".join(arches)))
+        if variant not in variants:
+            aerr("variant 非法: %r（允许 %s）" % (variant, "/".join(variants)))
         key = (platform, arch, variant)
         if key in seen:
             aerr("(platform, arch, variant) 重复: %s" % "-".join(key))
@@ -319,6 +312,46 @@ def validate_manifest(manifest, source="manifest.json"):
             "size": size,
             "sha256": sha,
         })
+    return normalized
+
+
+def validate_manifest_full(manifest, source="manifest.json"):
+    """严格校验清单结构，返回 (version, artifacts, history, userBundles)。
+
+    artifacts 保持 v1 六目标规则；userBundles 是独立可选顶层字段，存在时
+    必须是数组（空数组表示无用户版包，与客户端解析器一致），非空条目仅限
+    Linux variant=user-bundle。history 同样是可选字段；任何不符合直接抛错。
+    """
+
+    def err(msg):
+        raise PublishError("%s: %s" % (source, msg))
+
+    if not isinstance(manifest, dict):
+        err("清单必须是 JSON 对象")
+    schema = manifest.get("schemaVersion")
+    if type(schema) is not int or schema != 1:
+        err("schemaVersion 必须为整数 1")
+    if manifest.get("channel") != "stable":
+        err('channel 必须为 "stable"')
+    version = manifest.get("version")
+    if not isinstance(version, str) or not VERSION_RE.match(version):
+        err("version 非法: %r（应形如 1.2.0，各段无前导零）" % (version,))
+    published_at = manifest.get("publishedAt")
+    if not isinstance(published_at, str) or not published_at:
+        err("publishedAt 必须是非空字符串")
+    notes = manifest.get("notes")
+    if not isinstance(notes, str):
+        err("notes 必须是字符串（可为空）")
+
+    normalized = _validate_artifact_entries(
+        manifest.get("artifacts"), source, "artifacts", version,
+        PLATFORMS, ARCHES, VARIANTS)
+    normalized_user_bundles = []
+    if "userBundles" in manifest:
+        normalized_user_bundles = _validate_artifact_entries(
+            manifest["userBundles"], source, "userBundles", version,
+            USER_BUNDLE_PLATFORMS, USER_BUNDLE_ARCHES, (USER_BUNDLE_VARIANT,),
+            require_nonempty=False)
 
     history = manifest.get("history")
     normalized_history = None
@@ -352,11 +385,17 @@ def validate_manifest(manifest, source="manifest.json"):
                 "publishedAt": hpublished,
                 "notes": hnotes,
             })
-    return version, normalized, normalized_history
+    return version, normalized, normalized_history, normalized_user_bundles
 
 
-def load_release(release_dir):
-    """读取并校验 release 目录的清单，返回 (manifest dict, version, artifacts)。"""
+def validate_manifest(manifest, source="manifest.json"):
+    """兼容旧调用：返回 (version, artifacts, history)。"""
+    version, artifacts, history, _ = validate_manifest_full(manifest, source=source)
+    return version, artifacts, history
+
+
+def load_release_full(release_dir):
+    """读取并校验 release 目录的清单，返回 (manifest, version, artifacts, userBundles)。"""
     release_dir = Path(release_dir)
     manifest_path = release_dir / "updates" / "v1" / "stable" / "manifest.json"
     if not manifest_path.is_file():
@@ -366,14 +405,20 @@ def load_release(release_dir):
         manifest = json.loads(manifest_bytes.decode("utf-8"))
     except (OSError, UnicodeDecodeError, ValueError) as e:
         raise PublishError("manifest.json 读取或解析失败: %s" % e)
-    version, artifacts, _ = validate_manifest(manifest)
+    version, artifacts, _, user_bundles = validate_manifest_full(manifest)
+    return manifest, version, artifacts, user_bundles
+
+
+def load_release(release_dir):
+    """兼容旧调用：读取并校验 release 目录的清单，返回 (manifest, version, artifacts)。"""
+    manifest, version, artifacts, _ = load_release_full(release_dir)
     return manifest, version, artifacts
 
 
-def verify_release_files(release_dir, version, artifacts):
+def verify_release_files(release_dir, version, artifacts, user_bundles=()):
     """逐个核对 release 目录内的 artifact 文件存在且 size/sha256 与清单一致。"""
     updates = Path(release_dir) / "updates"
-    for art in artifacts:
+    for art in list(artifacts) + list(user_bundles):
         src = updates / art["path"]
         if not src.is_file():
             raise PublishError("清单引用的文件缺失: %s" % art["path"])
@@ -418,9 +463,10 @@ def install_file(src, dst, sha, rel):
 
 def do_validate(release_dir):
     """只做清单结构与文件一致性检查，不改动数据目录。"""
-    _, version, artifacts = load_release(release_dir)
-    verify_release_files(release_dir, version, artifacts)
-    print("校验通过: 版本 %s，%d 个文件大小与 sha256 均与清单一致" % (version, len(artifacts)))
+    _, version, artifacts, user_bundles = load_release_full(release_dir)
+    verify_release_files(release_dir, version, artifacts, user_bundles)
+    total = len(artifacts) + len(user_bundles)
+    print("校验通过: 版本 %s，%d 个文件大小与 sha256 均与清单一致" % (version, total))
 
 
 # ---------------------------------------------------------------- 历史公告合并
@@ -477,8 +523,8 @@ def _do_publish_locked(release_dir, data_dir):
     """do_publish 的实现体；调用方必须已持有发布锁（watch 复用，不重复加锁）。"""
     release_dir = Path(release_dir)
     data_dir = Path(data_dir)
-    manifest, version, artifacts = load_release(release_dir)
-    verify_release_files(release_dir, version, artifacts)
+    manifest, version, artifacts, user_bundles = load_release_full(release_dir)
+    verify_release_files(release_dir, version, artifacts, user_bundles)
 
     updates_root = data_dir / "public" / "updates"
     stable_path = updates_root / "v1" / "stable" / "manifest.json"
@@ -498,8 +544,9 @@ def _do_publish_locked(release_dir, data_dir):
     final_bytes = render_manifest(manifest, history)
 
     # 2) 安装安装包文件（同哈希幂等，不同哈希拒绝原地替换）
-    print("校验通过，开始安装 %d 个文件（版本 %s）" % (len(artifacts), version))
-    for art in artifacts:
+    install_entries = list(artifacts) + list(user_bundles)
+    print("校验通过，开始安装 %d 个文件（版本 %s）" % (len(install_entries), version))
+    for art in install_entries:
         src = release_dir / "updates" / art["path"]
         dst = updates_root / art["path"]
         if dst.exists():
@@ -673,8 +720,9 @@ def _do_rollback_locked(data_dir, to_version=None):
     # 回退目标清单本身仍需合法，且其指向的文件必须还在
     target_manifest = _parse_manifest_bytes(chosen[4].read_bytes(),
                                             "归档清单 %s" % chosen[4].name)
-    version = target_manifest["version"]
-    for art in target_manifest["artifacts"]:
+    version, target_artifacts, _, target_user_bundles = validate_manifest_full(
+        target_manifest, source="归档清单 %s" % chosen[4].name)
+    for art in list(target_artifacts) + list(target_user_bundles):
         if not (updates_root / art["path"]).is_file():
             raise PublishError("回退目标文件缺失: %s（不要手工删除 files/ 下的历史版本）" % art["path"])
 
@@ -701,12 +749,15 @@ def do_status(data_dir):
     if stable_path.is_file():
         try:
             manifest = json.loads(stable_path.read_bytes().decode("utf-8"))
-            version, artifacts, history = validate_manifest(manifest)
+            version, artifacts, history, user_bundles = validate_manifest_full(manifest)
         except (PublishError, UnicodeDecodeError, ValueError) as e:
             print("当前 stable 清单存在但无法解析: %s" % e)
         else:
             print("当前 stable 版本: %s" % version)
             for art in artifacts:
+                print("  - %s-%s-%s  %d 字节  %s"
+                      % (art["platform"], art["arch"], art["variant"], art["size"], art["path"]))
+            for art in user_bundles:
                 print("  - %s-%s-%s  %d 字节  %s"
                       % (art["platform"], art["arch"], art["variant"], art["size"], art["path"]))
             if history:
@@ -852,17 +903,20 @@ def load_release_info(release_dir):
         raise PublishError("RELEASE-INFO.json 读取或解析失败: %s" % e)
 
 
-def validate_ci_release(info, dir_version, manifest_version, artifacts):
+def validate_ci_release(info, dir_version, manifest_version, artifacts, user_bundles=None):
     """watch 的 CI 流程门禁：只认本仓库 build.yml 完整产出的 release。
 
-    检查 RELEASE-INFO 的 partial/gitSha/ci 元数据、六个 target 精确齐全、
-    manifest 与 release 版本等于目录版本。这只是流程一致性检查：
-    RELEASE-INFO 随产物一起生成与传输，不构成来源签名。
+    检查 RELEASE-INFO 的 partial/gitSha/ci 元数据、六个标准 target（以及清单
+    带 userBundles 时的两个用户版 target）精确齐全、manifest 与 release 版本
+    等于目录版本。这只是流程一致性检查：RELEASE-INFO 随产物一起生成与传输，
+    不构成来源签名。
+    user_bundles 是 manifest 规范化的可选 userBundles 列表（缺省为空）。
     """
 
     def err(msg):
         raise PublishError("RELEASE-INFO 门禁: %s" % msg)
 
+    user_bundles = list(user_bundles or ())
     if not isinstance(info, dict):
         err("必须是 JSON 对象")
     if info.get("partial") is not False:
@@ -897,6 +951,18 @@ def validate_ci_release(info, dir_version, manifest_version, artifacts):
         err("version 必须等于目录版本 %s（实际 %r）" % (dir_version, info.get("version")))
     if manifest_version != dir_version:
         err("manifest 版本必须等于目录版本 %s（实际 %s）" % (dir_version, manifest_version))
+
+    expected_targets = list(REQUIRED_TARGETS)
+    if user_bundles:
+        manifest_bundle_targets = sorted(
+            "%s-%s-%s" % (a["platform"], a["arch"], a["variant"])
+            for a in user_bundles)
+        if manifest_bundle_targets != sorted(REQUIRED_USER_BUNDLE_TARGETS):
+            err("manifest userBundles 必须恰好覆盖两个用户版 target: %s（实际 %s）"
+                % (", ".join(REQUIRED_USER_BUNDLE_TARGETS),
+                   ", ".join(manifest_bundle_targets)))
+        expected_targets.extend(REQUIRED_USER_BUNDLE_TARGETS)
+
     info_artifacts = info.get("artifacts")
     if not isinstance(info_artifacts, list):
         err("artifacts 必须是非空数组")
@@ -905,10 +971,15 @@ def validate_ci_release(info, dir_version, manifest_version, artifacts):
         if not isinstance(art, dict):
             err("artifacts 内必须是 JSON 对象")
         info_targets.append(art.get("target"))
-    if sorted(t for t in info_targets if isinstance(t, str)) != sorted(REQUIRED_TARGETS) \
-            or len(info_targets) != len(REQUIRED_TARGETS):
-        err("artifacts 必须恰好覆盖六个 target: %s（实际 %s）"
-            % (", ".join(REQUIRED_TARGETS), ", ".join(str(t) for t in info_targets)))
+    if sorted(t for t in info_targets if isinstance(t, str)) != sorted(expected_targets) \
+            or len(info_targets) != len(expected_targets):
+        if user_bundles:
+            desc = "八个 target（六个标准 + 两个用户版 user-bundle）"
+        else:
+            desc = "六个 target"
+        err("artifacts 必须恰好覆盖%s: %s（实际 %s）"
+            % (desc, ", ".join(expected_targets),
+               ", ".join(str(t) for t in info_targets)))
     manifest_targets = sorted(
         "%s-%s-%s" % (a["platform"], a["arch"], a["variant"]) for a in artifacts)
     if manifest_targets != sorted(REQUIRED_TARGETS):
@@ -974,9 +1045,9 @@ def _process_watch_candidate(release_dir, version, data_dir, log):
         if not (release_dir / SUMS_FILENAME).is_file():
             return None
         verify_sha256sums(release_dir)
-        _, manifest_version, artifacts = load_release(release_dir)
+        _, manifest_version, artifacts, user_bundles = load_release_full(release_dir)
         info = load_release_info(release_dir)
-        validate_ci_release(info, version, manifest_version, artifacts)
+        validate_ci_release(info, version, manifest_version, artifacts, user_bundles)
         current = current_stable_version(data_dir)
         if current is not None and version_tuple(version) < version_tuple(current):
             write_publish_state(release_dir, STATE_SKIPPED, version,

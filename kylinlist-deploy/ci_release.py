@@ -17,10 +17,14 @@ Checked requirements:
     .github/workflows/build.yml;
   * ci.runId is a plain decimal string and ci.runUrl is exactly
     https://github.com/hualiyexi/kylinnote/actions/runs/<runId>;
-  * the artifacts list covers exactly the six release targets, with no
-    missing, duplicate or unknown target;
+  * the artifacts list covers exactly the six standard release targets, and
+    when the stable manifest carries a non-empty top-level "userBundles" array
+    it covers both user-bundle targets as well, with no missing, duplicate or
+    unknown target;
   * updates/v1/stable/manifest.json exists and its version equals the
-    RELEASE-INFO.json version.
+    RELEASE-INFO.json version; optional manifest "userBundles" entries follow
+    the artifact field rules with variant "user-bundle", and a non-empty array
+    covers both arches.
 
 Honesty about scope: everything in the ci object is self-declared by the CI
 job that wrote RELEASE-INFO.json. These checks prove the metadata is
@@ -51,8 +55,16 @@ EXPECTED_TARGETS = (
     "windows-amd64-portable",
 )
 
+EXPECTED_USER_BUNDLE_TARGETS = (
+    "linux-arm64-user-bundle",
+    "linux-amd64-user-bundle",
+)
+USER_BUNDLE_VARIANT = "user-bundle"
+USER_BUNDLE_ARCHES = ("arm64", "amd64")
+
 GIT_SHA_RE = re.compile(r"[0-9a-f]{40}|[0-9a-f]{64}")
 RUN_ID_RE = re.compile(r"[1-9][0-9]*")
+SHA256_RE = re.compile(r"[0-9a-f]{64}")
 
 CI_REQUIRED_FIELDS = (
     "repository",
@@ -92,7 +104,7 @@ def _load_json(path, description):
     return data
 
 
-def _validate_targets(artifacts):
+def _validate_targets(artifacts, expected_targets=EXPECTED_TARGETS):
     if not isinstance(artifacts, list):
         raise ValueError(
             "RELEASE-INFO.json 'artifacts' must be a list, got {0}".format(
@@ -111,15 +123,100 @@ def _validate_targets(artifacts):
         raise ValueError(
             "RELEASE-INFO.json has duplicate artifact targets: {0}".format(
                 ", ".join(duplicates)))
-    missing = [name for name in EXPECTED_TARGETS if name not in targets]
+    missing = [name for name in expected_targets if name not in targets]
     if missing:
         raise ValueError("RELEASE-INFO.json is missing artifact targets: {0}".format(
             ", ".join(missing)))
-    unknown = sorted(set(targets) - set(EXPECTED_TARGETS))
+    unknown = sorted(set(targets) - set(expected_targets))
     if unknown:
         raise ValueError(
             "RELEASE-INFO.json has unexpected artifact targets: {0}".format(
                 ", ".join(unknown)))
+
+
+def _validate_manifest_user_bundles(manifest, version):
+    """Validate the optional top-level manifest userBundles array.
+
+    Returns normalized entries. An empty array is valid and means no user
+    bundles; when non-empty it must cover exactly the two Linux archive targets
+    with variant "user-bundle".
+    """
+    if "userBundles" not in manifest:
+        return []
+    raw = manifest["userBundles"]
+    if not isinstance(raw, list):
+        raise ValueError(
+            "manifest.json 'userBundles' must be an array")
+    if not raw:
+        return []
+    seen = set()
+    normalized = []
+    for index, entry in enumerate(raw):
+        where = "manifest.json userBundles[{0}]".format(index)
+        if not isinstance(entry, dict):
+            raise ValueError("{0} is not an object".format(where))
+        platform = entry.get("platform")
+        arch = entry.get("arch")
+        variant = entry.get("variant")
+        if platform != "linux":
+            raise ValueError(
+                "{0} platform must be 'linux', got {1!r}".format(where, platform))
+        if arch not in USER_BUNDLE_ARCHES:
+            raise ValueError(
+                "{0} arch is {1!r}, expected arm64/amd64".format(where, arch))
+        if variant != USER_BUNDLE_VARIANT:
+            raise ValueError(
+                "{0} variant must be 'user-bundle', got {1!r}".format(
+                    where, variant))
+        key = (platform, arch, variant)
+        if key in seen:
+            raise ValueError(
+                "{0} duplicates target {1}-{2}-{3}".format(
+                    where, platform, arch, variant))
+        seen.add(key)
+        if entry.get("packageVersion") != version:
+            raise ValueError(
+                "{0} packageVersion {1!r} does not equal manifest version "
+                "{2!r}".format(where, entry.get("packageVersion"), version))
+        path = entry.get("path")
+        if not isinstance(path, str) or not path:
+            raise ValueError("{0} path must be a non-empty string".format(where))
+        if path.startswith("/") or "\\" in path:
+            raise ValueError(
+                "{0} path must be relative without backslashes".format(where))
+        target = "linux-{0}-user-bundle".format(arch)
+        parts = path.split("/")
+        if (len(parts) != 4 or parts[0] != "files" or parts[1] != version
+                or parts[2] != target or not parts[3]):
+            raise ValueError(
+                "{0} path must look like files/{1}/{2}/<file>".format(
+                    where, version, target))
+        if any(part in (".", "..") for part in parts):
+            raise ValueError("{0} path must not contain . or ..".format(where))
+        size = entry.get("size")
+        if isinstance(size, bool) or not isinstance(size, int) or size < 0:
+            raise ValueError(
+                "{0} size must be a non-negative integer".format(where))
+        sha256 = entry.get("sha256")
+        if not isinstance(sha256, str) or not SHA256_RE.fullmatch(sha256):
+            raise ValueError(
+                "{0} sha256 must be 64 lowercase hex characters".format(where))
+        normalized.append({
+            "platform": platform,
+            "arch": arch,
+            "variant": variant,
+            "packageVersion": entry.get("packageVersion"),
+            "path": path,
+            "size": size,
+            "sha256": sha256,
+        })
+    targets = sorted(
+        "linux-{0}-user-bundle".format(entry["arch"]) for entry in normalized)
+    if targets != sorted(EXPECTED_USER_BUNDLE_TARGETS):
+        raise ValueError(
+            "manifest.json 'userBundles' must cover exactly {0}".format(
+                ", ".join(EXPECTED_USER_BUNDLE_TARGETS)))
+    return normalized
 
 
 def validate_ci_release(release_dir):
@@ -202,7 +299,11 @@ def validate_ci_release(release_dir):
             "{0} version {1!r} does not equal RELEASE-INFO.json version "
             "{2!r}".format(MANIFEST_RELPATH, manifest_version, version))
 
-    _validate_targets(info.get("artifacts"))
+    manifest_user_bundles = _validate_manifest_user_bundles(manifest, version)
+    expected_targets = list(EXPECTED_TARGETS)
+    if manifest_user_bundles:
+        expected_targets.extend(EXPECTED_USER_BUNDLE_TARGETS)
+    _validate_targets(info.get("artifacts"), expected_targets)
 
     return version, info
 

@@ -1,9 +1,16 @@
 #include "MarkdownEditor.h"
 #include "../app/TextStatistics.h"
+#include <QAbstractScrollArea>
 #include <QAbstractTextDocumentLayout>
+#include <QAction>
+#include <QApplication>
+#include <QCursor>
 #include <QDesktopServices>
 #include <QFrame>
 #include <QGridLayout>
+#include <QGuiApplication>
+#include <QHideEvent>
+#include <QHoverEvent>
 #include <QInputDialog>
 #include <QKeyEvent>
 #include <QKeySequence>
@@ -12,7 +19,9 @@
 #include <QMouseEvent>
 #include <QRegularExpression>
 #include <QResizeEvent>
+#include <QScreen>
 #include <QScrollBar>
+#include <QSignalBlocker>
 #include <QShortcut>
 #include <QStackedWidget>
 #include <QTabBar>
@@ -20,6 +29,8 @@
 #include <QTextCursor>
 #include <QTextDocument>
 #include <QTextEdit>
+#include <QTextLayout>
+#include <QTextLine>
 #include <QTimer>
 #include <QToolButton>
 #include <QUrl>
@@ -31,6 +42,7 @@
 #include "AppStyle.h"
 #include "EntityPicker.h"
 #include "Markdown.h"
+#include "PopupMenu.h"
 #include "design/ThemeManager.h"
 #include "design/TypeSystem.h"
 
@@ -61,6 +73,10 @@ const FormatSpec& formatSpec(MarkdownEditor::FormatAction action) {
         {"下划线", "<u>", "</u>", 11, "Ctrl+U", IconId::Underline},
         {"高亮", "", "", 12, "", IconId::Highlight},
         {"清除格式", "", "", 13, "", IconId::FormatClear},
+        {"正文", "", "", 14, "", IconId::Format},
+        {"H1", "# ", "", 3, "", IconId::Heading},
+        {"H2", "## ", "", 3, "", IconId::Heading},
+        {"H3", "### ", "", 3, "", IconId::Heading},
     };
     const int index = static_cast<int>(action);
     if (index < 0 || index >= static_cast<int>(MarkdownEditor::FormatAction::Count)) return specs[0];
@@ -108,6 +124,30 @@ private:
     QTextCursor m_cursor;
     bool m_pauseUndo = false;
 };
+
+// Changing the document margin is a root-frame format edit: Qt records it as an
+// undo command, marks the document modified and emits contentsChanged. Compact
+// presentation must be invisible to undo/modified/contentChanged, so wrap it.
+void setDocumentMarginPreservingHistory(QTextDocument* document, qreal margin) {
+    if (!document || qFuzzyCompare(document->documentMargin() + 1.0, margin + 1.0)) return;
+    const bool undoEnabled = document->isUndoRedoEnabled();
+    const bool hadHistory = document->isUndoAvailable() || document->isRedoAvailable();
+    const bool wasModified = document->isModified();
+    const QSignalBlocker blocker(document);
+    if (undoEnabled && !hadHistory) {
+        document->setUndoRedoEnabled(false);
+        document->setDocumentMargin(margin);
+        document->setUndoRedoEnabled(true);
+    } else if (undoEnabled) {
+        QTextCursor join(document);
+        join.joinPreviousEditBlock();
+        document->setDocumentMargin(margin);
+        join.endEditBlock();
+    } else {
+        document->setDocumentMargin(margin);
+    }
+    if (!wasModified) document->setModified(false);
+}
 
 struct SavedPosition {
     int block = 0;
@@ -348,6 +388,111 @@ QString plainLine(const QString& source, CodeLine code = CodeLine::Normal) {
     insertInline(cursor, text, QTextCharFormat());
     return document.toPlainText();
 }
+
+// 逐行快捷加号与行菜单：全部复用既有图标资源与 ds:: 语义令牌。
+constexpr int kLinePlusWidth = 16;
+constexpr int kLinePlusHeight = 18;
+constexpr int kLinePlusGap = 2;
+constexpr int kLinePlusGutter = 22;
+constexpr int kLinePlusHideDelayMs = 180;
+
+enum LineMenuCommand {
+    LineCmdParagraph = 0,
+    LineCmdH1,
+    LineCmdH2,
+    LineCmdH3,
+    LineCmdOrderedList,
+    LineCmdUnorderedList,
+    LineCmdChecklist,
+    LineCmdQuote,
+    LineCmdDivider,
+    LineCmdAttachment,
+    LineCmdSubtask,
+    LineCmdTag
+};
+
+QString lineMenuObjectName(int command) {
+    switch (command) {
+    case LineCmdParagraph: return QStringLiteral("lineMenuParagraph");
+    case LineCmdH1: return QStringLiteral("lineMenuH1");
+    case LineCmdH2: return QStringLiteral("lineMenuH2");
+    case LineCmdH3: return QStringLiteral("lineMenuH3");
+    case LineCmdOrderedList: return QStringLiteral("lineMenuOrderedList");
+    case LineCmdUnorderedList: return QStringLiteral("lineMenuUnorderedList");
+    case LineCmdChecklist: return QStringLiteral("lineMenuChecklist");
+    case LineCmdQuote: return QStringLiteral("lineMenuQuote");
+    case LineCmdDivider: return QStringLiteral("lineMenuDivider");
+    case LineCmdAttachment: return QStringLiteral("lineMenuAttachment");
+    case LineCmdSubtask: return QStringLiteral("lineMenuSubtask");
+    case LineCmdTag: return QStringLiteral("lineMenuTag");
+    default: return QStringLiteral("lineMenuItem");
+    }
+}
+
+QString lineMenuLabel(int command) {
+    switch (command) {
+    case LineCmdParagraph: return QStringLiteral("正文");
+    case LineCmdH1: return QStringLiteral("H1");
+    case LineCmdH2: return QStringLiteral("H2");
+    case LineCmdH3: return QStringLiteral("H3");
+    case LineCmdOrderedList: return QStringLiteral("有序列表");
+    case LineCmdUnorderedList: return QStringLiteral("无序列表");
+    case LineCmdChecklist: return QStringLiteral("检查项");
+    case LineCmdQuote: return QStringLiteral("引用");
+    case LineCmdDivider: return QStringLiteral("分隔线");
+    case LineCmdAttachment: return QStringLiteral("附件");
+    case LineCmdSubtask: return QStringLiteral("子任务");
+    case LineCmdTag: return QStringLiteral("标签");
+    default: return QString();
+    }
+}
+
+QIcon lineMenuIcon(int command) {
+    switch (command) {
+    case LineCmdParagraph: return AppIcons::icon(IconId::Format, ds::ColorToken::Text, 18);
+    case LineCmdH1:
+        if (AppIcons::hasIcon(QStringLiteral("md-tl-h1")))
+            return AppIcons::icon(QStringLiteral("md-tl-h1"), ds::ColorToken::Text, 18);
+        return AppIcons::icon(IconId::Heading, ds::ColorToken::Text, 18);
+    case LineCmdH2:
+        if (AppIcons::hasIcon(QStringLiteral("md-tl-h2")))
+            return AppIcons::icon(QStringLiteral("md-tl-h2"), ds::ColorToken::Text, 18);
+        return AppIcons::icon(IconId::Heading, ds::ColorToken::Text, 18);
+    case LineCmdH3:
+        if (AppIcons::hasIcon(QStringLiteral("md-tl-h3")))
+            return AppIcons::icon(QStringLiteral("md-tl-h3"), ds::ColorToken::Text, 18);
+        return AppIcons::icon(IconId::Heading, ds::ColorToken::Text, 18);
+    case LineCmdOrderedList: return AppIcons::icon(IconId::OrderedList, ds::ColorToken::Text, 18);
+    case LineCmdUnorderedList: return AppIcons::icon(IconId::List, ds::ColorToken::Text, 18);
+    case LineCmdChecklist: return AppIcons::icon(IconId::Checklist, ds::ColorToken::Text, 18);
+    case LineCmdQuote: return AppIcons::icon(IconId::Quote, ds::ColorToken::Text, 18);
+    case LineCmdDivider:
+        if (AppIcons::hasIcon(QStringLiteral("md-tl-separator-line")))
+            return AppIcons::icon(QStringLiteral("md-tl-separator-line"), ds::ColorToken::Text, 18);
+        return AppIcons::icon(IconId::FormatClear, ds::ColorToken::Text, 18);
+    case LineCmdAttachment: return AppIcons::icon(IconId::Attachment, ds::ColorToken::Text, 18);
+    case LineCmdSubtask: return AppIcons::icon(IconId::AddSubtask, ds::ColorToken::Text, 18);
+    case LineCmdTag: return AppIcons::icon(IconId::Tag, ds::ColorToken::Text, 18);
+    default: return AppIcons::icon(IconId::Add);
+    }
+}
+
+QRect linePlusVisibleGlobalRect(QWidget* widget) {
+    if (!widget) return QRect();
+    QRect result(widget->mapToGlobal(QPoint(0, 0)), widget->size());
+    for (QWidget* current = widget; current; current = current->parentWidget()) {
+        if (!current->isVisible() || current->isMinimized()) return QRect();
+        result = result.intersected(QRect(current->mapToGlobal(QPoint(0, 0)), current->size()));
+        if (current->isWindow()) break;
+    }
+    return result;
+}
+
+QRect linePlusAvailableGeometry(const QPoint& globalPoint) {
+    QScreen* screen = QGuiApplication::screenAt(globalPoint);
+    if (!screen) screen = QGuiApplication::primaryScreen();
+    return screen ? screen->availableGeometry() : QRect(0, 0, 1024, 768);
+}
 }  // namespace
 
 MarkdownEditor::MarkdownEditor(QWidget* parent) : QWidget(parent) {
@@ -469,6 +614,7 @@ MarkdownEditor::MarkdownEditor(QWidget* parent) : QWidget(parent) {
     connect(m_preview->document()->documentLayout(), &QAbstractTextDocumentLayout::documentSizeChanged,
             this, [this](const QSizeF&) { updateContentHeight(); });
     connect(&ThemeManager::instance(), &ThemeManager::themeChanged, this, [this](ds::Theme) {
+        updateLinePlusStyle();
         // Rebuild only presentation; the stored body and the selected source range stay intact.
         if (m_loading || m_rendering) return;
         synchronizeSource();
@@ -477,6 +623,7 @@ MarkdownEditor::MarkdownEditor(QWidget* parent) : QWidget(parent) {
         }
         updateLineStates(); refreshPreview();
     });
+    setupLinePlus();
     updateContentHeight();
 }
 
@@ -491,9 +638,13 @@ void MarkdownEditor::setStore(TaskStore* store) {
     refreshPreview();
 }
 void MarkdownEditor::setContent(const QString& content) {
+    if (m_lineMenu && m_lineMenu->isVisible()) m_lineMenu->hide();
     m_sourceLines = content.split(QLatin1Char('\n'), QString::KeepEmptyParts);
     m_editingLine = -1; m_loading = true; renderDocument(); refreshPreview(); m_loading = false;
+    m_hoverBlock = -1; m_linePlusBlock = -1;
     updateContentHeight();
+    ensureLinePlusParent();
+    updateLinePlus();
 }
 QString MarkdownEditor::content() const { return m_sourceLines.join(QLatin1Char('\n')); }
 QString MarkdownEditor::plainTextContent() const { return statisticsPlainText(content()); }
@@ -524,6 +675,9 @@ void MarkdownEditor::setFlowLayout(bool enabled) {
         setMinimumHeight(m_scrollMinimumHeight); setMaximumHeight(m_scrollMaximumHeight); setSizePolicy(m_scrollSizePolicy);
     }
     updateContentHeight();
+    watchLinePlusAncestors();
+    ensureLinePlusParent();
+    updateLinePlus();
 }
 void MarkdownEditor::updateContentHeight() {
     if (m_sizing || !m_editor || !m_stack) return;
@@ -545,7 +699,9 @@ void MarkdownEditor::updateContentHeight() {
 void MarkdownEditor::resizeEvent(QResizeEvent* event) {
     QWidget::resizeEvent(event);
     updateContentHeight();
-    QTimer::singleShot(0, this, [this]() { updateContentHeight(); });
+    updateLinePlus();
+    scheduleLineMenuReposition();
+    QTimer::singleShot(0, this, [this]() { updateContentHeight(); updateLinePlus(); });
 }
 void MarkdownEditor::setHighlightColor(const QString& color) {
     if (!Markdown::highlightColors().contains(color) || m_highlightColor == color) return;
@@ -562,13 +718,34 @@ void MarkdownEditor::setPreview(bool preview) {
     updateLineStates(); refreshPreview(); m_tabs->setCurrentIndex(preview ? 1 : 0);
     m_stack->setCurrentIndex(preview ? 1 : 0);
     updateContentHeight();
+    if (preview && m_lineMenu && m_lineMenu->isVisible()) m_lineMenu->hide();
+    updateLinePlus();
 }
 void MarkdownEditor::setCompact(bool compact) {
-    Q_UNUSED(compact);
+    m_compact = compact;
     m_toolbar->hide(); m_tabs->hide();
     m_editor->setFrameShape(QFrame::NoFrame);
-    m_editor->setContentsMargins(0, 0, 0, 0); m_editor->document()->setDocumentMargin(0);
-    m_preview->setContentsMargins(0, 0, 0, 0); m_preview->document()->setDocumentMargin(0);
+    m_editor->setContentsMargins(0, 0, 0, 0);
+    m_preview->setContentsMargins(0, 0, 0, 0);
+    // 紧凑便签正文用 13px（9.75pt）Menu 场景字体；非紧凑保持 Body 10.5pt，旧详情不受影响。
+    // 由 renderLine 的 body/blockCharFormat 落到每个块，新输入字符继承光标处 blockCharFormat；
+    // 不调 QTextEdit::setFont / document::setDefaultFont（它们会做可撤销全文格式替换并触发脏保存）。
+    const QSignalBlocker editBlocker(m_editor);
+    const QSignalBlocker docBlocker(m_editor->document());
+    const bool wasModified = m_editor->document()->isModified();
+    setDocumentMarginPreservingHistory(m_editor->document(), 0);
+    m_preview->document()->setDocumentMargin(0);
+    const bool wasLoading = m_loading;
+    m_loading = true;
+    for (QTextBlock block = m_editor->document()->begin(); block.isValid(); block = block.next()) {
+        if (SourceBlockData* data = sourceData(block)) data->source.clear();
+    }
+    synchronizeSource();
+    m_loading = wasLoading;
+    updateLineStates();
+    if (!wasModified) m_editor->document()->setModified(false);
+    ensureLinePlusParent();
+    updateLinePlus();
 }
 void MarkdownEditor::refreshPreview() {
     m_preview->setHtml(Markdown::toHtml(content(), m_store ? Markdown::entityMap(m_store->entities())
@@ -592,7 +769,7 @@ void MarkdownEditor::renderLine(int line, bool source) {
     if (!block.isValid() || line < 0 || line >= m_sourceLines.size()) return;
     const QString& markdown = m_sourceLines.at(line);
     QTextCharFormat body;
-    body.setFont(ds::qfont(ds::FontScene::Body));
+    body.setFont(ds::qfont(m_compact ? ds::FontScene::Menu : ds::FontScene::Body));
     body.setFontWeight(QFont::Normal);
     body.setFontItalic(false); body.setFontUnderline(false); body.setFontStrikeOut(false);
     SourceBlockData* oldData = sourceData(block);
@@ -757,6 +934,7 @@ void MarkdownEditor::revealSelection() {
 }
 
 bool MarkdownEditor::eventFilter(QObject* watched, QEvent* event) {
+    if (linePlusEventFilter(watched, event)) return true;
     if (watched == m_editor && !m_loading && !m_rendering) {
         if (event->type() == QEvent::FocusIn) {
             synchronizeSource(); m_editingLine = m_editor->textCursor().blockNumber(); updateLineStates();
@@ -803,6 +981,7 @@ bool MarkdownEditor::eventFilter(QObject* watched, QEvent* event) {
 }
 
 void MarkdownEditor::applyFormat(FormatAction action) {
+    if (action == FormatAction::Count) return;
     setPreview(false);
     if (action == FormatAction::Link) { insertLink(); return; }
     if (action == FormatAction::EntityReference) { chooseEntityReference(); return; }
@@ -810,9 +989,8 @@ void MarkdownEditor::applyFormat(FormatAction action) {
         applyInline(QStringLiteral("<mark data-color=\"%1\">").arg(m_highlightColor), QStringLiteral("</mark>"), 12); return;
     }
     if (action == FormatAction::ClearFormat) { clearFormatting(); return; }
-    if (action == FormatAction::Count) return;
     const FormatSpec& spec = formatSpec(action);
-    if ((spec.kind >= 3 && spec.kind <= 6) || spec.kind == 8)
+    if ((spec.kind >= 3 && spec.kind <= 6) || spec.kind == 8 || spec.kind == 14)
         applyBlock(QString::fromLatin1(spec.before), spec.kind);
     else
         applyInline(QString::fromLatin1(spec.before), QString::fromLatin1(spec.after), spec.kind);
@@ -913,15 +1091,67 @@ void MarkdownEditor::clearFormatting() {
     m_editingLine = cursor.blockNumber(); m_editor->setTextCursor(cursor); updateLineStates(); m_editor->setFocus();
 }
 void MarkdownEditor::applyBlock(const QString& prefix, int kind) {
-    revealSelection(); QTextCursor cursor = m_editor->textCursor(); cursor.beginEditBlock(); Q_UNUSED(kind);
-    const int end = cursor.selectionEnd(); int inserted = 0; cursor.setPosition(cursor.selectionStart());
-    cursor.movePosition(QTextCursor::StartOfBlock);
-    do {
-        cursor.insertText(prefix); inserted += prefix.size();
-        if (!cursor.movePosition(QTextCursor::NextBlock)) break;
-    } while (cursor.position() <= end + inserted);
-    cursor.endEditBlock(); synchronizeSource(); m_editingLine = cursor.blockNumber();
-    m_editor->setTextCursor(cursor); updateLineStates(); m_editor->setFocus();
+    if (!m_editor || m_editor->isReadOnly() || !m_editor->isEnabled()) return;
+    Q_UNUSED(kind);
+    revealSelection();
+    synchronizeSource();
+    QTextCursor cursor = m_editor->textCursor();
+    QTextDocument* document = m_editor->document();
+    const int selStart = cursor.selectionStart();
+    const int selEnd = cursor.selectionEnd();
+    QTextBlock firstBlock = document->findBlock(selStart);
+    QTextBlock lastBlock = document->findBlock(selEnd);
+    if (!firstBlock.isValid()) firstBlock = document->firstBlock();
+    if (!lastBlock.isValid()) lastBlock = document->lastBlock();
+    // 选区恰好终止于下一块块首时，不把下一块算作目标。
+    if (cursor.hasSelection() && selEnd == lastBlock.position()) lastBlock = lastBlock.previous();
+    if (!lastBlock.isValid() || lastBlock.blockNumber() < firstBlock.blockNumber()) lastBlock = firstBlock;
+    const int firstNum = firstBlock.blockNumber();
+    const int lastNum = lastBlock.blockNumber();
+
+    static const QRegularExpression blockPrefix(QStringLiteral(
+        "^([ \\t]*)(?:#{1,6}[ \\t]+|[-+*][ \\t]+\\[[ xX]\\][ \\t]+|[-+*][ \\t]+|[0-9]+[.)][ \\t]+|>[ \\t]?)"));
+    struct BlockChange { int pos; int length; QString text; };
+    QVector<BlockChange> changes;
+    for (int line = firstNum; line <= lastNum && line < m_sourceLines.size(); ++line) {
+        QTextBlock block = document->findBlockByNumber(line);
+        if (!block.isValid()) continue;
+        const CodeLine code = codeLine(m_sourceLines, line);
+        // 围栏标记行不插入段落前缀；代码内容里的 "- " 等是字面代码，不作 Markdown 块前缀剥除。
+        if (code == CodeLine::Fence || (code == CodeLine::Content && kind == 14)) continue;
+        const QString current = block.text();
+        QString next = current;
+        if (code == CodeLine::Content) {
+            next = prefix + current;
+        } else {
+            const QRegularExpressionMatch match = blockPrefix.match(current);
+            const QString indent = match.hasMatch() ? match.captured(1) : QString();
+            const QString body = match.hasMatch() ? current.mid(match.capturedLength()) : current;
+            next = indent + prefix + body;
+        }
+        if (next != current) changes.append({block.position(), block.length() - 1, next});
+    }
+    if (!changes.isEmpty()) {
+        QTextCursor edit(document);
+        edit.beginEditBlock();
+        // 自底向上替换：上方块的位置不受下方文本长度变化影响，且整次操作只占一次撤销。
+        for (int i = changes.size() - 1; i >= 0; --i) {
+            edit.setPosition(changes.at(i).pos);
+            edit.setPosition(changes.at(i).pos + changes.at(i).length, QTextCursor::KeepAnchor);
+            edit.insertText(changes.at(i).text);
+        }
+        edit.endEditBlock();
+    }
+    synchronizeSource();
+    QTextBlock target = document->findBlockByNumber(qBound(0, lastNum, document->blockCount() - 1));
+    if (target.isValid()) {
+        cursor.setPosition(target.position() + qMax(0, target.length() - 1));
+        cursor.clearSelection();
+        m_editingLine = target.blockNumber();
+        m_editor->setTextCursor(cursor);
+    }
+    updateLineStates();
+    m_editor->setFocus(Qt::OtherFocusReason);
 }
 void MarkdownEditor::insertLink() {
     revealSelection(); bool ok = false;
@@ -946,5 +1176,658 @@ bool MarkdownEditor::insertEntityReference(const QString& entityId) {
     label.replace(QLatin1Char(']'), QStringLiteral("\\]"));
     QTextCursor cursor = m_editor->textCursor(); cursor.insertText(QStringLiteral("[%1](kl:%2)").arg(label, target.id));
     m_editor->setTextCursor(cursor); m_editor->setFocus(); return true;
+}
+
+void MarkdownEditor::hideEvent(QHideEvent* event) {
+    QWidget::hideEvent(event);
+    m_viewportHover = false;
+    if (m_lineMenu && m_lineMenu->isVisible()) m_lineMenu->hide();
+    if (m_linePlusButton) m_linePlusButton->hide();
+}
+
+void MarkdownEditor::setLinePlusEnabled(bool enabled) {
+    if (m_linePlusEnabled == enabled) return;
+    m_linePlusEnabled = enabled;
+    if (!enabled) {
+        if (m_lineMenu && m_lineMenu->isVisible()) m_lineMenu->hide();
+        m_viewportHover = false; m_plusHover = false;
+        if (m_linePlusHideTimer) m_linePlusHideTimer->stop();
+    }
+    ensureLinePlusParent();
+    updateLinePlus();
+}
+
+void MarkdownEditor::setupLinePlus() {
+    m_linePlusButton = new QToolButton(this);
+    m_linePlusButton->setObjectName(QStringLiteral("MarkdownLinePlus"));
+    m_linePlusButton->setToolButtonStyle(Qt::ToolButtonIconOnly);
+    m_linePlusButton->setAutoRaise(true);
+    m_linePlusButton->setFixedSize(kLinePlusWidth, kLinePlusHeight);
+    m_linePlusButton->setFocusPolicy(Qt::NoFocus);
+    m_linePlusButton->setCursor(Qt::PointingHandCursor);
+    m_linePlusButton->setAttribute(Qt::WA_ShowWithoutActivating, true);
+    m_linePlusButton->setAttribute(Qt::WA_NoMouseReplay, true);
+    m_linePlusButton->setAccessibleName(QStringLiteral("行快捷加号"));
+    m_linePlusButton->setToolTip(QStringLiteral("插入段落或块"));
+    m_linePlusButton->installEventFilter(this);
+    connect(m_linePlusButton, &QToolButton::clicked, this, &MarkdownEditor::onLinePlusClicked);
+    updateLinePlusStyle();
+    m_linePlusButton->hide();
+
+    m_linePlusHideTimer = new QTimer(this);
+    m_linePlusHideTimer->setSingleShot(true);
+    m_linePlusHideTimer->setInterval(kLinePlusHideDelayMs);
+    connect(m_linePlusHideTimer, &QTimer::timeout, this, [this]() { onLinePlusHideTimeout(); });
+
+    m_linePlusUpdateTimer = new QTimer(this);
+    m_linePlusUpdateTimer->setSingleShot(true);
+    m_linePlusUpdateTimer->setInterval(0);
+    connect(m_linePlusUpdateTimer, &QTimer::timeout, this, [this]() {
+        ensureLinePlusParent();
+        updateLinePlus();
+        repositionLineMenu();
+    });
+
+    m_lineMenu = new PopupMenu(this);
+    m_lineMenu->setObjectName(QStringLiteral("MarkdownLineMenu"));
+    m_lineMenu->setProperty("entityMenu", true);
+    m_lineMenu->setMinimumWidth(160 + 2 * PopupMenu::shadowMargin());
+    m_lineMenu->setToolTipsVisible(false);
+    m_lineMenu->setSeparatorsCollapsible(false);
+    m_lineMenu->setFocusPolicy(Qt::NoFocus);
+    m_lineMenu->setAttribute(Qt::WA_ShowWithoutActivating, true);
+    m_lineMenu->setAttribute(Qt::WA_NoMouseReplay, true);
+    m_lineMenu->setWindowFlags(m_lineMenu->windowFlags() | Qt::WindowDoesNotAcceptFocus);
+    m_lineMenu->installEventFilter(this);
+    connect(m_lineMenu, &QMenu::aboutToHide, this, &MarkdownEditor::onLineMenuAboutToHide);
+
+    connect(m_editor, &QTextEdit::cursorPositionChanged, this, [this]() { scheduleLinePlusUpdate(); });
+    connect(m_editor, &QTextEdit::textChanged, this, [this]() { scheduleLinePlusUpdate(); });
+    connect(m_editor->verticalScrollBar(), &QScrollBar::valueChanged, this, [this](int) {
+        updateLinePlus(); repositionLineMenu();
+    });
+    connect(m_editor->horizontalScrollBar(), &QScrollBar::valueChanged, this, [this](int) {
+        updateLinePlus(); repositionLineMenu();
+    });
+    connect(qApp, &QGuiApplication::applicationStateChanged, this, [this](Qt::ApplicationState state) {
+        if (state != Qt::ApplicationActive) {
+            if (m_lineMenu && m_lineMenu->isVisible()) m_lineMenu->hide();
+            if (m_linePlusButton) m_linePlusButton->hide();
+            m_viewportHover = false;
+        }
+    });
+    watchLinePlusAncestors();
+    ensureLinePlusParent();
+}
+
+void MarkdownEditor::updateLinePlusStyle() {
+    if (!m_linePlusButton) return;
+    m_linePlusButton->setIcon(AppIcons::icon(IconId::Add, ds::ColorToken::TextSecondary, 14));
+    m_linePlusButton->setIconSize(QSize(14, 14));
+    auto hex = [](ds::ColorToken token) { return ThemeManager::instance().color(token).name(); };
+    m_linePlusButton->setStyleSheet(QStringLiteral(
+        "QToolButton#MarkdownLinePlus{background:transparent;border:1px solid transparent;border-radius:4px;padding:0;margin:0;}"
+        "QToolButton#MarkdownLinePlus:hover{background:%1;}"
+        "QToolButton#MarkdownLinePlus:pressed{background:%2;}")
+        .arg(hex(ds::ColorToken::Hover), hex(ds::ColorToken::FieldHover)));
+}
+
+QMenu* MarkdownEditor::lineMenu() const { return m_lineMenu; }
+
+void MarkdownEditor::watchLinePlusAncestors() {
+    for (const QPointer<QWidget>& old : m_linePlusWatchedWidgets)
+        if (old) old->removeEventFilter(this);
+    m_linePlusWatchedWidgets.clear();
+    for (QWidget* widget = parentWidget(); widget; widget = widget->parentWidget()) {
+        widget->installEventFilter(this);
+        m_linePlusWatchedWidgets.append(widget);
+        if (auto* scrollArea = qobject_cast<QAbstractScrollArea*>(widget)) {
+            QScrollBar* bar = scrollArea->verticalScrollBar();
+            if (bar && !m_linePlusWatchedBars.contains(bar)) {
+                m_linePlusWatchedBars.append(bar);
+                connect(bar, &QScrollBar::valueChanged, this, [this](int) {
+                    updateLinePlus(); repositionLineMenu();
+                });
+            }
+        }
+        if (widget->isWindow()) break;
+    }
+}
+
+void MarkdownEditor::ensureLinePlusParent() {
+    if (!m_linePlusButton) return;
+    if (m_linePlusWatchedWidgets.isEmpty() ? (parentWidget() != nullptr)
+                                           : (m_linePlusWatchedWidgets.first().data() != parentWidget()))
+        watchLinePlusAncestors();
+
+    QWidget* host = parentWidget();
+    int desiredGutter = 0;
+    QWidget* targetParent = host ? host : this;
+    if (m_linePlusEnabled) {
+        bool outerMarginEnough = false;
+        if (host) {
+            if (host->layout()) host->layout()->activate();
+            const int leftInHost = host->mapFromGlobal(mapToGlobal(QPoint(0, 0))).x();
+            outerMarginEnough = leftInHost >= kLinePlusWidth + kLinePlusGap;
+        }
+        if (!outerMarginEnough) {
+            desiredGutter = kLinePlusGutter;
+            targetParent = this;
+        }
+    }
+    if (m_linePlusGutter != desiredGutter) {
+        m_linePlusGutter = desiredGutter; // 先记录，防 setFixedHeight/resizeEvent 重入时重复改布局
+        layout()->setContentsMargins(desiredGutter, 0, 0, 0);
+        layout()->activate();
+        updateContentHeight();
+    }
+    if (m_linePlusButton->parentWidget() != targetParent) {
+        m_linePlusButton->setParent(targetParent);
+        m_linePlusButton->setFixedSize(kLinePlusWidth, kLinePlusHeight);
+        m_linePlusButton->setFocusPolicy(Qt::NoFocus);
+        m_linePlusButton->setAutoRaise(true);
+        m_linePlusButton->installEventFilter(this);
+    }
+    m_linePlusParent = m_linePlusButton->parentWidget();
+}
+
+bool MarkdownEditor::canShowLinePlus() const {
+    if (!m_linePlusEnabled || !m_linePlusButton || !m_editor) return false;
+    if (m_loading || m_rendering) return false;
+    if (!isVisible() || !m_editor->isVisible() || !m_editor->isEnabled() || m_editor->isReadOnly()) return false;
+    if (!m_stack || m_stack->currentWidget() != m_editor) return false;
+    QWidget* top = window();
+    if (top && (!top->isVisible() || top->isMinimized())) return false;
+    return true;
+}
+
+QRect MarkdownEditor::visualLineRectInViewport(int blockNumber, int visualIndex) const {
+    if (!m_editor) return QRect();
+    QTextDocument* document = m_editor->document();
+    if (document->blockCount() <= 0) return QRect();
+    QTextBlock block = document->findBlockByNumber(qBound(0, blockNumber, document->blockCount() - 1));
+    if (!block.isValid()) return QRect();
+    QTextLayout* textLayout = block.layout();
+    const int count = textLayout ? textLayout->lineCount() : 0;
+    int pos = block.position();
+    if (count > 0) pos += textLayout->lineAt(qBound(0, visualIndex, count - 1)).textStart();
+    QTextCursor cursor(document);
+    cursor.setPosition(qBound(0, pos, qMax(0, document->characterCount() - 1)));
+    return m_editor->cursorRect(cursor);
+}
+
+int MarkdownEditor::visualLineForCursor(const QTextCursor& cursor) const {
+    const QTextBlock block = cursor.block();
+    if (!block.isValid() || !block.layout()) return 0;
+    QTextLine line = block.layout()->lineForTextPosition(qMax(0, cursor.positionInBlock()));
+    return line.isValid() ? qMax(0, line.lineNumber()) : 0;
+}
+
+bool MarkdownEditor::visualLineAtPosition(const QPoint& viewportPos, int* blockNumber, int* visualIndex) const {
+    if (!m_editor || !m_editor->viewport()->rect().contains(viewportPos)) return false;
+    QTextCursor cursor = m_editor->cursorForPosition(viewportPos);
+    QTextBlock block = cursor.block();
+    if (!block.isValid()) block = m_editor->document()->lastBlock();
+    if (!block.isValid()) return false;
+    const int bn = block.blockNumber();
+    QTextLayout* textLayout = block.layout();
+    const int count = textLayout ? textLayout->lineCount() : 1;
+    int vi = 0;
+    if (count > 1) {
+        vi = count - 1;
+        for (int i = 0; i < count; ++i) {
+            if (viewportPos.y() <= visualLineRectInViewport(bn, i).bottom()) { vi = i; break; }
+        }
+    }
+    if (blockNumber) *blockNumber = bn;
+    if (visualIndex) *visualIndex = vi;
+    return true;
+}
+
+void MarkdownEditor::scheduleLinePlusUpdate() {
+    if (m_linePlusUpdateTimer && !m_linePlusUpdateTimer->isActive()) m_linePlusUpdateTimer->start();
+}
+
+void MarkdownEditor::scheduleLineMenuReposition() {
+    scheduleLinePlusUpdate();
+}
+
+void MarkdownEditor::scheduleLinePlusHide() {
+    if (m_linePlusHideTimer) m_linePlusHideTimer->start();
+}
+
+bool MarkdownEditor::onLinePlusHideTimeout() {
+    if (m_lineMenu && m_lineMenu->isVisible()) { updateLinePlus(); return false; }
+    // 用真实光标位置兜底校正（覆盖样式重铺或浮层切换引发的伪 Leave/HoverLeave）。
+    QWidget* viewport = m_editor->viewport();
+    const QPoint cursorInVp = viewport->mapFromGlobal(QCursor::pos());
+    if (viewport->underMouse() && viewport->rect().contains(cursorInVp)) {
+        m_viewportHover = true;
+        int bn = -1, vi = 0;
+        if (visualLineAtPosition(cursorInVp, &bn, &vi)) {
+            m_hoverBlock = bn;
+            m_hoverVisualLine = vi;
+        }
+    }
+    updateLinePlus();
+    return false;
+}
+
+void MarkdownEditor::updateLinePlus() {
+    if (!m_linePlusButton) return;
+    ensureLinePlusParent();
+    if (!canShowLinePlus()) {
+        if (m_linePlusButton->isVisible()) m_linePlusButton->hide();
+        return;
+    }
+    const bool menuOpen = m_lineMenu && m_lineMenu->isVisible();
+    int targetBlock = -1;
+    int targetVisual = 0;
+    if (menuOpen) {
+        targetBlock = m_menuBlock;
+        targetVisual = m_menuVisualLine;
+    } else if (m_viewportHover || m_plusHover) {
+        targetBlock = m_hoverBlock;
+        targetVisual = m_hoverVisualLine;
+        if (targetBlock < 0) {
+            targetBlock = m_editor->textCursor().blockNumber();
+            targetVisual = visualLineForCursor(m_editor->textCursor());
+        }
+    } else if (m_editor->hasFocus()) {
+        targetBlock = m_editor->textCursor().blockNumber();
+        targetVisual = visualLineForCursor(m_editor->textCursor());
+    }
+    if (targetBlock < 0 || targetBlock >= m_editor->document()->blockCount()) {
+        m_linePlusButton->hide(); return;
+    }
+    if (targetBlock < m_sourceLines.size() && codeLine(m_sourceLines, targetBlock) == CodeLine::Fence) {
+        m_linePlusButton->hide(); return;
+    }
+    QWidget* host = m_linePlusButton->parentWidget();
+    if (!host) { m_linePlusButton->hide(); return; }
+    const QRect lineVp = visualLineRectInViewport(targetBlock, targetVisual);
+    if (lineVp.isNull() || lineVp.height() <= 0) { m_linePlusButton->hide(); return; }
+    const QPoint globalLineTopLeft = m_editor->viewport()->mapToGlobal(lineVp.topLeft());
+    const QPoint localTopLeft = host->mapFromGlobal(globalLineTopLeft);
+    const int x = qBound(0, localTopLeft.x() - kLinePlusWidth - kLinePlusGap, qMax(0, host->width() - kLinePlusWidth));
+    const int y = qBound(0, localTopLeft.y() + (lineVp.height() - kLinePlusHeight) / 2,
+                         qMax(0, host->height() - kLinePlusHeight));
+    const QRect localRect(x, y, kLinePlusWidth, kLinePlusHeight);
+    const QRect globalPlusRect(host->mapToGlobal(localRect.topLeft()), localRect.size());
+    const QRect visibleViewport = linePlusVisibleGlobalRect(m_editor->viewport());
+    const QPoint lineCenter(globalLineTopLeft.x(), globalLineTopLeft.y() + lineVp.height() / 2);
+    const bool lineVisible = !visibleViewport.isEmpty()
+        && visibleViewport.adjusted(0, -kLinePlusHeight / 2, 0, kLinePlusHeight / 2).contains(lineCenter)
+        && linePlusVisibleGlobalRect(host).contains(globalPlusRect.center());
+    if (!lineVisible) {
+        if (m_linePlusButton->isVisible()) m_linePlusButton->hide();
+        return;
+    }
+    m_linePlusBlock = targetBlock;
+    m_linePlusVisualLine = targetVisual;
+    if (m_linePlusButton->geometry() != localRect) m_linePlusButton->setGeometry(localRect);
+    m_linePlusButton->raise();
+    if (!m_linePlusButton->isVisible()) m_linePlusButton->show();
+}
+
+void MarkdownEditor::onLinePlusClicked() {
+    if (!m_editor || m_editor->isReadOnly() || !m_editor->isEnabled()) return;
+    if (m_lineMenu && m_lineMenu->isVisible() && m_menuBlock == m_linePlusBlock) {
+        m_lineMenu->hide();
+        return;
+    }
+    if (m_linePlusBlock >= 0) openLineMenu(m_linePlusBlock);
+}
+
+bool MarkdownEditor::openLineMenu(int blockNumber) {
+    if (!canShowLinePlus() || !m_lineMenu) return false;
+    QTextDocument* document = m_editor->document();
+    if (document->blockCount() <= 0) return false;
+    blockNumber = qBound(0, blockNumber, document->blockCount() - 1);
+    if (!document->findBlockByNumber(blockNumber).isValid()) return false;
+    synchronizeSource();
+    if (codeLine(m_sourceLines, blockNumber) == CodeLine::Fence) return false;
+
+    m_menuBlock = blockNumber;
+    if (m_linePlusBlock == blockNumber) m_menuVisualLine = m_linePlusVisualLine;
+    else if (m_editor->textCursor().blockNumber() == blockNumber)
+        m_menuVisualLine = visualLineForCursor(m_editor->textCursor());
+    else
+        m_menuVisualLine = 0;
+    m_lineMenuHadEditorFocus = m_editor->hasFocus();
+    m_lineMenuTriggered = false;
+    if (m_lineMenu->isVisible()) m_lineMenu->hide();
+    populateLineMenu(m_menuBlock);
+    m_lineMenu->ensurePolished();
+    QPoint cardGlobal;
+    if (!lineMenuCardGlobalPos(&cardGlobal)) return false;
+    if (!m_lineMenuFilterInstalled) {
+        qApp->installEventFilter(this);
+        m_lineMenuFilterInstalled = true;
+    }
+    // PopupMenu 在 Show 时自移一个阴影边距，使卡片左上角精确落在 cardGlobal；不插字、不动选区、不改 document。
+    // popup 期间拦截滚动条等同步信号对菜单的重入移动/隐藏，待 popup 返回后统一刷新位置。
+    m_openingLineMenu = true;
+    m_lineMenu->popup(cardGlobal);
+    m_openingLineMenu = false;
+    QAction* firstEnabled = nullptr;
+    for (QAction* action : m_lineMenu->actions()) {
+        if (action->isEnabled() && action->isVisible() && !action->isSeparator()) {
+            firstEnabled = action;
+            break;
+        }
+    }
+    m_lineMenu->setActiveAction(firstEnabled);
+    m_lineMenu->raise();
+    updateLinePlus();
+    return m_lineMenu->isVisible();
+}
+
+bool MarkdownEditor::lineMenuCardGlobalPos(QPoint* result) const {
+    if (!result || !m_editor || !m_lineMenu || m_menuBlock < 0 || m_menuBlock >= m_editor->document()->blockCount())
+        return false;
+    const QRect lineVp = visualLineRectInViewport(m_menuBlock, m_menuVisualLine);
+    if (lineVp.isNull()) return false;
+    const QPoint globalLineTopLeft = m_editor->viewport()->mapToGlobal(lineVp.topLeft());
+    const QRect visibleViewport = linePlusVisibleGlobalRect(m_editor->viewport());
+    const QPoint lineCenter(globalLineTopLeft.x(), globalLineTopLeft.y() + lineVp.height() / 2);
+    if (visibleViewport.isEmpty()
+        || !visibleViewport.adjusted(0, -kLinePlusHeight, 0, kLinePlusHeight).contains(lineCenter))
+        return false;
+    const QSize hint = m_lineMenu->sizeHint();
+    const QRect available = linePlusAvailableGeometry(globalLineTopLeft);
+    int x = globalLineTopLeft.x();
+    int y = globalLineTopLeft.y() + qMax(1, lineVp.height()) + 2;
+    if (y + hint.height() > available.bottom() + 1) {
+        const int above = globalLineTopLeft.y() - hint.height() - 2;
+        if (above >= available.top()) y = above;
+    }
+    x = qBound(available.left(), x, qMax(available.left(), available.right() - hint.width() + 1));
+    y = qBound(available.top(), y, qMax(available.top(), available.bottom() - hint.height() + 1));
+    *result = QPoint(x, y);
+    return true;
+}
+
+void MarkdownEditor::repositionLineMenu() {
+    if (m_openingLineMenu) return;
+    if (!m_lineMenu || !m_lineMenu->isVisible()) return;
+    QPoint cardGlobal;
+    if (!lineMenuCardGlobalPos(&cardGlobal)) { m_lineMenu->hide(); return; }
+    const int margin = PopupMenu::shadowMargin();
+    const QPoint currentCardGlobal = m_lineMenu->mapToGlobal(QPoint(margin, margin));
+    const QPoint delta = cardGlobal - currentCardGlobal;
+    if (delta != QPoint(0, 0)) m_lineMenu->move(m_lineMenu->pos() + delta);
+}
+
+void MarkdownEditor::populateLineMenu(int blockNumber) {
+    if (!m_lineMenu) return;
+    Q_UNUSED(blockNumber);
+    m_lineMenu->clear();
+    const auto addItem = [this](int command) {
+        QAction* action = m_lineMenu->addAction(lineMenuIcon(command), lineMenuLabel(command));
+        action->setObjectName(lineMenuObjectName(command));
+        action->setProperty("accessibleName", lineMenuLabel(command));
+        action->setProperty("lineCommand", command);
+        connect(action, &QAction::triggered, this, [this, command]() { executeLineMenuCommand(command); });
+        return action;
+    };
+    // 对照滴答行菜单：正文、H1/H2/H3、有序/无序、检查项、引用、分隔线，之后才是宿主能做的扩展动作。
+    addItem(LineCmdParagraph);
+    addItem(LineCmdH1);
+    addItem(LineCmdH2);
+    addItem(LineCmdH3);
+    addItem(LineCmdOrderedList);
+    addItem(LineCmdUnorderedList);
+    addItem(LineCmdChecklist);
+    addItem(LineCmdQuote);
+    addItem(LineCmdDivider);
+
+    const bool canAttachment = receivers(SIGNAL(attachmentRequested())) > 0;
+    const bool canSubtask = receivers(SIGNAL(subtaskRequested())) > 0;
+    const bool canTag = receivers(SIGNAL(tagRequested())) > 0;
+    if (canAttachment || canSubtask || canTag) {
+        QAction* separator = m_lineMenu->addSeparator();
+        separator->setObjectName(QStringLiteral("lineMenuHostSeparator"));
+        if (canAttachment) addItem(LineCmdAttachment);
+        if (canSubtask) addItem(LineCmdSubtask);
+        if (canTag) addItem(LineCmdTag);
+    }
+    QAction* firstEnabled = nullptr;
+    for (QAction* action : m_lineMenu->actions()) {
+        if (action->isEnabled() && action->isVisible() && !action->isSeparator()) {
+            firstEnabled = action;
+            break;
+        }
+    }
+    m_lineMenu->setActiveAction(firstEnabled);
+}
+
+void MarkdownEditor::onLineMenuAboutToHide() {
+    if (m_lineMenuFilterInstalled) {
+        qApp->removeEventFilter(this);
+        m_lineMenuFilterInstalled = false;
+    }
+    const bool hadFocus = m_lineMenuHadEditorFocus;
+    QTimer::singleShot(0, this, [this, hadFocus]() {
+        const bool triggered = m_lineMenuTriggered;
+        m_lineMenuTriggered = false;
+        if (!triggered && hadFocus && m_editor && m_editor->isVisible()) {
+            QWidget* focus = QApplication::focusWidget();
+            if (!QApplication::activePopupWidget() && (!focus || focus == m_lineMenu))
+                m_editor->setFocus(Qt::PopupFocusReason);
+        }
+        updateLinePlus();
+    });
+}
+
+void MarkdownEditor::executeLineMenuCommand(int command) {
+    if (!m_lineMenu || m_menuBlock < 0) return;
+    m_lineMenuTriggered = true;
+    // 外部 action->trigger() 不会由 QMenu 自动关闭浮层，这里显式关闭；不在 popup() 栈内重入（受 m_openingLineMenu 保护）。
+    if (m_lineMenu->isVisible()) m_lineMenu->hide();
+    if (!m_editor || m_editor->isReadOnly() || !m_editor->isEnabled()) { updateLinePlus(); return; }
+    switch (command) {
+    case LineCmdParagraph: applyPinnedBlockFormat(FormatAction::Paragraph); break;
+    case LineCmdH1: applyPinnedBlockFormat(FormatAction::Heading1); break;
+    case LineCmdH2: applyPinnedBlockFormat(FormatAction::Heading2); break;
+    case LineCmdH3: applyPinnedBlockFormat(FormatAction::Heading3); break;
+    case LineCmdOrderedList: applyPinnedBlockFormat(FormatAction::OrderedList); break;
+    case LineCmdUnorderedList: applyPinnedBlockFormat(FormatAction::List); break;
+    case LineCmdChecklist: applyPinnedBlockFormat(FormatAction::Checklist); break;
+    case LineCmdQuote: applyPinnedBlockFormat(FormatAction::Quote); break;
+    case LineCmdDivider: applyDividerAtBlock(m_menuBlock); break;
+    case LineCmdAttachment:
+        m_editor->setFocus(Qt::OtherFocusReason);
+        emit attachmentRequested();
+        break;
+    case LineCmdSubtask:
+        m_editor->setFocus(Qt::OtherFocusReason);
+        emit subtaskRequested();
+        break;
+    case LineCmdTag:
+        m_editor->setFocus(Qt::OtherFocusReason);
+        emit tagRequested();
+        break;
+    default: break;
+    }
+    updateLinePlus();
+}
+
+void MarkdownEditor::applyPinnedBlockFormat(FormatAction action) {
+    if (!m_editor || m_editor->isReadOnly() || !m_editor->isEnabled()) return;
+    QTextDocument* document = m_editor->document();
+    if (document->blockCount() <= 0) return;
+    const int bn = qBound(0, m_menuBlock, document->blockCount() - 1);
+    const QTextBlock block = document->findBlockByNumber(bn);
+    if (!block.isValid()) return;
+    // 只选中钉住块的实际 block 范围（不跨到相邻块），随后复用 applyFormat。
+    QTextCursor cursor(document);
+    cursor.setPosition(block.position());
+    cursor.setPosition(block.position() + qMax(0, block.length() - 1), QTextCursor::KeepAnchor);
+    m_editor->setFocus(Qt::OtherFocusReason);
+    m_editor->setTextCursor(cursor);
+    applyFormat(action);
+}
+
+void MarkdownEditor::applyDividerAtBlock(int blockNumber) {
+    if (!m_editor || m_editor->isReadOnly() || !m_editor->isEnabled()) return;
+    QTextDocument* document = m_editor->document();
+    if (document->blockCount() <= 0) return;
+    const int bn = qBound(0, blockNumber, document->blockCount() - 1);
+    setPreview(false);
+    revealLines(bn, bn);
+    synchronizeSource();
+    QTextBlock block = document->findBlockByNumber(bn);
+    if (!block.isValid()) return;
+    const bool replaceLine = block.text().trimmed().isEmpty() && codeLine(m_sourceLines, bn) == CodeLine::Normal;
+    // 用 ___ 而不是 ---：紧邻上文时 --- 会被 CommonMark 解析成 Setext 二级标题下划线；
+    // ___ 单独一行始终是 <hr>，无需额外插入空白段。
+    QTextCursor edit(document);
+    edit.beginEditBlock();
+    int caretBlock = bn;
+    if (replaceLine) {
+        edit.setPosition(block.position());
+        edit.setPosition(block.position() + block.length() - 1, QTextCursor::KeepAnchor);
+        edit.insertText(QStringLiteral("___"));
+    } else {
+        edit.setPosition(block.position() + block.length() - 1);
+        edit.insertText(QStringLiteral("\n___"));
+        caretBlock = bn + 1;
+    }
+    edit.endEditBlock();
+    synchronizeSource();
+    caretBlock = qBound(0, caretBlock, document->blockCount() - 1);
+    QTextBlock target = document->findBlockByNumber(caretBlock);
+    QTextCursor cursor(document);
+    if (target.isValid()) cursor.setPosition(target.position() + qMax(0, target.length() - 1));
+    m_editingLine = caretBlock;
+    m_editor->setTextCursor(cursor);
+    updateLineStates();
+    m_editor->setFocus(Qt::OtherFocusReason);
+}
+
+bool MarkdownEditor::handleLineMenuKey(QKeyEvent* key) {
+    if (!m_lineMenu || !m_lineMenu->isVisible() || !key) return false;
+    const int k = key->key();
+    if (k == Qt::Key_Escape) {
+        m_lineMenu->hide();
+        return true;
+    }
+    if (k == Qt::Key_Up || k == Qt::Key_Down || k == Qt::Key_PageUp || k == Qt::Key_PageDown
+        || k == Qt::Key_Tab || k == Qt::Key_Backtab) {
+        const QList<QAction*> items = m_lineMenu->actions();
+        if (items.isEmpty()) return true;
+        int current = items.indexOf(m_lineMenu->activeAction());
+        const bool backwards = (k == Qt::Key_Up || k == Qt::Key_PageUp || k == Qt::Key_Backtab);
+        const int step = backwards ? -1 : 1;
+        int next = current < 0 ? (backwards ? items.size() - 1 : 0) : current;
+        for (int i = 0; i < items.size(); ++i) {
+            if (i > 0 || current >= 0) next = (next + step + items.size()) % items.size();
+            QAction* candidate = items.at(next);
+            if (candidate && candidate->isVisible() && candidate->isEnabled() && !candidate->isSeparator()) {
+                m_lineMenu->setActiveAction(candidate);
+                break;
+            }
+        }
+        return true;
+    }
+    if (k == Qt::Key_Return || k == Qt::Key_Enter || k == Qt::Key_Space) {
+        QAction* active = m_lineMenu->activeAction();
+        if (active && active->isEnabled() && active->isVisible() && !active->isSeparator())
+            active->trigger();
+        return true;
+    }
+    return false;
+}
+
+bool MarkdownEditor::linePlusEventFilter(QObject* watched, QEvent* event) {
+    if (!event || !m_linePlusButton || !m_editor) return false;
+    const QEvent::Type type = event->type();
+    const bool menuOpen = m_lineMenu && m_lineMenu->isVisible();
+
+    if (type == QEvent::KeyPress && menuOpen) {
+        QWidget* target = qobject_cast<QWidget*>(watched);
+        const bool inScope = watched == m_editor || watched == m_editor->viewport()
+            || watched == m_lineMenu || watched == m_linePlusButton || watched == this
+            || (target && ((this->window() && target->window() == this->window())
+                           || (m_lineMenu && target->window() == m_lineMenu)));
+        if (inScope) {
+            QKeyEvent* key = static_cast<QKeyEvent*>(event);
+            if (handleLineMenuKey(key)) return true;
+            // 其他按键取消菜单（零写入），事件照常送达编辑器，不吞用户输入。
+            m_lineMenu->hide();
+            return false;
+        }
+        return false;
+    }
+    if (type == QEvent::InputMethod && menuOpen && watched == m_editor) {
+        m_lineMenu->hide();
+        return false;
+    }
+    if (type == QEvent::MouseButtonPress && menuOpen && m_lineMenu) {
+        const QPoint globalPos = static_cast<QMouseEvent*>(event)->globalPos();
+        const QRect menuGlobal(m_lineMenu->mapToGlobal(QPoint(0, 0)), m_lineMenu->size());
+        const QRect plusGlobal(m_linePlusButton->mapToGlobal(QPoint(0, 0)), m_linePlusButton->size());
+        if (!menuGlobal.contains(globalPos) && !plusGlobal.contains(globalPos)) m_lineMenu->hide();
+        return false;
+    }
+
+    if (watched == m_editor->viewport()) {
+        // 未开启 WA_MouseTracking 时，Qt 以 HoverMove 投递无按键移动，必须同时处理 MouseMove 与 HoverMove。
+        if (type == QEvent::MouseMove || type == QEvent::HoverMove) {
+            if (m_linePlusHideTimer) m_linePlusHideTimer->stop();
+            m_viewportHover = true;
+            if (!menuOpen) {
+                const QPoint posInVp = type == QEvent::HoverMove
+                    ? static_cast<QHoverEvent*>(event)->pos()
+                    : static_cast<QMouseEvent*>(event)->pos();
+                int bn = -1, vi = 0;
+                if (visualLineAtPosition(posInVp, &bn, &vi)) {
+                    m_hoverBlock = bn;
+                    m_hoverVisualLine = vi;
+                    updateLinePlus();
+                }
+            }
+        } else if (type == QEvent::Enter || type == QEvent::HoverEnter) {
+            if (m_linePlusHideTimer) m_linePlusHideTimer->stop();
+            m_viewportHover = true;
+            scheduleLinePlusUpdate();
+        } else if (type == QEvent::Leave || type == QEvent::HoverLeave) {
+            m_viewportHover = false;
+            scheduleLinePlusHide();
+        } else if (type == QEvent::Resize) {
+            scheduleLinePlusUpdate();
+        } else if (type == QEvent::Paint) {
+            if ((m_editor->isReadOnly() || !m_editor->isEnabled()) && m_linePlusButton->isVisible())
+                m_linePlusButton->hide();
+        } else if (type == QEvent::Hide) {
+            m_viewportHover = false;
+            m_linePlusButton->hide();
+        }
+    } else if (watched == m_editor) {
+        if (type == QEvent::FocusIn || type == QEvent::FocusOut || type == QEvent::EnabledChange
+            || type == QEvent::ReadOnlyChange)
+            scheduleLinePlusUpdate();
+    } else if (watched == m_linePlusButton) {
+        if (type == QEvent::Enter || type == QEvent::HoverEnter) {
+            m_plusHover = true;
+            if (m_linePlusHideTimer) m_linePlusHideTimer->stop();
+            updateLinePlus();
+        } else if (type == QEvent::Leave || type == QEvent::HoverLeave) {
+            m_plusHover = false;
+            scheduleLinePlusHide();
+        }
+    }
+
+    for (const QPointer<QWidget>& host : m_linePlusWatchedWidgets) {
+        if (watched == host.data()) {
+            if (type == QEvent::Move || type == QEvent::Resize || type == QEvent::LayoutRequest
+                || type == QEvent::Show || type == QEvent::Hide || type == QEvent::ChildAdded
+                || type == QEvent::ChildRemoved)
+                scheduleLinePlusUpdate();
+            break;
+        }
+    }
+    return false;
 }
 } // namespace kl

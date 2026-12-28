@@ -72,7 +72,10 @@ case $arch in
     arm64) machine='AArch64';;
     amd64) machine='Advanced Micro Devices X86-64';;
 esac
-for elf in "$installer" "$prefix/lib/kylinlist/kylinlist"; do
+updater="$prefix/lib/kylinlist/kylinlist-updater"
+[[ -f "$updater" && ! -L "$updater" && -x "$updater" ]] \
+    || die 'Missing or non-executable bundled kylinlist-updater helper'
+for elf in "$installer" "$prefix/lib/kylinlist/kylinlist" "$updater"; do
     header="$(LC_ALL=C readelf -h "$elf")"
     [[ $header == *"$machine"* ]] || die "Wrong ELF architecture: $elf"
 done
@@ -83,6 +86,18 @@ resolved="$(env -u LD_LIBRARY_PATH LC_ALL=C ldd "$installer")"
 for qt in Core Gui Widgets XcbQpa; do
     [[ $resolved == *"libQt5$qt.so.5 => $prefix/lib/kylinlist/"* ]] || die "Qt5$qt did not resolve inside the bundle"
 done
+updater_dynamic="$(LC_ALL=C readelf -d "$updater")"
+grep -Eq '\((RPATH|RUNPATH)\).*\$ORIGIN' <<< "$updater_dynamic" \
+    || die 'kylinlist-updater lacks $ORIGIN RPATH/RUNPATH'
+for qt in Gui Widgets Sql; do
+    [[ $updater_dynamic != *"libQt5$qt.so.5"* ]] \
+        || die "kylinlist-updater must not depend on Qt5$qt"
+done
+updater_resolved="$(env -u LD_LIBRARY_PATH LC_ALL=C ldd "$updater")"
+[[ $updater_resolved != *'not found'* ]] \
+    || die "Missing kylinlist-updater dependencies: $updater_resolved"
+[[ $updater_resolved == *"libQt5Core.so.5 => $prefix/lib/kylinlist/"* ]] \
+    || die 'kylinlist-updater Qt5Core did not resolve inside the bundle'
 payload_manifest "$prefix" > "$prefix/.kylinlist-files"
 check_payload "$prefix" || die 'Incomplete user installer'
 (

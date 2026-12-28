@@ -2,6 +2,9 @@
 #include <QMap>
 #include <QObject>
 #include <QPointer>
+#include <QRect>
+#include <QString>
+class QTimer;
 namespace kl {
 class TaskStore;
 class ReminderScheduler;
@@ -17,6 +20,7 @@ class StatsDialog;
 class StatsService;
 namespace updates {
 class UpdateService;
+class InstallCoordinator;
 }
 // 装配业务服务与各类展示窗口；平台能力通过独立适配器接入。
 class KylinListApp : public QObject {
@@ -41,10 +45,21 @@ private:
     bool startWeb(QString* error);
     void openTask(const QString& id = QString(), bool quickAdd = false);
     void showToday();
+    TodayWidget* ensureTodayWidget();
+    void restoreTodayWidgetOnStartup();
+    void scheduleTodayPersist();
+    void persistTodayPresentation(bool writeOpen, bool open, bool syncNow = false);
     void requestQuit();
     void showReminder(QString entityId, QString reminderId);
     void setupUpdates();
     void setupStats();
+    void configureInstallCoordinator();
+    void restartAutomaticUpdateChecksIfAllowed();
+    bool verifyManagedUserBundleRoot(QString *error) const;
+    void cleanupUpdateJobDirectory(const QString &jobId);
+    QJsonObject handleWorkspaceWidths(const QByteArray &method, const QJsonObject &body, int *status);
+    QJsonObject handleUpdateRoute(const QByteArray &method, const QString &path,
+                                 const QJsonObject &body, int *status);
     UpdateDialog* ensureUpdateDialog();
     void openStats();
     void openUpdateCheck();
@@ -59,10 +74,12 @@ private:
     NoteManager* m_notes = nullptr;
     LocalWebServer* m_web = nullptr;
     QPointer<TodayWidget> m_today;
+    QTimer* m_todaySaveTimer = nullptr;
     TrayController* m_tray = nullptr;
     InstanceChannel* m_channel = nullptr;
     DbusAdapter* m_dbus = nullptr;
     updates::UpdateService* m_updateService = nullptr;
+    updates::InstallCoordinator* m_installCoordinator = nullptr;
     StatsService* m_statsService = nullptr;
     QPointer<UpdateDialog> m_updateDialog;
     QPointer<StatsDialog> m_statsDialog;
@@ -71,5 +88,8 @@ private:
     bool m_restoring = false;
     bool m_updateBusy = false;
     bool m_isolatedRun = false;
+    bool m_todayRestoring = false;
+    bool m_todayGeometryRestoreSuppressed = false;
+    QRect m_todayRestoredGeometry;
 };
 }  // namespace kl

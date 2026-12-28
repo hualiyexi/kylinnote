@@ -1,4 +1,5 @@
 #include "NoteManager.h"
+#include <QPointer>
 #include <algorithm>
 #include "../platform/ScreenFit.h"
 #include "../ui/NoteWidget.h"
@@ -71,12 +72,31 @@ void NoteManager::syncTask(QString id) {
     m_notes.insert(id, window);
     connect(window, &NoteWidget::activated, this, [this](NoteWidget* note) { m_active = note; });
     connect(window, &NoteWidget::saveRequested, this, &NoteManager::handleSave);
+    connect(window, &NoteWidget::desktopStateRequested, this, &NoteManager::handleDesktopSave);
     connect(window, &NoteWidget::taskOpenRequested, this, &NoteManager::taskOpenRequested);
+    connect(window, &NoteWidget::newNoteRequested, this, [this]() { createNote(); });
     connect(window, &NoteWidget::completionRequested, this, [this](QString id, bool completed) {
-        if (NoteWidget* window = m_notes.value(id)) {
-            if (finishNoteEditing(window))
-                m_store->setCompleted(id, completed);
+        NoteWidget* note = m_notes.value(id);
+        if (!note) return;
+        if (!finishNoteEditing(note)) {
+            if (m_notes.value(id) == note)
+                note->applyTask(presentedTask(m_store, id));
+            return;
         }
+        if (!m_store->setCompleted(id, completed)) {
+            note = m_notes.value(id);
+            if (note) {
+                note->reportSaveError(QStringLiteral("更新完成状态失败，内容已保留，点击重试"));
+                note->applyTask(presentedTask(m_store, id));
+            }
+        }
+    });
+    connect(window, &NoteWidget::trashRequested, this, [this](QString id) {
+        NoteWidget* note = m_notes.value(id);
+        if (!note) return;
+        if (!finishNoteEditing(note)) return;
+        if (!m_store->trashTask(id) && m_notes.value(id) == note)
+            note->reportSaveError(QStringLiteral("移入回收站失败，内容已保留，点击重试"));
     });
     connect(window, &NoteWidget::closeRequested, this, [this](NoteWidget* note) {
         closeNote(note);
@@ -85,29 +105,85 @@ void NoteManager::syncTask(QString id) {
         Entity task = m_store->entity(id);
         if (index >= 0 && index < task.checklist.size()) {
             task.checklist[index].done = completed;
-            m_store->saveTask(task);
+            if (!m_store->saveTask(task)) {
+                if (NoteWidget* note = m_notes.value(id))
+                    note->reportSaveError(QStringLiteral("检查项保存失败，内容已保留，点击重试"));
+            }
         }
     });
     if (!m_hidden)
         window->show();
 }
 void NoteManager::handleSave(NoteWidget* window) {
-    if (m_restoreFrozen) return;
-    Entity current = m_store->entity(window->id());
+    if (m_restoreFrozen || !window) return;
+    const QString id = window->id();
+    const Entity current = m_store->entity(id);
     if (current.id.isEmpty())
         return;
-    const Entity snapshot = window->snapshot();
-    bool ok = true;
-    if (window->descriptionDirty()) {
-        current.body = snapshot.body;
-        ok = m_store->saveTask(current);
+    if (window->conflictsWith(current)) {
+        window->reportConflict();
+        return;
     }
-    if (ok) {
-        Entity saved = presentedTask(m_store, current.id);
-        saved.color = snapshot.color; saved.geometry = snapshot.geometry;
-        saved.zOrder = snapshot.zOrder; saved.layer = snapshot.layer;
+    const bool titleDirty = window->titleDirty();
+    const bool bodyDirty = window->descriptionDirty();
+    if (!titleDirty && !bodyDirty) {
+        Entity saved = presentedTask(m_store, id);
+        const Entity snapshot = window->snapshot();
+        saved.color = snapshot.color;
+        saved.geometry = snapshot.geometry;
+        saved.zOrder = snapshot.zOrder;
+        saved.layer = snapshot.layer;
         window->applySaved(saved);
-    } else window->setSaveFailed(true);
+        return;
+    }
+    Entity updated = current;
+    if (titleDirty) {
+        const QString title = window->draftTitle().trimmed();
+        if (title.isEmpty()) {
+            window->reportSaveError(QStringLiteral("标题不能为空，草稿已保留"));
+            return;
+        }
+        updated.title = title;
+    }
+    if (bodyDirty)
+        updated.body = window->draftBody();
+    const bool changed = updated.title != current.title || updated.body != current.body;
+    if (changed && !m_store->saveTask(updated)) {
+        if (m_store->lastError().contains(QStringLiteral("重新加载")))
+            window->reportConflict();
+        else
+            window->reportSaveError(QStringLiteral("保存失败，内容仍在，点击重试"));
+        return;
+    }
+    Entity saved = presentedTask(m_store, id);
+    const Entity snapshot = window->snapshot();
+    saved.color = snapshot.color;
+    saved.geometry = snapshot.geometry;
+    saved.zOrder = snapshot.zOrder;
+    saved.layer = snapshot.layer;
+    window->applySaved(saved);
+}
+void NoteManager::handleDesktopSave(NoteWidget* window) {
+    if (m_restoreFrozen || !window) return;
+    const QString id = window->id();
+    const DesktopNote existing = m_store->desktopNote(id);
+    if (existing.id.isEmpty()) {
+        window->applyDesktopSaved();
+        return;
+    }
+    const Entity snapshot = window->snapshot();
+    if (existing.color == snapshot.color && existing.geometry == snapshot.geometry
+        && existing.zOrder == snapshot.zOrder && existing.layer == snapshot.layer
+        && existing.open) {
+        window->applyDesktopSaved();
+        return;
+    }
+    if (!m_store->saveDesktopState(id, snapshot.color, snapshot.geometry, snapshot.zOrder,
+                                  snapshot.layer, existing.open)) {
+        window->reportDesktopSaveError(QStringLiteral("便签外观保存失败，点击重试"));
+        return;
+    }
+    window->applyDesktopSaved();
 }
 NoteWidget* NoteManager::createNote() {
     if (m_restoreFrozen) return nullptr;
@@ -142,12 +218,16 @@ void NoteManager::hideAll() {
         window->hide();
 }
 void NoteManager::closeNote(NoteWidget* window) {
-    if (m_restoreFrozen) return;
-    if (!window || !finishNoteEditing(window))
+    if (m_restoreFrozen || !window) return;
+    if (!finishNoteEditing(window))
         return;
     const Entity snapshot = window->snapshot();
-    m_store->saveDesktopState(window->id(), snapshot.color, snapshot.geometry,
-                              snapshot.zOrder, snapshot.layer, false);
+    if (!m_store->saveDesktopState(window->id(), snapshot.color, snapshot.geometry,
+                                   snapshot.zOrder, snapshot.layer, false)) {
+        window->reportDesktopSaveError(QStringLiteral("关闭便签失败，内容已保留，点击重试"));
+        return;
+    }
+    window->applyDesktopSaved();
 }
 bool NoteManager::finishNoteEditing(NoteWidget* window) {
     if (!window) return true;
@@ -175,11 +255,14 @@ bool NoteManager::flushAll() {
     if (m_restoreFrozen) return false;
     bool ok = true;
     const auto windows = m_notes.values();
-    for (auto* window : windows) {
+    for (NoteWidget* window : windows) {
+        QPointer<NoteWidget> guard(window);
         if (!finishNoteEditing(window)) {
             ok = false;
             continue;
         }
+        if (!guard)
+            continue;
         const Entity snapshot = window->snapshot();
         const DesktopNote desktop = m_store->desktopNote(window->id());
         const bool changed = desktop.color != snapshot.color || desktop.geometry != snapshot.geometry
@@ -187,6 +270,8 @@ bool NoteManager::flushAll() {
         if (changed && !m_store->saveDesktopState(window->id(), snapshot.color, snapshot.geometry,
                                                   snapshot.zOrder, snapshot.layer, desktop.open))
             ok = false;
+        if (guard)
+            window->applyDesktopSaved();
     }
     return ok;
 }

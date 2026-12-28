@@ -1,25 +1,131 @@
 #include "ColorTheme.h"
 
+#include "design/DesignTokens.h"
+#include "design/ThemeManager.h"
+
+#include <QByteArray>
+#include <QColor>
 #include <QPalette>
 #include <QWidget>
 
 namespace kl {
+namespace {
+
+struct NoteRoles {
+    ds::ColorToken body;
+    ds::ColorToken border;
+    ds::ColorToken text;
+    ds::ColorToken muted;
+    ds::ColorToken selection;
+};
+
+NoteRoles rolesFor(NoteColor c) {
+    switch (c) {
+        case NoteColor::Blue:
+            return {ds::ColorToken::NoteBlue, ds::ColorToken::NoteBlueBorder,
+                    ds::ColorToken::NoteBlueText, ds::ColorToken::NoteBlueMuted,
+                    ds::ColorToken::NoteBlueSelection};
+        case NoteColor::Green:
+            return {ds::ColorToken::NoteGreen, ds::ColorToken::NoteGreenBorder,
+                    ds::ColorToken::NoteGreenText, ds::ColorToken::NoteGreenMuted,
+                    ds::ColorToken::NoteGreenSelection};
+        case NoteColor::Pink:
+            return {ds::ColorToken::NotePink, ds::ColorToken::NotePinkBorder,
+                    ds::ColorToken::NotePinkText, ds::ColorToken::NotePinkMuted,
+                    ds::ColorToken::NotePinkSelection};
+        case NoteColor::Purple:
+            return {ds::ColorToken::NotePurple, ds::ColorToken::NotePurpleBorder,
+                    ds::ColorToken::NotePurpleText, ds::ColorToken::NotePurpleMuted,
+                    ds::ColorToken::NotePurpleSelection};
+        case NoteColor::White:
+            return {ds::ColorToken::NoteWhite, ds::ColorToken::NoteWhiteBorder,
+                    ds::ColorToken::NoteWhiteText, ds::ColorToken::NoteWhiteMuted,
+                    ds::ColorToken::NoteWhiteSelection};
+        case NoteColor::Peach:
+            return {ds::ColorToken::NotePeach, ds::ColorToken::NotePeachBorder,
+                    ds::ColorToken::NotePeachText, ds::ColorToken::NotePeachMuted,
+                    ds::ColorToken::NotePeachSelection};
+        case NoteColor::Periwinkle:
+            return {ds::ColorToken::NotePeriwinkle, ds::ColorToken::NotePeriwinkleBorder,
+                    ds::ColorToken::NotePeriwinkleText, ds::ColorToken::NotePeriwinkleMuted,
+                    ds::ColorToken::NotePeriwinkleSelection};
+        case NoteColor::LightGray:
+            return {ds::ColorToken::NoteLightGray, ds::ColorToken::NoteLightGrayBorder,
+                    ds::ColorToken::NoteLightGrayText, ds::ColorToken::NoteLightGrayMuted,
+                    ds::ColorToken::NoteLightGraySelection};
+        case NoteColor::DarkGray:
+            return {ds::ColorToken::NoteDarkGray, ds::ColorToken::NoteDarkGrayBorder,
+                    ds::ColorToken::NoteDarkGrayText, ds::ColorToken::NoteDarkGrayMuted,
+                    ds::ColorToken::NoteDarkGraySelection};
+        case NoteColor::Navy:
+            return {ds::ColorToken::NoteNavy, ds::ColorToken::NoteNavyBorder,
+                    ds::ColorToken::NoteNavyText, ds::ColorToken::NoteNavyMuted,
+                    ds::ColorToken::NoteNavySelection};
+        case NoteColor::Black:
+            return {ds::ColorToken::NoteBlack, ds::ColorToken::NoteBlackBorder,
+                    ds::ColorToken::NoteBlackText, ds::ColorToken::NoteBlackMuted,
+                    ds::ColorToken::NoteBlackSelection};
+        case NoteColor::Yellow:
+        default:
+            return {ds::ColorToken::NoteYellow, ds::ColorToken::NoteYellowBorder,
+                    ds::ColorToken::NoteYellowText, ds::ColorToken::NoteYellowMuted,
+                    ds::ColorToken::NoteYellowSelection};
+    }
+}
+
+const char *tokenHex(ds::ColorToken token) {
+    static QByteArray storage[static_cast<int>(ds::ColorToken::Count)];
+    QByteArray &slot = storage[static_cast<int>(token)];
+    if (slot.isEmpty())
+        slot = ds::color(token, ds::Theme::Light).name(QColor::HexRgb).toUpper().toLatin1();
+    return slot.constData();
+}
+
+QString rgbaCss(ds::ColorToken token, int alpha) {
+    const QColor color = ds::color(token, ds::Theme::Light);
+    return QStringLiteral("rgba(%1,%2,%3,%4)")
+        .arg(color.red()).arg(color.green()).arg(color.blue()).arg(alpha);
+}
+
+void applyTemplate(QString *text, const char *key, const QString &value) {
+    text->replace(QLatin1String(key), value);
+}
+
+} // namespace
 
 ColorTheme::Spec ColorTheme::spec(NoteColor c) {
+    const NoteRoles roles = rolesFor(c);
+    const char *body = tokenHex(roles.body);
+    const char *border = tokenHex(roles.border);
+    const char *text = tokenHex(roles.text);
+    const char *muted = tokenHex(roles.muted);
+    const char *selection = tokenHex(roles.selection);
     switch (c) {
-        case NoteColor::Yellow:
-            return {"yellow", "奶油黄", "#FFF4BF", "#FFF4BF", "#F0D889", "#37342A", "#82734B", "#E5CF86"};
         case NoteColor::Blue:
-            return {"blue", "天空蓝", "#E0EEF8", "#E0EEF8", "#BDD5E8", "#263640", "#5A7383", "#BAD5E9"};
+            return {"blue", "天空蓝", body, body, border, text, muted, selection};
         case NoteColor::Green:
-            return {"green", "鼠尾草绿", "#E5F1DE", "#E5F1DE", "#C4DAB8", "#2C392B", "#657B5D", "#C2DAB4"};
+            return {"green", "鼠尾草绿", body, body, border, text, muted, selection};
         case NoteColor::Pink:
-            return {"pink", "淡樱粉", "#F9E8EE", "#F9E8EE", "#E7C9D4", "#423039", "#8C6877", "#E7C8D6"};
+            return {"pink", "淡樱粉", body, body, border, text, muted, selection};
         case NoteColor::Purple:
-            return {"purple", "雾紫", "#EDE8F7", "#EDE8F7", "#D4C9E7", "#373043", "#776B8C", "#D2C6E5"};
+            return {"purple", "雾紫", body, body, border, text, muted, selection};
         case NoteColor::White:
+            return {"white", "纸白", body, body, border, text, muted, selection};
+        case NoteColor::Peach:
+            return {"peach", "蜜桃", body, body, border, text, muted, selection};
+        case NoteColor::Periwinkle:
+            return {"periwinkle", "长春花蓝", body, body, border, text, muted, selection};
+        case NoteColor::LightGray:
+            return {"lightGray", "浅灰", body, body, border, text, muted, selection};
+        case NoteColor::DarkGray:
+            return {"darkGray", "深灰", body, body, border, text, muted, selection};
+        case NoteColor::Navy:
+            return {"navy", "藏青", body, body, border, text, muted, selection};
+        case NoteColor::Black:
+            return {"black", "墨黑", body, body, border, text, muted, selection};
+        case NoteColor::Yellow:
         default:
-            return {"white", "纸白", "#FFFFFF", "#FFFFFF", "#E4E7ED", "#292D35", "#828A98", "#D5E0F5"};
+            return {"yellow", "奶油黄", body, body, border, text, muted, selection};
     }
 }
 
@@ -36,48 +142,91 @@ int ColorTheme::toInt(NoteColor c) {
 }
 
 QString ColorTheme::windowStyle(NoteColor c) {
-    const Spec s = spec(c);
-    return QStringLiteral(
-               "#NoteWidget{background:transparent;border:0;}"
-               "#TitleBar{background:transparent;border:0;}"
-               "#NoteWidget QLabel{background:transparent;color:%4;}"
-               "#NoteSchedule,#NoteStatus{color:%6;font-size:9pt;}"
-               "#NoteWidget QTextBrowser,#NoteWidget QTextEdit{background:transparent;color:%4;border:0;}"
-               "#NoteWidget #DescriptionEditor{selection-background-color:%5;padding:0;}"
-               "#NoteEditButton{background:transparent;border:0;color:%6;padding:4px 6px;font-size:9pt;}"
-               "#NoteEditButton:hover{color:%4;background:rgba(0,0,0,0.04);border-radius:4px;}"
-               "#NoteWidget QCheckBox{background:transparent;border:0;spacing:0;}"
-               "#NoteWidget QCheckBox::indicator{width:17px;height:17px;border:1.5px solid %6;"
-               "border-radius:4px;background:transparent;}"
-               "#NoteWidget QCheckBox::indicator:checked{background:%4;border-color:%4;}"
-               "#TitleBar QToolButton{background:transparent;border:0;color:%6;padding:0;margin:0;}"
-               "#TitleBar QToolButton:hover{background:rgba(0,0,0,0.05);border-radius:4px;}"
-               "#TitleBar QToolButton:pressed{background:rgba(0,0,0,0.09);border-radius:4px;}"
-               "#NoteWidget #EditorToolbar{background:transparent;border:0;}"
-               "#NoteWidget #EditorToolbar QToolButton{border:0;background:transparent;color:%4;padding:3px;}"
-               "#NoteWidget QTabBar{background:transparent;border:0;}"
-               "#NoteWidget QTabBar::tab{background:transparent;color:%6;padding:3px 9px;border:0;}"
-               "#NoteWidget QTabBar::tab:selected{color:%4;border-bottom:1px solid %4;}"
-               "#NoteWidget QScrollBar:vertical{background:transparent;width:5px;}"
-               "#NoteWidget QScrollBar::handle:vertical{background:%3;border-radius:2px;}"
-               "#NoteWidget QScrollBar::add-line:vertical,#NoteWidget "
-               "QScrollBar::sub-line:vertical{height:0;}")
-        .arg(QLatin1String(s.border),
-             QLatin1String(s.text),
-             QLatin1String(s.selection),
-             QLatin1String(s.barText));
+    const NoteRoles roles = rolesFor(c);
+    const QString body = QLatin1String(tokenHex(roles.body));
+    const QString border = QLatin1String(tokenHex(roles.border));
+    const QString text = QLatin1String(tokenHex(roles.text));
+    const QString muted = QLatin1String(tokenHex(roles.muted));
+    const QString selection = QLatin1String(tokenHex(roles.selection));
+    const QString hover = rgbaCss(roles.text, 12);
+    const QString pressed = rgbaCss(roles.text, 24);
+    const QString danger = ThemeManager::instance().color(ds::ColorToken::Danger).name();
+    const QString dangerSoft = rgbaCss(ds::ColorToken::Danger, 22);
+    const QString focus = ThemeManager::instance().color(ds::ColorToken::Primary).name();
+
+    QString style = QStringLiteral(
+        "#NoteWidget{background:transparent;border:0;}"
+        "#TitleBar{background:transparent;border:0;}"
+        "#NoteWidget QLabel{background:transparent;}"
+        "#NoteTitleEdit{background:transparent;border:0;padding:0;margin:0;color:%TEXT%;"
+        "selection-background-color:%SELECTION%;selection-color:%TEXT%;}"
+        "#NoteTitleEdit:focus{background:transparent;border:0;}"
+        "#NoteWidget QTextBrowser,#NoteWidget QTextEdit{background:transparent;color:%TEXT%;border:0;"
+        "selection-background-color:%SELECTION%;selection-color:%TEXT%;}"
+        "#NoteWidget #DescriptionEditor{selection-background-color:%SELECTION%;padding:0;}"
+        "#NoteScheduleButton{background:transparent;border:0;color:%MUTED%;padding:2px 4px;"
+        "font-size:8.5pt;text-align:left;}"
+        "#NoteScheduleButton:hover{color:%TEXT%;background:%HOVER%;border-radius:4px;}"
+        "#NoteScheduleButton:pressed{background:%PRESSED%;border-radius:4px;}"
+        "#NoteScheduleButton[overdue=\"true\"]{color:%DANGER%;}"
+        "#NoteScheduleButton[overdue=\"true\"]:hover{background:%DANGERSOFT%;}"
+        "#NoteStatus{color:%DANGER%;font-size:8.5pt;padding:0 4px;}"
+        "#NoteStatus[retryable=\"true\"]{background:%DANGERSOFT%;border-radius:4px;}"
+        "#NoteScheduleButton:focus,#NoteFormatButton:focus,#NoteMoreButton:focus,"
+        "#TitleBar QToolButton:focus{border:1px solid %FOCUS%;border-radius:4px;}"
+        "#NoteFormatButton,#NoteMoreButton{background:transparent;border:0;color:%MUTED%;"
+        "padding:0;margin:0;border-radius:5px;}"
+        "#NoteFormatButton:hover,#NoteMoreButton:hover{color:%TEXT%;background:%HOVER%;}"
+        "#NoteFormatButton:pressed,#NoteMoreButton:pressed{background:%PRESSED%;}"
+        "#NoteFormatButton[checked=\"true\"]{color:%TEXT%;background:%HOVER%;}"
+        "#TitleBar QToolButton{background:transparent;border:0;color:%MUTED%;padding:0;margin:0;"
+        "border-radius:5px;}"
+        "#TitleBar QToolButton:hover{color:%TEXT%;background:%HOVER%;}"
+        "#TitleBar QToolButton:pressed{background:%PRESSED%;}"
+        "#TitleBar QToolButton:checked{color:%TEXT%;background:%HOVER%;}"
+        "#NoteWidget QCheckBox{background:transparent;border:0;spacing:0;}"
+        "#NoteWidget QCheckBox::indicator{width:17px;height:17px;border:1.5px solid %MUTED%;"
+        "border-radius:4px;background:transparent;}"
+        "#NoteWidget QCheckBox::indicator:checked{background:%TEXT%;border-color:%TEXT%;}"
+        "#NoteWidget #EditorToolbar{background:transparent;border:0;}"
+        "#NoteWidget #EditorToolbar QToolButton{border:0;background:transparent;color:%TEXT%;padding:3px;}"
+        "#NoteWidget QTabBar{background:transparent;border:0;}"
+        "#NoteWidget QTabBar::tab{background:transparent;color:%MUTED%;padding:3px 9px;border:0;}"
+        "#NoteWidget QTabBar::tab:selected{color:%TEXT%;border-bottom:1px solid %TEXT%;}"
+        "#NoteWidget QScrollBar:vertical{background:transparent;width:5px;}"
+        "#NoteWidget QScrollBar::handle:vertical{background:%BORDER%;border-radius:2px;}"
+        "#NoteWidget QScrollBar::add-line:vertical,#NoteWidget "
+        "QScrollBar::sub-line:vertical{height:0;}");
+    applyTemplate(&style, "%TEXT%", text);
+    applyTemplate(&style, "%BORDER%", border);
+    applyTemplate(&style, "%MUTED%", muted);
+    applyTemplate(&style, "%SELECTION%", selection);
+    applyTemplate(&style, "%HOVER%", hover);
+    applyTemplate(&style, "%PRESSED%", pressed);
+    applyTemplate(&style, "%DANGER%", danger);
+    applyTemplate(&style, "%DANGERSOFT%", dangerSoft);
+    applyTemplate(&style, "%FOCUS%", focus);
+    Q_UNUSED(body);
+    return style;
 }
 
-void ColorTheme::apply(QWidget* window, NoteColor c) {
+void ColorTheme::apply(QWidget *window, NoteColor c) {
     if (!window)
         return;
+    const Spec s = spec(c);
     window->setStyleSheet(windowStyle(c));
     QPalette palette = window->palette();
-    palette.setColor(QPalette::Window, QColor(spec(c).body));
-    palette.setColor(QPalette::Base, QColor(spec(c).body));
-    palette.setColor(QPalette::Text, QColor(spec(c).text));
-    palette.setColor(QPalette::WindowText, QColor(spec(c).text));
+    const QColor body = QColor(s.body);
+    const QColor text = QColor(s.text);
+    palette.setColor(QPalette::Window, body);
+    palette.setColor(QPalette::Base, body);
+    palette.setColor(QPalette::Text, text);
+    palette.setColor(QPalette::WindowText, text);
+    palette.setColor(QPalette::ButtonText, text);
+    palette.setColor(QPalette::Highlight, QColor(s.selection));
+    palette.setColor(QPalette::HighlightedText, text);
+    palette.setColor(QPalette::PlaceholderText, QColor(s.barText));
     window->setPalette(palette);
 }
 
-}  // namespace kl
+} // namespace kl

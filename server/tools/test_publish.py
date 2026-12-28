@@ -39,10 +39,12 @@ def write_manifest(root, manifest):
                 json.dumps(manifest, ensure_ascii=False, indent=2).encode("utf-8"))
 
 
-def make_release(root, version="1.0.0", contents=None, release_info=b'{"source":"ci"}'):
+def make_release(root, version="1.0.0", contents=None, release_info=b'{"source":"ci"}',
+                 user_bundles=None):
     """构造一个与 CI 产物同构的 release 目录，返回清单 dict。
 
     contents: {(platform, arch, variant): 文件字节内容}
+    user_bundles: 可选 {arch: 字节内容}，写入顶层 manifest.userBundles。
     """
     root = Path(root)
     if contents is None:
@@ -69,6 +71,22 @@ def make_release(root, version="1.0.0", contents=None, release_info=b'{"source":
         "notes": "测试版本",
         "artifacts": artifacts,
     }
+    if user_bundles:
+        entries = []
+        for arch, data in user_bundles.items():
+            filename = "kylinlist_%s_%s_user-bundle.tar.gz" % (version, arch)
+            rel = "files/%s/linux-%s-user-bundle/%s" % (version, arch, filename)
+            write_bytes(root / "updates" / rel, data)
+            entries.append({
+                "platform": "linux",
+                "arch": arch,
+                "variant": "user-bundle",
+                "packageVersion": version,
+                "path": rel,
+                "size": len(data),
+                "sha256": hashlib.sha256(data).hexdigest(),
+            })
+        manifest["userBundles"] = entries
     write_manifest(root, manifest)
     if release_info is not None:
         write_bytes(root / "RELEASE-INFO.json", release_info)
@@ -157,12 +175,13 @@ def build_sums_bytes(root, marker="  "):
 
 def make_watch_candidate(incoming, version, *, contents=None, ready=True,
                          info_fn=None, manifest_fn=None, sums_fn=None,
-                         state=None, name=None):
+                         state=None, name=None, with_user_bundles=False):
     """构造一个 incoming 下的 kylinlist-<版本> 候选目录。
 
     info_fn / manifest_fn 可改写 RELEASE-INFO / manifest（缺省全部通过门禁）；
     info_fn 返回 None 时不写 RELEASE-INFO.json；sums_fn 返回 None 时不写
-    SHA256SUMS（缺省按目录实际文件生成）。
+    SHA256SUMS（缺省按目录实际文件生成）。with_user_bundles 追加两个用户版
+    离线安装包及其清单/RELEASE-INFO 条目。
     """
     root = Path(incoming) / (name if name is not None else ("kylinlist-" + version))
     if contents is None:
@@ -183,11 +202,30 @@ def make_watch_candidate(incoming, version, *, contents=None, ready=True,
             "target": "%s-%s-%s" % (platform, arch, variant),
             "file": filename, "sha256": sha, "size": len(data),
         })
+    user_bundles = []
+    if with_user_bundles:
+        for arch in ("arm64", "amd64"):
+            filename = "kylinlist_%s_%s_user-bundle.tar.gz" % (version, arch)
+            rel = "files/%s/linux-%s-user-bundle/%s" % (version, arch, filename)
+            data = ("user-bundle-%s-%s\n" % (version, arch)).encode()
+            write_bytes(root / "updates" / rel, data)
+            sha = hashlib.sha256(data).hexdigest()
+            user_bundles.append({
+                "platform": "linux", "arch": arch, "variant": "user-bundle",
+                "packageVersion": version, "path": rel,
+                "size": len(data), "sha256": sha,
+            })
+            info_artifacts.append({
+                "target": "linux-%s-user-bundle" % arch,
+                "file": filename, "sha256": sha, "size": len(data),
+            })
     manifest = {
         "schemaVersion": 1, "channel": "stable", "version": version,
         "publishedAt": "2026-11-13T08:00:00Z", "notes": "watch 测试版本 %s" % version,
         "artifacts": artifacts,
     }
+    if with_user_bundles:
+        manifest["userBundles"] = user_bundles
     if manifest_fn is not None:
         manifest_fn(manifest)
     write_manifest(root, manifest)
@@ -358,6 +396,172 @@ class PublishFlowTests(PublishTestBase):
         paths.append(self.stable_path())
         for p in paths:
             self.assertEqual(stat.S_IMODE(p.stat().st_mode) & 0o744, 0o644, str(p))
+
+
+class UserBundlePublishTests(PublishTestBase):
+
+    def make_bundle_release(self, name, version, *, bundles=None, content=b"pkg",
+                            notes=None):
+        if bundles is None:
+            bundles = {"arm64": b"user-arm64", "amd64": b"user-amd64"}
+        release = self.new_release(
+            name, version=version,
+            contents={("linux", "arm64", "system-qt"): content},
+            user_bundles=bundles)
+        if notes is not None:
+            edit_manifest(release, lambda m: m.update(notes=notes))
+        return release
+
+    def test_publish_installs_and_preserves_user_bundles(self):
+        release = self.make_bundle_release("r10", "1.0.0")
+        manifest = json.loads(
+            (release / "updates" / "v1" / "stable" / "manifest.json").read_text(
+                encoding="utf-8"))
+        self.publish(release)
+        stable = self.stable_manifest()
+        self.assertEqual(stable["userBundles"], manifest["userBundles"])
+        self.assertEqual(list(stable["userBundles"][0]), [
+            "platform", "arch", "variant", "packageVersion", "path", "size", "sha256"])
+        for art in manifest["userBundles"]:
+            installed = self.data / "public" / "updates" / art["path"]
+            self.assertTrue(installed.is_file(), art["path"])
+            self.assertEqual(publish.sha256_file(installed), art["sha256"])
+        self.assertEqual(
+            [h["version"] for h in stable["history"]], ["1.0.0"])
+
+    def test_validate_dry_run_checks_user_bundle_files(self):
+        release = self.make_bundle_release("r10", "1.0.0")
+        quiet(publish.do_validate, release)
+        self.assertFalse(self.data.exists())
+        art = release / "updates" / json.loads(
+            (release / "updates" / "v1" / "stable" / "manifest.json").read_text(
+                encoding="utf-8"))["userBundles"][0]["path"]
+        original = art.read_bytes()
+        art.write_bytes(original + b"x")
+        with self.assertRaises(publish.PublishError):
+            quiet(publish.do_validate, release)
+        art.write_bytes(original)
+        art.unlink()
+        with self.assertRaises(publish.PublishError):
+            quiet(publish.do_validate, release)
+
+    def test_rejects_malformed_user_bundles(self):
+        bad_cases = (
+            ("not-list", lambda m: m.update(userBundles={})),
+            ("null", lambda m: m.update(userBundles=None)),
+            ("entry-not-object", lambda m: m["userBundles"].__setitem__(0, "x")),
+            ("platform", lambda m: m["userBundles"][0].update(platform="windows")),
+            ("arch", lambda m: m["userBundles"][0].update(arch="riscv64")),
+            ("variant", lambda m: m["userBundles"][0].update(variant="system-qt")),
+            ("packageVersion", lambda m: m["userBundles"][0].update(
+                packageVersion="9.9.9")),
+            ("duplicate", lambda m: m["userBundles"].append(
+                dict(m["userBundles"][0]))),
+            ("absolute-path", lambda m: m["userBundles"][0].update(
+                path="/etc/passwd")),
+            ("traversal", lambda m: m["userBundles"][0].update(
+                path="files/1.0.0/linux-arm64-user-bundle/../../evil.tar.gz")),
+            ("wrong-target", lambda m: m["userBundles"][0].update(
+                path="files/1.0.0/linux-arm64-system-qt/kylinlist_1.0.0_arm64.deb")),
+            ("wrong-version-dir", lambda m: m["userBundles"][0].update(
+                path="files/9.9.9/linux-arm64-user-bundle/name.tar.gz")),
+            ("empty-filename", lambda m: m["userBundles"][0].update(
+                path="files/1.0.0/linux-arm64-user-bundle/")),
+            ("size-negative", lambda m: m["userBundles"][0].update(size=-1)),
+            ("size-bool", lambda m: m["userBundles"][0].update(size=True)),
+            ("size-string", lambda m: m["userBundles"][0].update(size="3")),
+            ("sha-uppercase", lambda m: m["userBundles"][0].update(
+                sha256="A" * 64)),
+            ("sha-short", lambda m: m["userBundles"][0].update(sha256="a" * 63)),
+        )
+        for label, mutate in bad_cases:
+            with self.subTest(case=label):
+                path = self.tmp / ("bad-" + label)
+                make_release(path, version="1.0.0", user_bundles={
+                    "arm64": b"user-arm64", "amd64": b"user-amd64"})
+                edit_manifest(path, mutate)
+                with self.assertRaises(publish.PublishError, msg=label):
+                    quiet(publish.do_validate, path)
+
+    def test_same_version_different_user_bundle_rejected(self):
+        first = self.make_bundle_release("first", "1.0.0")
+        self.publish(first)
+        stable_before = self.stable_bytes()
+        conflicting = self.make_bundle_release(
+            "conflict", "1.0.0", bundles={"arm64": b"changed", "amd64": b"user-amd64"})
+        with self.assertRaises(publish.PublishError):
+            self.publish(conflicting)
+        self.assertEqual(self.stable_bytes(), stable_before)
+        target = (self.data / "public" / "updates" / "files" / "1.0.0" /
+                  "linux-arm64-user-bundle" / "kylinlist_1.0.0_arm64_user-bundle.tar.gz")
+        self.assertEqual(target.read_bytes(), b"user-arm64")
+
+    def test_empty_user_bundles_array_accepted(self):
+        release = self.new_release("empty-ub", version="1.0.0")
+        edit_manifest(release, lambda m: m.update(userBundles=[]))
+        self.publish(release)
+        self.assertEqual(self.stable_manifest()["userBundles"], [])
+
+    def test_idempotent_republish_with_user_bundles(self):
+        release = self.make_bundle_release("r10", "1.0.0")
+        self.publish(release)
+        first = self.stable_bytes()
+        archives_before = self.archive_names()
+        self.publish(release)
+        self.assertEqual(self.stable_bytes(), first)
+        self.assertEqual(self.archive_names(), archives_before)
+
+    def test_rollback_restores_archived_user_bundles(self):
+        r10 = self.make_bundle_release(
+            "r10", "1.0.0", bundles={"arm64": b"a10", "amd64": b"d10"})
+        # 1.1.0 只需标准包也可发布；回退目标是带 userBundles 的 1.0.0
+        r11 = self.new_release("r11", version="1.1.0",
+                               contents={("linux", "arm64", "system-qt"): b"pkg-1.1.0"})
+        self.publish(r10)
+        self.publish(r11)
+        self.assertEqual(self.stable_version(), "1.1.0")
+        quiet(publish.do_rollback, self.data, "1.0.0")
+        stable = self.stable_manifest()
+        self.assertEqual(stable["version"], "1.0.0")
+        self.assertEqual(stable["userBundles"], json.loads(
+            (r10 / "updates" / "v1" / "stable" / "manifest.json").read_bytes())[
+                "userBundles"])
+        self.assertEqual([h["version"] for h in stable["history"]], ["1.0.0", "1.1.0"])
+
+    def test_rollback_checks_user_bundle_files_present(self):
+        r10 = self.make_bundle_release("r10", "1.0.0")
+        r11 = self.new_release("r11", version="1.1.0",
+                               contents={("linux", "arm64", "system-qt"): b"pkg-1.1.0"})
+        self.publish(r10)
+        self.publish(r11)
+        manifest = json.loads((r10 / "updates" / "v1" / "stable" /
+                               "manifest.json").read_bytes().decode("utf-8"))
+        victim = (self.data / "public" / "updates" / manifest["userBundles"][0]["path"])
+        victim.unlink()
+        before = self.stable_bytes()
+        with self.assertRaises(publish.PublishError):
+            quiet(publish.do_rollback, self.data, "1.0.0")
+        self.assertEqual(self.stable_bytes(), before)
+
+    def test_rollback_to_manifest_without_user_bundles_omits_field(self):
+        r10 = self.new_release("r10-plain", version="1.0.0",
+                               contents={("linux", "arm64", "system-qt"): b"pkg-1.0.0"})
+        r11 = self.make_bundle_release("r11-bundles", "1.1.0")
+        self.publish(r10)
+        self.publish(r11)
+        self.assertIn("userBundles", self.stable_manifest())
+        quiet(publish.do_rollback, self.data, "1.0.0")
+        stable = self.stable_manifest()
+        self.assertEqual(stable["version"], "1.0.0")
+        self.assertNotIn("userBundles", stable)
+
+    def test_status_lists_user_bundles(self):
+        self.publish(self.make_bundle_release("r10", "1.0.0"))
+        buf = io.StringIO()
+        with contextlib.redirect_stdout(buf):
+            publish.do_status(self.data)
+        self.assertIn("linux-arm64-user-bundle", buf.getvalue())
+        self.assertIn("linux-amd64-user-bundle", buf.getvalue())
 
 
 class PublishRejectionTests(PublishTestBase):
@@ -1151,6 +1355,56 @@ class WatchGateTests(WatchTestBase):
 
     def test_missing_release_info_rejected(self):
         self.candidate("1.2.0", info_fn=lambda info: None)
+        self.assertEqual(self.round(), [("1.2.0", "failed")])
+        self.assertFalse(self.stable_path().exists())
+
+
+class WatchUserBundleTests(WatchTestBase):
+
+    def drop_user_bundle_info_targets(self, info):
+        info["artifacts"] = [
+            art for art in info["artifacts"]
+            if not str(art.get("target", "")).endswith("-user-bundle")]
+
+    def test_candidate_with_user_bundles_publishes(self):
+        self.candidate("1.2.0", with_user_bundles=True)
+        self.assertEqual(self.round(), [("1.2.0", "succeeded")])
+        stable = self.stable_manifest()
+        self.assertEqual([art["arch"] for art in stable["userBundles"]],
+                         ["arm64", "amd64"])
+        for art in stable["userBundles"]:
+            path = self.data / "public" / "updates" / art["path"]
+            self.assertTrue(path.is_file(), art["path"])
+        self.assertEqual(self.state_of("1.2.0")["state"], "succeeded")
+
+    def test_release_info_missing_user_bundle_targets_rejected(self):
+        self.candidate("1.2.0", with_user_bundles=True,
+                       info_fn=mutate_info(self.drop_user_bundle_info_targets))
+        self.assertEqual(self.round(), [("1.2.0", "failed")])
+        state = self.state_of("1.2.0")
+        self.assertEqual(state["state"], "failed")
+        self.assertIn("八个 target", state["error"])
+        self.assertFalse(self.stable_path().exists())
+
+    def test_release_info_extra_user_bundle_target_without_manifest_rejected(self):
+        self.candidate("1.2.0", with_user_bundles=True,
+                       manifest_fn=lambda m: m.pop("userBundles"))
+        self.assertEqual(self.round(), [("1.2.0", "failed")])
+        state = self.state_of("1.2.0")
+        self.assertIn("六个 target", state["error"])
+        self.assertFalse(self.stable_path().exists())
+
+    def test_manifest_user_bundles_incomplete_pair_rejected(self):
+        self.candidate("1.2.0", with_user_bundles=True,
+                       manifest_fn=lambda m: m["userBundles"].pop())
+        self.assertEqual(self.round(), [("1.2.0", "failed")])
+        state = self.state_of("1.2.0")
+        self.assertIn("userBundles", state["error"])
+        self.assertFalse(self.stable_path().exists())
+
+    def test_malformed_manifest_user_bundles_rejected(self):
+        self.candidate("1.2.0", with_user_bundles=True,
+                       manifest_fn=lambda m: m.update(userBundles=[{"bad": True}]))
         self.assertEqual(self.round(), [("1.2.0", "failed")])
         self.assertFalse(self.stable_path().exists())
 

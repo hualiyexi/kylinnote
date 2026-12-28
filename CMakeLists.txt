@@ -56,6 +56,7 @@ set(KYLINLIST_CORE_SOURCES
     src/app/updates/InstallIdentity.cpp
     src/app/updates/UpdateManifest.cpp
     src/app/updates/UpdateService.cpp
+    src/app/updates/InstallCoordinator.cpp
     src/platform/Autostart.cpp
     src/platform/DesktopBranding.cpp
     src/platform/InstanceChannel.cpp
@@ -94,6 +95,11 @@ set(KYLINLIST_UI_SOURCES
     src/ui/EntityHoverPreview.cpp
     src/ui/EntityPicker.cpp
     src/ui/MarkdownEditor.cpp
+    src/ui/FormatToolbar.cpp
+    src/ui/PopupMenu.cpp
+    src/ui/ToastIsland.cpp
+    src/ui/DatePickerPopup.cpp
+    src/ui/NoteSchedulePopup.cpp
     src/ui/ReminderPopup.cpp
     src/ui/UpdateDialog.cpp
     src/ui/StatsDialog.cpp
@@ -149,12 +155,27 @@ if(UNIX AND NOT APPLE)
 endif()
 
 if(WIN32)
+    enable_language(RC)
     # 正式应用绝不创建控制台窗口。打包脚本用独立启动器检查 --smoke-test 退出码。
-    add_executable(kylinlist WIN32 src/main.cpp)
+    add_executable(kylinlist WIN32 src/main.cpp packaging/windows/kylinlist.rc)
+    target_include_directories(kylinlist PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}/packaging/windows")
+    set_source_files_properties(packaging/windows/kylinlist.rc PROPERTIES
+        OBJECT_DEPENDS "${CMAKE_CURRENT_SOURCE_DIR}/packaging/windows/kylinlist.ico"
+        COMPILE_DEFINITIONS "KYLINLIST_VERSION_MAJOR=${PROJECT_VERSION_MAJOR};KYLINLIST_VERSION_MINOR=${PROJECT_VERSION_MINOR};KYLINLIST_VERSION_PATCH=${PROJECT_VERSION_PATCH}")
 else()
     add_executable(kylinlist src/main.cpp)
 endif()
 target_link_libraries(kylinlist PRIVATE kylinlist_ui)
+
+# The helper must keep running independently while the old app exits.
+if(WIN32)
+    add_executable(kylinlist-updater WIN32 src/platform/UpdateHelperMain.cpp src/platform/StandaloneUpdater.cpp)
+else()
+    add_executable(kylinlist-updater src/platform/UpdateHelperMain.cpp src/platform/StandaloneUpdater.cpp)
+endif()
+target_link_libraries(kylinlist-updater PRIVATE Qt5::Core)
+target_compile_definitions(kylinlist-updater PRIVATE KYLINLIST_VERSION="${PROJECT_VERSION}")
+add_dependencies(kylinlist kylinlist-updater)
 
 # Build JS outside the legacy container. Copy the same assets into the build
 # tree and install directories without requiring Node.js on target machines.
@@ -195,7 +216,6 @@ if(BUILD_TESTING)
         src/ui/SidebarSectionHeader.cpp
         src/ui/SmartListSettingsWidget.cpp
         src/ui/ModalDialog.cpp
-        src/ui/PopupMenu.cpp
         src/ui/MenuComboBox.cpp
         src/ui/ListEditorDialog.cpp
         src/ui/FolderEditorDialog.cpp
@@ -206,24 +226,25 @@ if(BUILD_TESTING)
         src/ui/DisplaySettingsDialog.cpp
         src/ui/TaskPanel.cpp
         src/ui/EntityCommands.cpp
-        src/ui/DatePickerPopup.cpp
         src/ui/DetailPopups.cpp
-        src/ui/FormatToolbar.cpp
         src/ui/WindowChrome.cpp
-        src/ui/ToastIsland.cpp
         src/ui/WorkspaceSurface.cpp
         src/ui/WindowBorderOverlay.cpp
     )
     target_link_libraries(kylinlist_ui_fixtures PUBLIC kylinlist_ui)
-    foreach(test IN ITEMS tasks ui updates stats branding localweb webtaskapi todaywidget autostart webdesktop filterspec)
+    foreach(test IN ITEMS tasks ui updates stats branding localweb webtaskapi todaywidget autostart webdesktop filterspec storage_v11)
         if(NOT EXISTS "${CMAKE_CURRENT_SOURCE_DIR}/tests/tst_${test}.cpp")
             message(FATAL_ERROR "BUILD_TESTING requires tests/tst_${test}.cpp")
         endif()
         add_executable(test_${test} "tests/tst_${test}.cpp")
+        if(test STREQUAL "updates")
+            target_sources(test_updates PRIVATE src/platform/StandaloneUpdater.cpp)
+            add_dependencies(test_updates kylinlist-updater)
+        endif()
         target_compile_definitions(test_${test} PRIVATE KYLINLIST_SOURCE_DIR="${CMAKE_CURRENT_SOURCE_DIR}")
         if(test STREQUAL "tasks" OR test STREQUAL "branding" OR test STREQUAL "webtaskapi")
             target_link_libraries(test_${test} PRIVATE kylinlist_core Qt5::Test Qt5::Widgets)
-        elseif(test STREQUAL "updates" OR test STREQUAL "stats" OR test STREQUAL "localweb" OR test STREQUAL "autostart" OR test STREQUAL "filterspec")
+        elseif(test STREQUAL "updates" OR test STREQUAL "stats" OR test STREQUAL "localweb" OR test STREQUAL "autostart" OR test STREQUAL "filterspec" OR test STREQUAL "storage_v11")
             target_link_libraries(test_${test} PRIVATE kylinlist_core Qt5::Test)
         elseif(test STREQUAL "ui")
             add_dependencies(test_ui kylinlist_web_assets)
@@ -239,6 +260,13 @@ if(BUILD_TESTING)
             ENVIRONMENT "${KYLINLIST_TEST_ENV}"
             TIMEOUT 180)
     endforeach()
+    if(WIN32)
+        # Popups and editor hit testing need the native window system, not offscreen.
+        add_executable(test_lineplus tests/tst_lineplus.cpp)
+        target_link_libraries(test_lineplus PRIVATE kylinlist_ui_fixtures Qt5::Test)
+        add_test(NAME lineplus COMMAND test_lineplus)
+        set_tests_properties(lineplus PROPERTIES ENVIRONMENT "QT_QPA_PLATFORM=windows" RUN_SERIAL TRUE TIMEOUT 180)
+    endif()
 endif()
 
 if(EXISTS "${CMAKE_CURRENT_SOURCE_DIR}/src/resources/fonts/NotoEmoji-Regular.ttf")
@@ -269,7 +297,7 @@ if(EXISTS "${CMAKE_CURRENT_SOURCE_DIR}/packaging/windows/Qt-LICENSE.LGPLv3.txt")
     install(FILES packaging/windows/Qt-LICENSE.LGPLv3.txt DESTINATION share/doc/kylinlist)
 endif()
 if(WIN32)
-    install(TARGETS kylinlist RUNTIME DESTINATION .)
+    install(TARGETS kylinlist kylinlist-updater RUNTIME DESTINATION .)
     if(EXISTS "${CMAKE_CURRENT_SOURCE_DIR}/THIRD_PARTY.md")
         install(FILES THIRD_PARTY.md DESTINATION .)
     endif()
@@ -283,10 +311,10 @@ if(WIN32)
         install(FILES third_party/md4c/LICENSE.md DESTINATION . RENAME md4c-LICENSE.txt)
     endif()
 elseif(KYLINLIST_BUNDLE_QT)
-    set_target_properties(kylinlist PROPERTIES
+    set_target_properties(kylinlist kylinlist-updater PROPERTIES
         INSTALL_RPATH "$ORIGIN"
         INSTALL_RPATH_USE_LINK_PATH FALSE)
-    install(TARGETS kylinlist RUNTIME DESTINATION lib/kylinlist)
+    install(TARGETS kylinlist kylinlist-updater RUNTIME DESTINATION lib/kylinlist)
     install(PROGRAMS packaging/kylinlist-wrapper.sh DESTINATION bin RENAME kylinlist)
     install(FILES packaging/qt.conf DESTINATION lib/kylinlist)
     target_compile_definitions(kylinlist_core PRIVATE

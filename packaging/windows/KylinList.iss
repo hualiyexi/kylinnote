@@ -15,10 +15,12 @@
 
 [Setup]
 AppId={{DEAE89C0-8AFD-48CE-9440-843413ED60FA}
-AppName=KylinList
+AppName=麒麟备忘录
 AppVersion={#AppVersion}
-AppVerName=KylinList (麒麟清单) {#AppVersion}
+AppVerName=麒麟备忘录 {#AppVersion}
 AppPublisher=KylinList
+; Display name follows the brand, but {app}, AppId, group and uninstall key must stay
+; byte-identical to previous installs so upgrades never migrate to a new folder.
 DefaultDirName={localappdata}\Programs\KylinList
 DefaultGroupName=KylinList
 DisableProgramGroupPage=yes
@@ -31,6 +33,7 @@ OutputBaseFilename=KylinList-{#AppVersion}-Windows-x64-Setup
 Compression=lzma2
 SolidCompression=yes
 WizardStyle=modern
+SetupIconFile=kylinlist.ico
 UninstallDisplayIcon={app}\kylinlist.exe
 CloseApplications=yes
 RestartApplications=no
@@ -43,8 +46,9 @@ Name: "chinesesimplified"; MessagesFile: "{#SourcePath}\ChineseSimplified.isl"
 Name: "desktopicon"; Description: "Create a desktop shortcut"; GroupDescription: "Shortcuts:"; Flags: unchecked
 
 [Files]
-; SourceDir carries the portable install-info.json; exclude it so installed
-; copies get the setup identity below, reporting variant "setup" in {app}.
+; SourceDir carries the portable install-info.json and kylinlist-updater.exe; exclude
+; install-info.json so installed copies get the setup identity below (variant "setup").
+; Do not bulk-delete {app} on install: users may place custom branding/ overrides there.
 Source: "{#SourceDir}\*"; DestDir: "{app}"; Excludes: "install-info.json"; Flags: ignoreversion recursesubdirs createallsubdirs
 Source: "{#SetupInfoDir}\install-info.json"; DestDir: "{app}"; Flags: ignoreversion
 
@@ -53,6 +57,11 @@ Name: "{group}\KylinList"; Filename: "{app}\kylinlist.exe"; WorkingDir: "{app}"
 Name: "{autodesktop}\KylinList"; Filename: "{app}\kylinlist.exe"; WorkingDir: "{app}"; Tasks: desktopicon
 
 [Run]
+; Silent updates are driven by kylinlist-updater.exe: it waits for the old process and
+; single-instance lock, runs Setup with /VERYSILENT /SUPPRESSMSGBOXES /NORESTART /NOCANCEL
+; /SP- /DIR=<installDir>, waits for the Setup process to exit, verifies install-info.json,
+; releases the lock and only then relaunches {app}\kylinlist.exe. Keep skipifsilent so a
+; silent update never starts a second instance ahead of the helper's lock release.
 Filename: "{app}\kylinlist.exe"; Description: "Launch KylinList"; Flags: nowait postinstall skipifsilent
 
 ; No user data directories appear in [Files] or [UninstallDelete]. In particular

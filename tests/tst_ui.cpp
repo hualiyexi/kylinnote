@@ -362,7 +362,8 @@ private slots:
         auto* postpone = dialog.findChild<QPushButton*>(QStringLiteral("UpdatePostpone"));
         auto* retry = dialog.findChild<QPushButton*>(QStringLiteral("UpdateRetryCheck"));
         auto* close = dialog.findChild<QPushButton*>(QStringLiteral("UpdateClose"));
-        QVERIFY(notes && postpone && retry && close);
+        auto* install = dialog.findChild<QPushButton*>(QStringLiteral("UpdateInstall"));
+        QVERIFY(notes && postpone && retry && close && install);
         const QString text = notes->toPlainText();
         QVERIFY(!text.contains(QStringLiteral("OLD_RELEASE")));
         QVERIFY(text.indexOf(QStringLiteral("SECOND_RELEASE")) >= 0);
@@ -370,17 +371,31 @@ private slots:
         QVERIFY(postpone->isVisible());
         QVERIFY(!retry->isVisible());
         QVERIFY(!close->isVisible());
+        QCOMPARE(install->text(), identity.platform == QStringLiteral("linux")
+                 ? QStringLiteral("打开系统安装器") : QStringLiteral("安装并退出"));
+        service.download();
+        QCOMPARE(service.state(), updates::UpdateService::State::Downloading);
+        QVERIFY(postpone->isVisible());
         QSignalSpy postponed(&dialog, &UpdateDialog::postponeRequested);
         QTest::mouseClick(postpone, Qt::LeftButton);
         QCOMPARE(postponed.count(), 1);
         QVERIFY(!dialog.isVisible());
     }
     void updateSettingsRestoreDefaultServer() {
-        UpdateSettingsDialog dialog(QStringLiteral("http://127.0.0.1:9000"), true);
+        UpdateSettingsDialog dialog(QStringLiteral("http://127.0.0.1:9000"), true, false);
         dialog.show();
         auto* url = dialog.findChild<QLineEdit*>(QStringLiteral("UpdateServerUrl"));
         auto* restore = dialog.findChild<QPushButton*>(QStringLiteral("UpdateServerRestoreDefault"));
-        QVERIFY(url && restore);
+        auto* check = dialog.findChild<QCheckBox*>(QStringLiteral("UpdateAutoCheck"));
+        auto* download = dialog.findChild<QCheckBox*>(QStringLiteral("UpdateAutoDownload"));
+        QVERIFY(url && restore && check && download);
+        QVERIFY(!dialog.autoDownloadEnabled());
+        download->setChecked(true);
+        QVERIFY(dialog.autoDownloadEnabled());
+        check->setChecked(false);
+        QVERIFY(!download->isEnabled());
+        check->setChecked(true);
+        QVERIFY(download->isEnabled() && dialog.autoDownloadEnabled());
         QTest::mouseClick(restore, Qt::LeftButton);
         QCOMPARE(url->text(), Settings::defaultUpdateBaseUrl());
         dialog.reject();

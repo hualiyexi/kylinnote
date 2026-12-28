@@ -1,4 +1,6 @@
 #include "Settings.h"
+#include <QJsonDocument>
+#include <QJsonObject>
 namespace kl {
 namespace {
 
@@ -56,6 +58,43 @@ bool Settings::showCompleted() const {
 void Settings::setShowCompleted(bool show) {
     m_store.setValue(QStringLiteral("showCompleted"), show);
 }
+bool Settings::desktopWidgetOpen() const {
+    return m_store.value(QStringLiteral("desktopWidget/open"), false).toBool();
+}
+void Settings::setDesktopWidgetOpen(bool open) {
+    m_store.setValue(QStringLiteral("desktopWidget/open"), open);
+}
+QString Settings::desktopWidgetScope() const {
+    return m_store.value(QStringLiteral("desktopWidget/scope"), QStringLiteral("today")).toString().trimmed();
+}
+void Settings::setDesktopWidgetScope(const QString& scope) {
+    const QString value = scope.trimmed();
+    if (value.isEmpty())
+        m_store.remove(QStringLiteral("desktopWidget/scope"));
+    else
+        m_store.setValue(QStringLiteral("desktopWidget/scope"), value);
+}
+bool Settings::desktopWidgetShowCompleted() const {
+    return m_store.value(QStringLiteral("desktopWidget/showCompleted"), false).toBool();
+}
+void Settings::setDesktopWidgetShowCompleted(bool show) {
+    m_store.setValue(QStringLiteral("desktopWidget/showCompleted"), show);
+}
+QRect Settings::desktopWidgetGeometry() const {
+    const QString text = m_store.value(QStringLiteral("desktopWidget/geometry")).toString().trimmed();
+    if (text.isEmpty()) return QRect();
+    const QRect geometry = decodeGeometry(text);
+    if (!geometry.isValid() || geometry.width() <= 0 || geometry.height() <= 0)
+        return QRect();
+    return geometry;
+}
+void Settings::setDesktopWidgetGeometry(const QRect& geometry) {
+    if (!geometry.isValid() || geometry.width() <= 0 || geometry.height() <= 0) {
+        m_store.remove(QStringLiteral("desktopWidget/geometry"));
+        return;
+    }
+    m_store.setValue(QStringLiteral("desktopWidget/geometry"), encodeGeometry(geometry));
+}
 bool Settings::showDetails() const {
     return m_store.value(QStringLiteral("showDetails"), false).toBool();
 }
@@ -68,6 +107,20 @@ bool Settings::sidebarHidden() const {
 void Settings::setSidebarHidden(bool hidden) {
     m_store.setValue(QStringLiteral("sidebarHidden"), hidden);
 }
+int Settings::sidebarWidth() const {
+    const int width = m_store.value(QStringLiteral("web/sidebarWidth")).toInt();
+    return width >= 180 && width <= 420 ? width : 0;
+}
+void Settings::setSidebarWidth(int width) {
+    m_store.setValue(QStringLiteral("web/sidebarWidth"), width);
+}
+int Settings::detailWidth() const {
+    const int width = m_store.value(QStringLiteral("web/detailWidth")).toInt();
+    return width >= 326 && width <= 640 ? width : 0;
+}
+void Settings::setDetailWidth(int width) {
+    m_store.setValue(QStringLiteral("web/detailWidth"), width);
+}
 int Settings::calendarWeeks() const {
     const int weeks = m_store.value(QStringLiteral("calendarWeeks"), 5).toInt();
     return weeks >= 4 && weeks <= 6 ? weeks : 5;
@@ -75,6 +128,14 @@ int Settings::calendarWeeks() const {
 void Settings::setCalendarWeeks(int weeks) {
     if (weeks < 4 || weeks > 6) return;
     m_store.setValue(QStringLiteral("calendarWeeks"), weeks);
+}
+QJsonObject Settings::viewPreferences() const {
+    return QJsonDocument::fromJson(m_store.value(QStringLiteral("web/views")).toByteArray()).object();
+}
+bool Settings::setViewPreferences(const QJsonObject& preferences) {
+    m_store.setValue(QStringLiteral("web/views"), QJsonDocument(preferences).toJson(QJsonDocument::Compact));
+    m_store.sync();
+    return m_store.status() == QSettings::NoError;
 }
 QString Settings::defaultUpdateBaseUrl() {
     return QStringLiteral("http://143.147.10.31:11924");
@@ -93,6 +154,12 @@ bool Settings::updateAutoCheckEnabled() const {
 }
 void Settings::setUpdateAutoCheckEnabled(bool enabled) {
     m_store.setValue(QStringLiteral("updates/autoCheck"), enabled);
+}
+bool Settings::updateAutoDownloadEnabled() const {
+    return m_store.value(QStringLiteral("updates/autoDownload"), false).toBool();
+}
+void Settings::setUpdateAutoDownloadEnabled(bool enabled) {
+    m_store.setValue(QStringLiteral("updates/autoDownload"), enabled);
 }
 QDateTime Settings::lastUpdateCheckAt() const {
     return m_store.value(QStringLiteral("updates/lastCheckAt")).toDateTime();

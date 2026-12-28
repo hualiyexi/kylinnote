@@ -79,6 +79,67 @@ constexpr QRgb D_RowHover = 0xFF222222;
 constexpr QRgb D_RowSelected = 0xFF2B2B2B;
 constexpr QRgb D_TooltipBg = 0xFF2C2C2C;
 constexpr QRgb D_PrimarySoft = 0xFF2A3350;  // 深色选中底
+// 桌面便签十二色纸面（0–5 保持既有 NoteColor 整数与色值，6–11 追加；颜色为产品数据，不随主题变化）
+constexpr QRgb NoteYellowBody = 0xFFFFF4BF;
+constexpr QRgb NoteYellowBorder = 0xFFF0D889;
+constexpr QRgb NoteYellowText = 0xFF37342A;
+constexpr QRgb NoteYellowMuted = 0xFF82734B;
+constexpr QRgb NoteYellowSelection = 0xFFE5CF86;
+constexpr QRgb NoteBlueBody = 0xFFE0EEF8;
+constexpr QRgb NoteBlueBorder = 0xFFBDD5E8;
+constexpr QRgb NoteBlueText = 0xFF263640;
+constexpr QRgb NoteBlueMuted = 0xFF5A7383;
+constexpr QRgb NoteBlueSelection = 0xFFBAD5E9;
+constexpr QRgb NoteGreenBody = 0xFFE5F1DE;
+constexpr QRgb NoteGreenBorder = 0xFFC4DAB8;
+constexpr QRgb NoteGreenText = 0xFF2C392B;
+constexpr QRgb NoteGreenMuted = 0xFF657B5D;
+constexpr QRgb NoteGreenSelection = 0xFFC2DAB4;
+constexpr QRgb NotePinkBody = 0xFFF9E8EE;
+constexpr QRgb NotePinkBorder = 0xFFE7C9D4;
+constexpr QRgb NotePinkText = 0xFF423039;
+constexpr QRgb NotePinkMuted = 0xFF8C6877;
+constexpr QRgb NotePinkSelection = 0xFFE7C8D6;
+constexpr QRgb NotePurpleBody = 0xFFEDE8F7;
+constexpr QRgb NotePurpleBorder = 0xFFD4C9E7;
+constexpr QRgb NotePurpleText = 0xFF373043;
+constexpr QRgb NotePurpleMuted = 0xFF776B8C;
+constexpr QRgb NotePurpleSelection = 0xFFD2C6E5;
+constexpr QRgb NoteWhiteBody = 0xFFFFFFFF;
+constexpr QRgb NoteWhiteBorder = 0xFFE4E7ED;
+constexpr QRgb NoteWhiteText = 0xFF292D35;
+constexpr QRgb NoteWhiteMuted = 0xFF828A98;
+constexpr QRgb NoteWhiteSelection = 0xFFD5E0F5;
+constexpr QRgb NotePeachBody = 0xFFFFD4C4;
+constexpr QRgb NotePeachBorder = 0xFFF0B6A6;
+constexpr QRgb NotePeachText = 0xFF423029;
+constexpr QRgb NotePeachMuted = 0xFF8D6A5E;
+constexpr QRgb NotePeachSelection = 0xFFF2B9A9;
+constexpr QRgb NotePeriwinkleBody = 0xFFC4D4FF;
+constexpr QRgb NotePeriwinkleBorder = 0xFFA8BCF0;
+constexpr QRgb NotePeriwinkleText = 0xFF27334F;
+constexpr QRgb NotePeriwinkleMuted = 0xFF62749B;
+constexpr QRgb NotePeriwinkleSelection = 0xFFA9BDF2;
+constexpr QRgb NoteLightGrayBody = 0xFFEEEEEE;
+constexpr QRgb NoteLightGrayBorder = 0xFFD8DADF;
+constexpr QRgb NoteLightGrayText = 0xFF303237;
+constexpr QRgb NoteLightGrayMuted = 0xFF757880;
+constexpr QRgb NoteLightGraySelection = 0xFFD3DDF2;
+constexpr QRgb NoteDarkGrayBody = 0xFF3D3F45;
+constexpr QRgb NoteDarkGrayBorder = 0xFF2C2E33;
+constexpr QRgb NoteDarkGrayText = 0xFFF0F1F3;
+constexpr QRgb NoteDarkGrayMuted = 0xFFB1B4BC;
+constexpr QRgb NoteDarkGraySelection = 0xFF5B5F68;
+constexpr QRgb NoteNavyBody = 0xFF152240;
+constexpr QRgb NoteNavyBorder = 0xFF0C1730;
+constexpr QRgb NoteNavyText = 0xFFEEF2FB;
+constexpr QRgb NoteNavyMuted = 0xFF98A7C4;
+constexpr QRgb NoteNavySelection = 0xFF34466F;
+constexpr QRgb NoteBlackBody = 0xFF1F2126;
+constexpr QRgb NoteBlackBorder = 0xFF121318;
+constexpr QRgb NoteBlackText = 0xFFF0F1F3;
+constexpr QRgb NoteBlackMuted = 0xFFA5A8B0;
+constexpr QRgb NoteBlackSelection = 0xFF3B3E46;
 }  // namespace raw
 
 // ---------------------------------------------------------------------------
@@ -104,6 +165,18 @@ enum class ColorToken : int {
     RowHover, RowSelected,
     RailBg,
     QuickAddBg,
+    NoteYellow, NoteYellowBorder, NoteYellowText, NoteYellowMuted, NoteYellowSelection,
+    NoteBlue, NoteBlueBorder, NoteBlueText, NoteBlueMuted, NoteBlueSelection,
+    NoteGreen, NoteGreenBorder, NoteGreenText, NoteGreenMuted, NoteGreenSelection,
+    NotePink, NotePinkBorder, NotePinkText, NotePinkMuted, NotePinkSelection,
+    NotePurple, NotePurpleBorder, NotePurpleText, NotePurpleMuted, NotePurpleSelection,
+    NoteWhite, NoteWhiteBorder, NoteWhiteText, NoteWhiteMuted, NoteWhiteSelection,
+    NotePeach, NotePeachBorder, NotePeachText, NotePeachMuted, NotePeachSelection,
+    NotePeriwinkle, NotePeriwinkleBorder, NotePeriwinkleText, NotePeriwinkleMuted, NotePeriwinkleSelection,
+    NoteLightGray, NoteLightGrayBorder, NoteLightGrayText, NoteLightGrayMuted, NoteLightGraySelection,
+    NoteDarkGray, NoteDarkGrayBorder, NoteDarkGrayText, NoteDarkGrayMuted, NoteDarkGraySelection,
+    NoteNavy, NoteNavyBorder, NoteNavyText, NoteNavyMuted, NoteNavySelection,
+    NoteBlack, NoteBlackBorder, NoteBlackText, NoteBlackMuted, NoteBlackSelection,
     Count
 };
 

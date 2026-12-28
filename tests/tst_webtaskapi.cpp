@@ -1,21 +1,46 @@
+#if defined(Q_OS_WIN) || defined(_WIN32)
+#ifndef _WIN32_WINNT
+#define _WIN32_WINNT 0x0601
+#endif
+#endif
 #include "app/ReminderScheduler.h"
 #include "app/TaskStore.h"
 #include "app/TextStatistics.h"
 #include "app/WebTaskApi.h"
 #include "db/Database.h"
 #include "domain/FilterSpec.h"
+#include "localweb/LocalWebServer.h"
 
+#include <QBuffer>
 #include <QDir>
+#include <QEventLoop>
 #include <QFile>
 #include <QFileInfo>
+#include <QHostAddress>
+#include <QImage>
+#include <QImageIOHandler>
+#include <QImageReader>
+#include <QImageWriter>
 #include <QJsonArray>
 #include <QJsonDocument>
+#include <QNetworkProxy>
 #include <QSignalSpy>
 #include <QSqlQuery>
+#include <QTcpSocket>
 #include <QTemporaryDir>
 #include <QThread>
+#include <QUrlQuery>
+#include <QtEndian>
 #include <QtTest>
+#include <algorithm>
+#include <cstring>
 #include <memory>
+
+#ifdef Q_OS_WIN
+#include <windows.h>
+#else
+#include <unistd.h>
+#endif
 
 using namespace kl;
 
@@ -28,7 +53,215 @@ QVariant scalar(const QString &sql)
     QSqlQuery query(Database::instance().connection());
     return query.exec(sql) && query.next() ? query.value(0) : QVariant();
 }
+
+QByteArray encodeImage(const QImage &image, const char *format, int quality = -1)
+{
+    QByteArray bytes;
+    QBuffer buffer(&bytes);
+    if (!buffer.open(QIODevice::WriteOnly)) return {};
+    QImageWriter writer(&buffer, format);
+    if (quality >= 0) writer.setQuality(quality);
+    if (!writer.write(image)) return {};
+    return bytes;
 }
+
+bool runtimeReaderHas(const QByteArray &wanted)
+{
+    const QList<QByteArray> formats = QImageReader::supportedImageFormats();
+    for (const QByteArray &format : formats)
+        if (format.toLower() == wanted) return true;
+    return false;
+}
+
+QImage quadrantImage(int width, int height)
+{
+    QImage img(width, height, QImage::Format_ARGB32);
+    const int halfW = width / 2, halfH = height / 2;
+    for (int y = 0; y < height; ++y) {
+        QRgb *line = reinterpret_cast<QRgb *>(img.scanLine(y));
+        for (int x = 0; x < width; ++x) {
+            if (y < halfH) line[x] = x < halfW ? 0xFFFF0000u : 0xFF00FF00u; // red / green
+            else line[x] = x < halfW ? 0xFF0000FFu : 0xFFFFFF00u;           // blue / yellow
+        }
+    }
+    return img;
+}
+
+QByteArray jpegWithOrientation(int orientation, int width = 200, int height = 100)
+{
+    const QByteArray jpeg = encodeImage(quadrantImage(width, height), "JPEG", 95);
+    if (jpeg.size() < 4 || static_cast<quint8>(jpeg.at(0)) != 0xFF
+        || static_cast<quint8>(jpeg.at(1)) != 0xD8) return {};
+
+    QByteArray tiff = QByteArray("Exif\0\0", 6);
+    const char header[8] = {'I', 'I', 0x2A, 0x00, 0x08, 0x00, 0x00, 0x00};
+    tiff.append(header, 8);
+    const char count[2] = {0x01, 0x00};
+    tiff.append(count, 2);
+    // Tag 0x0112 Orientation, type SHORT(3), count 1, value = orientation.
+    const char tag[8] = {0x12, 0x01, 0x03, 0x00, 0x01, 0x00, 0x00, 0x00};
+    tiff.append(tag, 8);
+    tiff.append(char(orientation & 0xff));
+    tiff.append(char((orientation >> 8) & 0xff));
+    tiff.append(2, '\0');
+    tiff.append(4, '\0'); // next IFD offset = 0
+
+    const uchar prefix[4] = {0xFF, 0xE1, 0x00, 0x00};
+    QByteArray app1(reinterpret_cast<const char *>(prefix), 4);
+    const quint16 segLen = quint16(tiff.size() + 2);
+    app1[2] = char((segLen >> 8) & 0xff);
+    app1[3] = char(segLen & 0xff);
+    app1 += tiff;
+    // APP1 放在 APP0/JFIF 头之后（标准 JPEG 顺序）。
+    int insertAt = 2;
+    if (jpeg.size() > 4 && static_cast<quint8>(jpeg.at(2)) == 0xFF
+        && static_cast<quint8>(jpeg.at(3)) == 0xE0) {
+        const int app0Len = (static_cast<quint8>(jpeg.at(4)) << 8) | static_cast<quint8>(jpeg.at(5));
+        if (app0Len >= 2 && 4 + app0Len <= jpeg.size()) insertAt = 4 + app0Len;
+    }
+    return jpeg.left(insertAt) + app1 + jpeg.mid(insertAt);
+}
+
+QList<QByteArray> pngChunkTypes(const QByteArray &png)
+{
+    QList<QByteArray> types;
+    if (!png.startsWith(QByteArray("\x89PNG\r\n\x1a\n", 8))) return types;
+    qint64 pos = 8;
+    while (pos < png.size()) {
+        if (png.size() - pos < 12) return {};
+        const quint32 len = qFromBigEndian<quint32>(
+            reinterpret_cast<const uchar *>(png.constData() + pos));
+        if (qint64(len) > png.size() - pos - 12) return {};
+        const QByteArray type = png.mid(int(pos + 4), 4);
+        types.append(type);
+        pos += qint64(len) + 12;
+        if (type == "IEND") return pos == png.size() ? types : QList<QByteArray>();
+    }
+    return types;
+}
+
+quint32 testCrc32(const QByteArray &data)
+{
+    quint32 crc = 0xFFFFFFFFu;
+    for (char ch : data) {
+        crc ^= static_cast<quint8>(ch);
+        for (int i = 0; i < 8; ++i)
+            crc = (crc & 1u) ? ((crc >> 1) ^ 0xEDB88320u) : (crc >> 1);
+    }
+    return crc ^ 0xFFFFFFFFu;
+}
+
+// 仅篡改 IHDR 宽高并重算 CRC，制造“头部声明超大像素但体积很小”的解压炸弹头部。
+QByteArray pngWithDeclaredSize(quint32 width, quint32 height)
+{
+    QImage img(4, 4, QImage::Format_ARGB32);
+    img.fill(Qt::red);
+    QByteArray png = encodeImage(img, "PNG");
+    if (png.size() < 33) return {};
+    uchar be[4];
+    qToBigEndian(width, be);
+    std::memcpy(png.data() + 16, be, 4);
+    qToBigEndian(height, be);
+    std::memcpy(png.data() + 20, be, 4);
+    qToBigEndian(testCrc32(png.mid(12, 4 + 13)), be);
+    std::memcpy(png.data() + 29, be, 4);
+    return png;
+}
+
+QByteArray readFileBytes(const QString &path)
+{
+    QFile file(path);
+    if (!file.open(QIODevice::ReadOnly)) return {};
+    return file.readAll();
+}
+
+bool writeFileBytes(const QString &path, const QByteArray &bytes)
+{
+    QFile file(path);
+    return file.open(QIODevice::WriteOnly) && file.write(bytes) == bytes.size();
+}
+
+bool makeSymlink(const QString &target, const QString &linkPath, bool directory)
+{
+#ifdef Q_OS_WIN
+    const DWORD flags = directory ? DWORD(SYMBOLIC_LINK_FLAG_DIRECTORY) : 0u;
+    DWORD used = flags;
+    if (!CreateSymbolicLinkW(reinterpret_cast<LPCWSTR>(linkPath.utf16()),
+                             reinterpret_cast<LPCWSTR>(target.utf16()), used)) {
+#ifdef SYMBOLIC_LINK_FLAG_ALLOW_UNPRIVILEGED_CREATE
+        used = flags | DWORD(SYMBOLIC_LINK_FLAG_ALLOW_UNPRIVILEGED_CREATE);
+        if (!CreateSymbolicLinkW(reinterpret_cast<LPCWSTR>(linkPath.utf16()),
+                                 reinterpret_cast<LPCWSTR>(target.utf16()), used))
+            return false;
+#else
+        return false;
+#endif
+    }
+    return true;
+#else
+    Q_UNUSED(directory);
+    return ::symlink(QFile::encodeName(target).constData(),
+                     QFile::encodeName(linkPath).constData()) == 0;
+#endif
+}
+
+bool unlinkSymlink(const QString &linkPath, bool directory)
+{
+#ifdef Q_OS_WIN
+    if (directory) return RemoveDirectoryW(reinterpret_cast<LPCWSTR>(linkPath.utf16())) != 0;
+    return DeleteFileW(reinterpret_cast<LPCWSTR>(linkPath.utf16())) != 0;
+#else
+    Q_UNUSED(directory);
+    return ::unlink(QFile::encodeName(linkPath).constData()) == 0;
+#endif
+}
+
+// Windows 目录联接（junction）不需要管理员权限即可创建，用于隔离验证目录重定向逃逸防护。
+bool makeDirectoryLink(const QString &targetDir, const QString &linkDir)
+{
+    if (makeSymlink(targetDir, linkDir, true)) return true;
+#ifdef Q_OS_WIN
+    if (QFileInfo::exists(linkDir) && !QDir().rmdir(linkDir)) return false;
+    if (!QDir().mkdir(linkDir)) return false;
+    HANDLE h = CreateFileW(reinterpret_cast<LPCWSTR>(linkDir.utf16()), FILE_WRITE_ATTRIBUTES,
+                           FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE, nullptr,
+                           OPEN_EXISTING, FILE_FLAG_BACKUP_SEMANTICS | FILE_FLAG_OPEN_REPARSE_POINT,
+                           nullptr);
+    if (h == INVALID_HANDLE_VALUE) return false;
+    const QString nativeTarget = QDir::toNativeSeparators(QFileInfo(targetDir).absoluteFilePath());
+    const std::wstring subst = std::wstring(L"\\??\\") + nativeTarget.toStdWString();
+    const std::wstring print = nativeTarget.toStdWString();
+    const WORD substBytes = WORD(subst.size() * sizeof(wchar_t));
+    const WORD printBytes = WORD(print.size() * sizeof(wchar_t));
+    const WORD pathBytes = WORD(substBytes + sizeof(wchar_t) + printBytes + sizeof(wchar_t));
+    const DWORD dataLen = DWORD(8 + pathBytes);
+    QByteArray buf(int(8 + dataLen), '\0');
+    auto put16 = [&](int off, quint16 v) { std::memcpy(buf.data() + off, &v, 2); };
+    auto put32 = [&](int off, quint32 v) { std::memcpy(buf.data() + off, &v, 4); };
+    put32(0, 0xA0000003u); // IO_REPARSE_TAG_MOUNT_POINT
+    put16(4, WORD(dataLen));
+    put16(6, 0);
+    put16(8, 0);                  // SubstituteNameOffset
+    put16(10, substBytes);        // SubstituteNameLength
+    put16(12, substBytes + 2);    // PrintNameOffset（含 1 个 NUL 终止符）
+    put16(14, printBytes);        // PrintNameLength
+    std::memcpy(buf.data() + 16, subst.data(), substBytes);
+    std::memcpy(buf.data() + 16 + substBytes + 2, print.data(), printBytes);
+    DWORD returned = 0;
+    const BOOL ok = DeviceIoControl(h, FSCTL_SET_REPARSE_POINT, buf.data(), DWORD(buf.size()),
+                                    nullptr, 0, &returned, nullptr);
+    CloseHandle(h);
+    if (!ok) {
+        QDir().rmdir(linkDir);
+        return false;
+    }
+    return true;
+#else
+    return false;
+#endif
+}
+}
+
 
 class WebTaskApiTests : public QObject
 {
@@ -52,6 +285,9 @@ private slots:
     void listsAndSubtasks();
     void settingsCommands();
     void dropSortsAtomically();
+    void treeDropManualApiAndSnapshotVersion();
+    void treeDropLegacyFlatListGuardAndQtCompat();
+    void treeDropPinnedModeApi();
     void organizationCommands();
     void moveAndDeletionCommands();
     void textStatisticsMatchDetailPopup();
@@ -68,12 +304,30 @@ private slots:
     void attachmentUploadAndSnapshot();
     void attachmentUploadValidation();
     void attachmentOpenCommand();
+    void avatarDefaultAndLifecycle();
+    void avatarFormatPolicyAndMimeSniffing();
+    void avatarPixelAndByteLimits();
+    void avatarExifOrientationBakedAndStripped();
+    void avatarSymlinkAndPathEscapeGuards();
+    void avatarFailurePreservesExistingAndNoTempLeaks();
+    void avatarLoopbackWiringBypassesFlushAndHonorsWriteGate();
 
 private:
     QJsonObject request(const QByteArray &method, const QString &path, const QJsonObject &body = {})
     {
         m_status = 0;
         return m_api->handle(method, path, body, &m_status);
+    }
+    QByteArray avatar(const QByteArray &method, const QByteArray &contentType = QByteArray(),
+                      const QByteArray &body = QByteArray())
+    {
+        m_status = 0;
+        m_lastMime.clear();
+        return m_api->handleAvatar(method, contentType, body, &m_lastMime, &m_status);
+    }
+    QString avatarFile() const
+    {
+        return m_dir->filePath(QStringLiteral("profile/avatar.png"));
     }
     QJsonObject uploadAt(const QString &path, const QByteArray &body, const QByteArray &encodedFileName,
                          const QByteArray &revision)
@@ -122,6 +376,7 @@ private:
     std::unique_ptr<TaskStore> m_store;
     std::unique_ptr<WebTaskApi> m_api;
     int m_status = 0;
+    QByteArray m_lastMime;
 };
 
 void WebTaskApiTests::init()
@@ -832,6 +1087,409 @@ void WebTaskApiTests::dropSortsAtomically()
         {"adjustDate", false}, {"adjustPinned", false}});
     QCOMPARE(m_status, 409);
     QCOMPARE(m_store->entityRevisions(), revisionBefore);
+}
+
+void WebTaskApiTests::treeDropManualApiAndSnapshotVersion()
+{
+    auto isCanonicalVersion = [](const QJsonValue &value) {
+        if (!value.isString()) return false;
+        const QString text = value.toString(); bool ok = false;
+        const qint64 n = text.toLongLong(&ok);
+        return ok && n >= 1 && text == QString::number(n);
+    };
+    const auto findTask = [](const QJsonObject &snap, const QString &id) {
+        for (const QJsonValue &v : snap.value(QStringLiteral("tasks")).toArray())
+            if (v.toObject().value(QStringLiteral("id")).toString() == id) return v.toObject();
+        return QJsonObject();
+    };
+    const auto siblingIds = [this](const QString &listId, const QString &sectionId, const QString &parentId) {
+        QVector<Entity> rows;
+        for (const Entity &e : m_store->entities()) {
+            if (e.deleted || e.listId != listId || e.parentId != parentId) continue;
+            if (parentId.isEmpty() && e.sectionId != sectionId) continue;
+            rows.append(e);
+        }
+        std::sort(rows.begin(), rows.end(), [](const Entity &a, const Entity &b) {
+            if (a.sortOrder != b.sortOrder) return a.sortOrder < b.sortOrder;
+            if (a.createdAt != b.createdAt) return a.createdAt > b.createdAt;
+            return a.id < b.id;
+        });
+        QStringList ids; for (const Entity &e : rows) ids.append(e.id); return ids;
+    };
+
+    const QJsonObject initial = request("GET", tasks);
+    QCOMPARE(m_status, 200);
+    QVERIFY(isCanonicalVersion(initial.value(QStringLiteral("dropVersion"))));
+    QCOMPARE(initial.value(QStringLiteral("dropVersion")).toString(), m_store->dropVersion());
+
+    const QString list = m_store->createList(QStringLiteral("Web树清单"));
+    const QString otherList = m_store->createList(QStringLiteral("Web外清单"));
+    const QString s1 = m_store->createSection(list, QStringLiteral("一区"));
+    const QString s2 = m_store->createSection(list, QStringLiteral("二区"));
+    const QString a = m_store->createTask(QStringLiteral("A"), list, s1);
+    const QString b = m_store->createTask(QStringLiteral("B"), list, s1);
+    const QString c = m_store->createTask(QStringLiteral("C"), list, s1);
+    for (int i = 0; i < 3; ++i) {
+        Entity e = m_store->entity(QStringList({a, b, c}).at(i)); e.sortOrder = (i + 1) * 10; QVERIFY(m_store->saveTask(e));
+    }
+    const QJsonObject baseSnap = request("GET", tasks);
+    const QString v0 = baseSnap.value(QStringLiteral("dropVersion")).toString();
+    const QString pathC = taskPath(c) + QStringLiteral("/drop");
+
+    // manual 同清单根重排：200 返回完整真实快照与新 dropVersion。
+    QSignalSpy snapshotSpy(m_api.get(), &WebTaskApi::snapshotChanged);
+    QJsonObject result = request("POST", pathC, {{"targetId", b}, {"placement", "before"}, {"mode", "manual"}, {"version", v0}});
+    QCOMPARE(m_status, 200);
+    QVERIFY(!snapshotSpy.isEmpty());
+    QVERIFY(result.value(QStringLiteral("tasks")).isArray());
+    QVERIFY(isCanonicalVersion(result.value(QStringLiteral("dropVersion"))));
+    QVERIFY(result.value(QStringLiteral("dropVersion")).toString() != v0);
+    QCOMPARE(siblingIds(list, s1, QString()), QStringList({a, c, b}));
+    QCOMPARE(m_store->entity(a).sortOrder, qint64(0));
+    QCOMPARE(m_store->entity(c).sortOrder, qint64(1));
+    QCOMPARE(m_store->entity(b).sortOrder, qint64(2));
+    const QJsonObject cJson = findTask(result, c);
+    QCOMPARE(cJson.value(QStringLiteral("sectionId")).toString(), s1);
+    QVERIFY(cJson.value(QStringLiteral("parentId")).isNull());
+    QCOMPARE(cJson.value(QStringLiteral("pinnedOrder")).toInt(), 0);
+    QVERIFY(cJson.value(QStringLiteral("pinnedAtUtcMs")).isNull());
+
+    // 幂等无变化：200 且 dropVersion / revision 不变。
+    const QString v1 = result.value(QStringLiteral("dropVersion")).toString();
+    const QString cRevision = cJson.value(QStringLiteral("revision")).toString();
+    result = request("POST", pathC, {{"targetId", b}, {"placement", "before"}, {"mode", "manual"}, {"version", v1}});
+    QCOMPARE(m_status, 200);
+    QCOMPARE(result.value(QStringLiteral("dropVersion")).toString(), v1);
+    QCOMPARE(findTask(result, c).value(QStringLiteral("revision")).toString(), cRevision);
+
+    // 请求形状与版本格式错误：全部 400 且零写入。
+    const QString lockedVersion = m_store->dropVersion();
+    const auto revisionsLocked = m_store->entityRevisions();
+    const auto reject400 = [&](const QJsonObject &body) {
+        QJsonObject full{{"placement", "before"}, {"mode", "manual"}, {"targetId", b}, {"version", lockedVersion}};
+        for (auto it = body.constBegin(); it != body.constEnd(); ++it) {
+            if (it.value().isUndefined()) full.remove(it.key());
+            else full.insert(it.key(), it.value());
+        }
+        request("POST", pathC, full);
+        QCOMPARE(m_status, 400);
+        QCOMPARE(m_store->dropVersion(), lockedVersion);
+        QCOMPARE(m_store->entityRevisions(), revisionsLocked);
+    };
+    reject400({{"version", 1}});
+    reject400({{"version", "0"}});
+    reject400({{"version", "-1"}});
+    reject400({{"version", "01"}});
+    reject400({{"version", "abc"}});
+    reject400({{"version", ""}});
+    reject400({{"version", QJsonValue()}});              // 删除 version
+    reject400({{"version", QJsonValue(QJsonValue::Null)}});
+    reject400({{"placement", "sideways"}});
+    reject400({{"mode", "weird"}});
+    reject400({{"mode", "pinned"}, {"placement", "inside"}});
+    reject400({{"mode", "siblings"}, {"placement", "section"}, {"listId", list}});
+    reject400({{"placement", "section"}, {"sectionId", s1}});   // section 缺 listId
+    reject400({{"placement", "section"}, {"listId", "bad"}});
+    reject400({{"targetId", "bad-uuid"}});
+    reject400({{"extra", true}});
+    // 混传 orderedIds 与新字段 -> 400。
+    request("POST", pathC, {{"orderedIds", QJsonArray{c}}, {"version", lockedVersion}});
+    QCOMPARE(m_status, 400);
+    QCOMPARE(m_store->dropVersion(), lockedVersion);
+
+    // pending note（原生便签 flush 写库）推进 dropVersion：旧 version 拖放 409 零写入；新快照含真实便签正文。
+    const QJsonObject beforeNoteSnap = request("GET", tasks);
+    const QString vBeforeNote = beforeNoteSnap.value(QStringLiteral("dropVersion")).toString();
+    const QString noteId = m_store->createNote(QStringLiteral("便签"), list, s1);
+    Entity noteEntity = m_store->entity(noteId); noteEntity.body = QStringLiteral("原生便签 flush 正文"); QVERIFY(m_store->saveTask(noteEntity));
+    QVERIFY(m_store->dropVersion() != vBeforeNote);
+    const auto revisionsBeforeStale = m_store->entityRevisions();
+    request("POST", pathC, {{"targetId", a}, {"placement", "before"}, {"mode", "manual"}, {"version", vBeforeNote}});
+    QCOMPARE(m_status, 409);
+    QCOMPARE(m_store->entityRevisions(), revisionsBeforeStale);
+    const QJsonObject freshSnap = request("GET", tasks);
+    QCOMPARE(m_status, 200);
+    QCOMPARE(findTask(freshSnap, noteId).value(QStringLiteral("body")).toString(), QStringLiteral("原生便签 flush 正文"));
+    const QString vFresh = freshSnap.value(QStringLiteral("dropVersion")).toString();
+    QVERIFY(vFresh != vBeforeNote);
+    result = request("POST", pathC, {{"targetId", a}, {"placement", "before"}, {"mode", "manual"}, {"version", vFresh}});
+    QCOMPARE(m_status, 200);
+    QCOMPARE(findTask(result, noteId).value(QStringLiteral("body")).toString(), QStringLiteral("原生便签 flush 正文"));
+
+    // 状态变化推进 dropVersion；同状态 PATCH 零写入不推进 dropVersion 且 revision 不变；drop 保留真实完成状态。
+    const QString revC = snapshotTask(c).value(QStringLiteral("revision")).toString();
+    QJsonObject patched = request("PATCH", taskPath(c), {{"revision", revC}, {"completed", true}});
+    QCOMPARE(m_status, 200);
+    const QString revCDone = patched.value(QStringLiteral("task")).toObject().value(QStringLiteral("revision")).toString();
+    QVERIFY(revCDone != revC);
+    const QString vAfterStatus = m_store->dropVersion();
+    patched = request("PATCH", taskPath(c), {{"revision", revCDone}, {"completed", true}});
+    QCOMPARE(m_status, 200);
+    QCOMPARE(patched.value(QStringLiteral("task")).toObject().value(QStringLiteral("revision")).toString(), revCDone);
+    QCOMPARE(m_store->dropVersion(), vAfterStatus);
+    // 同状态 abandoned=false（活动任务）也零写入。
+    const QString revA = snapshotTask(a).value(QStringLiteral("revision")).toString();
+    patched = request("PATCH", taskPath(a), {{"revision", revA}, {"abandoned", false}});
+    QCOMPARE(m_status, 200);
+    QCOMPARE(patched.value(QStringLiteral("task")).toObject().value(QStringLiteral("revision")).toString(), revA);
+    QCOMPARE(m_store->dropVersion(), vAfterStatus);
+
+    result = request("POST", taskPath(b) + QStringLiteral("/drop"),
+                     {{"targetId", a}, {"placement", "before"}, {"mode", "manual"}, {"version", vAfterStatus}});
+    QCOMPARE(m_status, 200);
+    const QJsonObject cAfterDrop = findTask(result, c);
+    QVERIFY(cAfterDrop.value(QStringLiteral("completed")).toBool());
+    QCOMPARE(cAfterDrop.value(QStringLiteral("status")).toString(), QStringLiteral("completed"));
+    QCOMPARE(cAfterDrop.value(QStringLiteral("revision")).toString(), revCDone);
+
+    // 看板 section（targetId 省略）与 manual inside（整树收拢到目标真实分区），重开库后持久化。
+    request("POST", taskPath(b) + QStringLiteral("/drop"),
+            {{"placement", "section"}, {"mode", "manual"}, {"listId", list}, {"sectionId", s2},
+             {"version", m_store->dropVersion()}});
+    QCOMPARE(m_status, 200);
+    QCOMPARE(m_store->entity(b).sectionId, s2); QVERIFY(m_store->entity(b).parentId.isEmpty());
+
+    const QString parent = m_store->createTask(QStringLiteral("父项"), list, s2);
+    request("POST", taskPath(a) + QStringLiteral("/drop"),
+            {{"targetId", parent}, {"placement", "inside"}, {"mode", "manual"}, {"version", m_store->dropVersion()}});
+    QCOMPARE(m_status, 200);
+    QCOMPARE(m_store->entity(a).parentId, parent);
+    QCOMPARE(m_store->entity(a).sectionId, s2);
+
+    // 领域/状态冲突 -> 409 零写入。
+    const QString otherRoot = m_store->createTask(QStringLiteral("外清单根"), otherList);
+    const auto revBefore409 = m_store->entityRevisions();
+    const QString vBefore409 = m_store->dropVersion();
+    request("POST", taskPath(c) + QStringLiteral("/drop"),
+            {{"targetId", a}, {"placement", "before"}, {"mode", "manual"}, {"version", vBefore409}}); // 子目标 vs 根源
+    QCOMPARE(m_status, 409);
+    request("POST", taskPath(c) + QStringLiteral("/drop"),
+            {{"targetId", parent}, {"placement", "inside"}, {"mode", "siblings"}, {"version", vBefore409}});
+    QCOMPARE(m_status, 400);   // siblings + inside 为形状错误
+    const QString vCross = m_store->dropVersion();
+    request("POST", taskPath(c) + QStringLiteral("/drop"),
+            {{"targetId", otherRoot}, {"placement", "inside"}, {"mode", "manual"}, {"version", vCross}});
+    QCOMPARE(m_status, 409);
+    request("POST", taskPath(parent) + QStringLiteral("/drop"),
+            {{"targetId", a}, {"placement", "inside"}, {"mode", "manual"}, {"version", vCross}});
+    QCOMPARE(m_status, 409);   // 父移入其子成环
+    QCOMPARE(m_store->entityRevisions(), revBefore409);
+    QCOMPARE(m_store->dropVersion(), vBefore409);
+
+    // 同一 dropVersion 下的跨 Store 并发写者：内存版本号一致仍由事务内 CAS 兜底，HTTP 409 且零部分写入。
+    const QString casList = m_store->createList(QStringLiteral("Web并发清单"));
+    const QString x = m_store->createTask(QStringLiteral("X"), casList);
+    const QString y = m_store->createTask(QStringLiteral("Y"), casList);
+    const QString z = m_store->createTask(QStringLiteral("Z"), casList);
+    for (int i = 0; i < 3; ++i) {
+        Entity e = m_store->entity(QStringList({x, y, z}).at(i)); e.sortOrder = i; QVERIFY(m_store->saveTask(e));
+    }
+    const QString vCas = m_store->dropVersion();
+    TaskStore externalWriter(Database::instance().connection()); QVERIFY(externalWriter.load());
+    Entity externalY = externalWriter.entity(y); externalY.body = QStringLiteral("外部已保存正文");
+    QVERIFY(externalWriter.saveTask(externalY));
+    request("POST", taskPath(z) + QStringLiteral("/drop"),
+            {{"targetId", x}, {"placement", "before"}, {"mode", "manual"}, {"version", vCas}});
+    QCOMPARE(m_status, 409);
+    QCOMPARE(scalar(QStringLiteral("SELECT sort_order FROM entities WHERE id='%1'").arg(x)).toInt(), 0);
+    QCOMPARE(scalar(QStringLiteral("SELECT sort_order FROM entities WHERE id='%1'").arg(y)).toInt(), 1);
+    QCOMPARE(scalar(QStringLiteral("SELECT sort_order FROM entities WHERE id='%1'").arg(z)).toInt(), 2);
+    QCOMPARE(m_store->entity(y).body, QString());   // 内存快照未被部分替换
+    QVERIFY(m_store->load());
+    request("POST", taskPath(z) + QStringLiteral("/drop"),
+            {{"targetId", x}, {"placement", "before"}, {"mode", "manual"}, {"version", m_store->dropVersion()}});
+    QCOMPARE(m_status, 200);
+    QCOMPARE(m_store->entity(z).sortOrder, qint64(0));
+    QCOMPARE(m_store->entity(x).sortOrder, qint64(1));
+    QCOMPARE(m_store->entity(y).sortOrder, qint64(2));
+    QCOMPARE(m_store->entity(y).body, QStringLiteral("外部已保存正文"));
+
+    reopen();
+    QCOMPARE(m_store->entity(a).parentId, parent);
+    QCOMPARE(m_store->entity(a).sectionId, s2);
+    QCOMPARE(m_store->entity(b).sectionId, s2);
+    QVERIFY(m_store->entity(c).completed);
+    QVERIFY(isCanonicalVersion(request("GET", tasks).value(QStringLiteral("dropVersion"))));
+}
+
+void WebTaskApiTests::treeDropLegacyFlatListGuardAndQtCompat()
+{
+    const QString list = m_store->createList(QStringLiteral("旧拖放清单"));
+    const QString s1 = m_store->createSection(list, QStringLiteral("分段"));
+    const QString r1 = m_store->createTask(QStringLiteral("根1"), list);
+    const QString r2 = m_store->createTask(QStringLiteral("根2"), list);
+    const QString r3 = m_store->createTask(QStringLiteral("根3"), list);
+    const QString p = m_store->createTask(QStringLiteral("父"), list);
+    const QString sA = m_store->createSubtask(QStringLiteral("子A"), p);
+    const QString sB = m_store->createSubtask(QStringLiteral("子B"), p);
+    const QString sSec = m_store->createTask(QStringLiteral("分区根"), list, s1);
+    QVERIFY(isUuid(sSec));
+
+    // 同真实根域旧 orderedIds 兼容可用，返回含 dropVersion 的快照。
+    QJsonObject result = request("POST", taskPath(r2) + QStringLiteral("/drop"),
+        {{"orderedIds", QJsonArray{r2, r1, r3}}, {"targetSection", QStringLiteral("list:") + list},
+         {"adjustDate", false}, {"adjustPinned", false}});
+    QCOMPARE(m_status, 200);
+    QVERIFY(result.value(QStringLiteral("dropVersion")).isString());
+    QCOMPARE(m_store->entity(r2).sortOrder, qint64(0));
+    QCOMPARE(m_store->entity(r1).sortOrder, qint64(1));
+    QCOMPARE(m_store->entity(r3).sortOrder, qint64(2));
+
+    // 同一父项下的直接子项纯排序也可用旧 orderedIds（不跨域）。
+    result = request("POST", taskPath(sB) + QStringLiteral("/drop"),
+        {{"orderedIds", QJsonArray{sB, sA}}, {"targetSection", QStringLiteral("list:") + list},
+         {"adjustDate", false}, {"adjustPinned", false}});
+    QCOMPARE(m_status, 200);
+    QCOMPARE(m_store->entity(sB).sortOrder, qint64(0));
+    QCOMPARE(m_store->entity(sA).sortOrder, qint64(1));
+
+    // 平表跨兄弟范围或借 targetParentId 改写非目标子序列：Web 旧路径全部 409 零写入。
+    const auto rejectLegacy = [&](const QString &pathSource, const QJsonObject &body) {
+        const QString beforeSqlOrder = [&]() {
+            QStringList rows;
+            for (const Entity &e : m_store->entities())
+                rows.append(QStringLiteral("%1|%2|%3").arg(e.id).arg(e.sortOrder).arg(m_store->entityRevisions().value(e.id)));
+            std::sort(rows.begin(), rows.end());
+            return rows.join(QStringLiteral(";"));
+        }();
+        const auto beforeRevisions = m_store->entityRevisions();
+        const QString beforeVersion = m_store->dropVersion();
+        QJsonObject full{{"targetSection", QStringLiteral("list:") + list},
+                         {"adjustDate", false}, {"adjustPinned", false}};
+        for (auto it = body.constBegin(); it != body.constEnd(); ++it) full.insert(it.key(), it.value());
+        request("POST", taskPath(pathSource) + QStringLiteral("/drop"), full);
+        QCOMPARE(m_status, 409);
+        QStringList rows;
+        for (const Entity &e : m_store->entities())
+            rows.append(QStringLiteral("%1|%2|%3").arg(e.id).arg(e.sortOrder).arg(m_store->entityRevisions().value(e.id)));
+        std::sort(rows.begin(), rows.end());
+        QCOMPARE(rows.join(QStringLiteral(";")), beforeSqlOrder);
+        QCOMPARE(m_store->entityRevisions(), beforeRevisions);
+        QCOMPARE(m_store->dropVersion(), beforeVersion);
+    };
+    rejectLegacy(r1, {{"orderedIds", QJsonArray{r1, sA}}});                  // 根与子混排
+    const QString otherParent = m_store->createTask(QStringLiteral("另一父"), list);
+    const QString otherKid = m_store->createSubtask(QStringLiteral("另一子"), otherParent);
+    // 上面 otherParent/otherKid 创建改变 revision；后续每个 rejectLegacy 各自以调用前快照为基线。
+    rejectLegacy(sA, {{"orderedIds", QJsonArray{sA, otherKid}}});            // 异父子项混排
+    rejectLegacy(sSec, {{"orderedIds", QJsonArray{sSec, r1}}});              // 同清单不同分区的根混排
+    rejectLegacy(sSec, {{"orderedIds", QJsonArray{sSec, r1}}, {"targetSection", QStringLiteral("pinned")}}); // 非 list 段同样守域
+    // 模拟旧 api.setParent 平表负载（父 + 源根 + 原父的子）：拒绝，不再覆盖父/孙 sortOrder。
+    rejectLegacy(r2, {{"orderedIds", QJsonArray{p, r2, sA}}, {"targetParentId", p}});
+    rejectLegacy(r3, {{"orderedIds", QJsonArray{r3, r2}}, {"targetParentId", p}}); // 全根但非目标父现有子项
+
+    // Qt C++ API moveEntityForDrop 原签名与语义保留：设父仍可工作。
+    QVERIFY2(m_store->moveEntityForDrop(r3, QStringList{p, r3, sA}, QStringLiteral("list:") + list,
+                                       QDate(), false, false, false, false, p), qPrintable(m_store->lastError()));
+    QCOMPARE(m_store->entity(r3).parentId, p);
+}
+
+void WebTaskApiTests::treeDropPinnedModeApi()
+{
+    const QString list1 = m_store->createList(QStringLiteral("置顶清单一"));
+    const QString list2 = m_store->createList(QStringLiteral("置顶清单二"));
+    const QString t1 = m_store->createTask(QStringLiteral("T1"), list1);
+    const QString t2 = m_store->createTask(QStringLiteral("T2"), list2);
+    const QString t3 = m_store->createTask(QStringLiteral("T3"), list1);
+    const QDateTime tA = QDateTime(QDate(2026, 12, 1), QTime(8, 0), Qt::UTC);
+    const QDateTime tB = QDateTime(QDate(2026, 12, 2), QTime(8, 0), Qt::UTC);
+    const QDateTime tC = QDateTime(QDate(2026, 12, 3), QTime(8, 0), Qt::UTC);
+    QVERIFY(m_store->setPinnedAt(t1, tA)); QVERIFY(m_store->setPinnedAt(t2, tB)); QVERIFY(m_store->setPinnedAt(t3, tC));
+    Entity e1 = m_store->entity(t1); e1.sortOrder = 41; e1.priority = 2; e1.allDayDate = QDate(2026, 12, 20); QVERIFY(m_store->saveTask(e1));
+    Entity e2 = m_store->entity(t2); e2.sortOrder = 42; e2.priority = 3; QVERIFY(m_store->saveTask(e2));
+
+    const auto findTask = [](const QJsonObject &snap, const QString &id) {
+        for (const QJsonValue &v : snap.value(QStringLiteral("tasks")).toArray())
+            if (v.toObject().value(QStringLiteral("id")).toString() == id) return v.toObject();
+        return QJsonObject();
+    };
+    QJsonObject snap = request("GET", tasks);
+    QCOMPARE(m_status, 200);
+    QVERIFY(findTask(snap, t1).value(QStringLiteral("pinnedAtUtcMs")).isDouble());
+    QCOMPARE(findTask(snap, t1).value(QStringLiteral("pinnedOrder")).toInt(), 0);
+    const QString v0 = snap.value(QStringLiteral("dropVersion")).toString();
+
+    // 跨清单置顶手排：200 写 pinnedOrder 正数，普通 sortOrder/priority/日期/pinnedAt 不动。
+    QJsonObject result = request("POST", taskPath(t1) + QStringLiteral("/drop"),
+        {{"targetId", t3}, {"placement", "before"}, {"mode", "pinned"}, {"version", v0}});
+    QCOMPARE(m_status, 200);
+    QVERIFY(result.value(QStringLiteral("dropVersion")).isString());
+    QCOMPARE(result.value(QStringLiteral("dropVersion")).toString(), m_store->dropVersion());
+    QCOMPARE(findTask(result, t1).value(QStringLiteral("pinnedOrder")).toInt(), 1);
+    QCOMPARE(findTask(result, t3).value(QStringLiteral("pinnedOrder")).toInt(), 2);
+    QCOMPARE(findTask(result, t2).value(QStringLiteral("pinnedOrder")).toInt(), 3);
+    QCOMPARE(findTask(result, t1).value(QStringLiteral("sortOrder")).toInt(), 41);
+    QCOMPARE(findTask(result, t1).value(QStringLiteral("priority")).toInt(), 2);
+    QCOMPARE(findTask(result, t1).value(QStringLiteral("allDayDate")).toString(), QStringLiteral("2026-12-20"));
+    QCOMPARE(findTask(result, t2).value(QStringLiteral("sortOrder")).toInt(), 42);
+    QCOMPARE(findTask(result, t1).value(QStringLiteral("pinnedAtUtcMs")).toDouble(),
+             static_cast<double>(tA.toMSecsSinceEpoch()));
+    QCOMPARE(scalar(QStringLiteral("SELECT pinned_order FROM entities WHERE id='%1'").arg(t1)).toLongLong(), 1);
+
+    reopen();
+    QCOMPARE(m_store->entity(t1).pinnedOrder, qint64(1));
+    QCOMPARE(m_store->entity(t3).pinnedOrder, qint64(2));
+    QCOMPARE(m_store->entity(t2).pinnedOrder, qint64(3));
+
+    // Web PATCH starred 新置顶/取消/重置顶均置 pinnedOrder=0，并输出 pinnedAtUtcMs。
+    const QString t4 = m_store->createTask(QStringLiteral("T4"), list1);
+    request("POST", taskPath(t4) + QStringLiteral("/drop"),
+            {{"targetId", t1}, {"placement", "before"}, {"mode", "pinned"}, {"version", m_store->dropVersion()}});
+    QCOMPARE(m_status, 409);   // t4 尚未置顶不可排
+    QJsonObject starred = request("PATCH", taskPath(t4), {{"revision", snapshotTask(t4).value("revision")}, {"starred", true}});
+    QCOMPARE(m_status, 200);
+    QJsonObject t4Obj = starred.value(QStringLiteral("task")).toObject();
+    QCOMPARE(t4Obj.value(QStringLiteral("pinnedOrder")).toInt(), 0);
+    QVERIFY(t4Obj.value(QStringLiteral("pinnedAtUtcMs")).isDouble());
+    // 把 t4 手排到 t3 后 -> 正数 pinnedOrder；随后取消/重置顶回 0。
+    request("POST", taskPath(t4) + QStringLiteral("/drop"),
+            {{"targetId", t3}, {"placement", "after"}, {"mode", "pinned"}, {"version", m_store->dropVersion()}});
+    QCOMPARE(m_status, 200);
+    t4Obj = snapshotTask(t4);
+    QVERIFY(t4Obj.value(QStringLiteral("pinnedOrder")).toDouble() > 0);
+    starred = request("PATCH", taskPath(t4), {{"revision", t4Obj.value("revision")}, {"starred", false}});
+    QCOMPARE(m_status, 200);
+    t4Obj = starred.value(QStringLiteral("task")).toObject();
+    QCOMPARE(t4Obj.value(QStringLiteral("pinnedOrder")).toInt(), 0);
+    QVERIFY(t4Obj.value(QStringLiteral("pinnedAtUtcMs")).isNull());
+    starred = request("PATCH", taskPath(t4), {{"revision", t4Obj.value("revision")}, {"starred", true}});
+    QCOMPARE(m_status, 200);
+    t4Obj = starred.value(QStringLiteral("task")).toObject();
+    QCOMPARE(t4Obj.value(QStringLiteral("pinnedOrder")).toInt(), 0);
+
+    // 归档、回收、已完成、非根与 placement 非法在 Web 层的真实状态码与零写入。
+    const QString trashP = m_store->createTask(QStringLiteral("回收置顶"), list1);
+    QVERIFY(m_store->setPinnedAt(trashP, tA));
+    request("PATCH", taskPath(trashP), {{"revision", snapshotTask(trashP).value("revision")}, {"deleted", true}});
+    QCOMPARE(m_status, 200);
+    const QString doneP = m_store->createTask(QStringLiteral("完成置顶"), list1);
+    QVERIFY(m_store->setPinnedAt(doneP, tA)); QVERIFY(m_store->setCompleted(doneP, true));
+    const QString childP = m_store->createSubtask(QStringLiteral("置顶子项"), t1);
+    QVERIFY(m_store->setPinnedAt(childP, tA));
+    const QString archList = m_store->createList(QStringLiteral("归档清单"));
+    const QString archP = m_store->createTask(QStringLiteral("归档置顶"), archList);
+    QVERIFY(m_store->setPinnedAt(archP, tA)); QVERIFY(m_store->setListArchived(archList, true));
+
+    const auto rejectDrop = [&](const QString &src, const QJsonObject &extra, int expectedStatus) {
+        const auto beforeRevisions = m_store->entityRevisions();
+        const QString beforeVersion = m_store->dropVersion();
+        QJsonObject body{{"targetId", t1}, {"placement", "before"}, {"mode", "pinned"}, {"version", beforeVersion}};
+        for (auto it = extra.constBegin(); it != extra.constEnd(); ++it) body.insert(it.key(), it.value());
+        request("POST", taskPath(src) + QStringLiteral("/drop"), body);
+        QCOMPARE(m_status, expectedStatus);
+        QCOMPARE(m_store->entityRevisions(), beforeRevisions);
+        QCOMPARE(m_store->dropVersion(), beforeVersion);
+    };
+    rejectDrop(trashP, {}, 409);                                       // 回收源
+    rejectDrop(t1, {{"targetId", trashP}}, 409);                        // 回收目标
+    rejectDrop(doneP, {}, 409);                                        // 已完成非活动源
+    rejectDrop(t1, {{"targetId", doneP}}, 409);                         // 已完成目标
+    rejectDrop(childP, {}, 409);                                       // 非根置顶源
+    rejectDrop(t1, {{"targetId", childP}}, 409);                        // 非根置顶目标
+    rejectDrop(archP, {}, 409);                                        // 归档清单源
+    rejectDrop(t1, {{"targetId", archP}}, 409);                         // 归档清单目标
+    rejectDrop(t1, {{"placement", "inside"}}, 400);
+    rejectDrop(t1, {{"placement", "section"}, {"listId", list1}}, 400);
 }
 
 void WebTaskApiTests::organizationCommands()
@@ -2158,7 +2816,7 @@ void WebTaskApiTests::attachmentUploadAndSnapshot()
     QCOMPARE(stored.first().sha256, AttachmentStore::sha256(xlsxBytes));
     QCOMPARE(stored.first().entityId, id);
     const QString managedPath = m_store->attachmentFilePath(stored.first());
-    QVERIFY(managedPath.endsWith(QStringLiteral("_xlsx")));
+    QVERIFY(managedPath.endsWith(QStringLiteral(".xlsx")));
     QVERIFY(QFile::exists(managedPath));
     QFile managed(managedPath);
     QVERIFY(managed.open(QIODevice::ReadOnly));
@@ -2184,7 +2842,7 @@ void WebTaskApiTests::attachmentUploadAndSnapshot()
              QStringLiteral("application/vnd.ms-excel.sheet.macroenabled.12"));
     QCOMPARE(secondAttachment.value("sortOrder").toInt(), 1);
     QVERIFY(QFile::exists(QDir(m_dir->filePath(QStringLiteral("attachments")))
-        .filePath(secondAttachment.value("id").toString() + QStringLiteral("_xlsm"))));
+        .filePath(secondAttachment.value("id").toString() + QStringLiteral(".xlsm"))));
     QCOMPARE(snapshotTask(id), secondTask);
 
     const QString thirdRevision = secondTask.value("revision").toString();
@@ -2195,7 +2853,7 @@ void WebTaskApiTests::attachmentUploadAndSnapshot()
     const QJsonObject zipAttachment = zipTask.value("attachments").toArray().at(2).toObject();
     QCOMPARE(zipAttachment.value("mime").toString(), QStringLiteral("application/zip"));
     QVERIFY(QFile::exists(QDir(m_dir->filePath(QStringLiteral("attachments")))
-        .filePath(zipAttachment.value("id").toString() + QStringLiteral("_zip"))));
+        .filePath(zipAttachment.value("id").toString() + QStringLiteral(".zip"))));
     QCOMPARE(snapshotTask(id), zipTask);
 
     const QString fourthRevision = zipTask.value("revision").toString();
@@ -2339,7 +2997,7 @@ void WebTaskApiTests::attachmentUploadValidation()
     QCOMPARE(maxAttachment.value("size").toInt(), static_cast<int>(attachmentcodec::kMaximumAttachmentBytes));
     QCOMPARE(maxAttachment.value("mime").toString(), QStringLiteral("application/octet-stream"));
     QVERIFY(QFile::exists(QDir(m_dir->filePath(QStringLiteral("attachments")))
-        .filePath(maxAttachment.value("id").toString() + QStringLiteral("_bin"))));
+        .filePath(maxAttachment.value("id").toString() + QStringLiteral(".bin"))));
 }
 
 void WebTaskApiTests::attachmentOpenCommand()
@@ -2400,7 +3058,7 @@ void WebTaskApiTests::attachmentOpenCommand()
     QCOMPARE(openedPaths.size(), 1);
     const QString openedPath = openedPaths.first();
     QCOMPARE(openedPath, m_store->attachmentFilePath(m_store->attachments(idA).first()));
-    QVERIFY(openedPath.endsWith(QStringLiteral("_xlsx")));
+    QVERIFY(openedPath.endsWith(QStringLiteral(".xlsx")));
     QVERIFY(QFile::exists(openedPath));
     QFile file(openedPath);
     QVERIFY(file.open(QIODevice::ReadOnly));
@@ -2422,6 +3080,608 @@ void WebTaskApiTests::attachmentOpenCommand()
     QCOMPARE(openedPaths.size(), 1);
     QCOMPARE(snapshotTask(idA).value("attachments").toArray().first().toObject()
                  .value("localState").toString(), QStringLiteral("missing"));
+}
+
+void WebTaskApiTests::avatarDefaultAndLifecycle()
+{
+    QSignalSpy apiSpy(m_api.get(), &WebTaskApi::snapshotChanged);
+    QSignalSpy resetSpy(m_store.get(), &TaskStore::tasksReset);
+    const QString profileDir = m_dir->filePath(QStringLiteral("profile"));
+
+    // 正常缺省：204、无 body、不创建目录、不发刷新信号。
+    const QByteArray initial = avatar("GET");
+    QCOMPARE(m_status, 204);
+    QVERIFY(initial.isEmpty());
+    QVERIFY(m_lastMime.isEmpty());
+    QVERIFY(!QFileInfo::exists(profileDir));
+    QCOMPARE(apiSpy.count(), 0);
+
+    // 非正方形输入（300x140），并写入 tEXt 文本元数据与 pHYs 分辨率。
+    QImage source(300, 140, QImage::Format_ARGB32);
+    source.fill(Qt::blue);
+    for (int y = 0; y < 140; ++y)
+        for (int x = 0; x < 150; ++x)
+            reinterpret_cast<QRgb *>(source.scanLine(y))[x] = 0xFFFF0000u;
+    source.setText(QStringLiteral("Title"), QStringLiteral("PRIVATE_METADATA_MARKER"));
+    source.setText(QStringLiteral("Author"), QStringLiteral("synthetic-author"));
+    source.setDotsPerMeterX(3780);
+    source.setDotsPerMeterY(3780);
+    const QByteArray inputPng = encodeImage(source, "PNG");
+    QVERIFY(inputPng.size() > 100);
+    const QList<QByteArray> inputChunks = pngChunkTypes(inputPng);
+    QVERIFY(inputChunks.contains("tEXt"));
+    QVERIFY(inputChunks.contains("pHYs"));
+
+    const QByteArray putReply = avatar("PUT", "image/png", inputPng);
+    QCOMPARE(m_status, 200);
+    QCOMPARE(m_lastMime, QByteArray("application/json; charset=utf-8"));
+    QVERIFY(QJsonDocument::fromJson(putReply).object().value(QStringLiteral("ok")).toBool());
+    QVERIFY(QFileInfo::exists(avatarFile()));
+    const QByteArray stored = readFileBytes(avatarFile());
+    QVERIFY(!stored.isEmpty());
+
+    // 规范 PNG：256x256、仅关键块（IHDR/IDAT/IEND），EXIF/tEXt/pHYs 等全部清除。
+    const QList<QByteArray> outChunks = pngChunkTypes(stored);
+    QVERIFY(!outChunks.isEmpty());
+    QVERIFY(outChunks.first() == "IHDR" && outChunks.last() == "IEND");
+    QVERIFY(outChunks.contains("IDAT"));
+    for (const QByteArray &type : outChunks)
+        QVERIFY2((static_cast<quint8>(type.at(0)) & 0x20u) == 0u, type.constData());
+    QVERIFY(!outChunks.contains("tEXt") && !outChunks.contains("iTXt") && !outChunks.contains("zTXt"));
+    QVERIFY(!outChunks.contains("eXIf") && !outChunks.contains("pHYs") && !outChunks.contains("tIME"));
+    QVERIFY(!stored.contains("PRIVATE_METADATA_MARKER"));
+    QVERIFY(!stored.contains("synthetic-author"));
+
+    QBuffer decodeBuffer;
+    decodeBuffer.setData(stored);
+    QVERIFY(decodeBuffer.open(QIODevice::ReadOnly));
+    QImageReader reader(&decodeBuffer);
+    QVERIFY(reader.canRead());
+    const QImage decoded = reader.read();
+    QCOMPARE(decoded.size(), QSize(256, 256));
+    QCOMPARE(int(reader.transformation()), int(QImageIOHandler::TransformationNone));
+
+    const QByteArray getReply = avatar("GET");
+    QCOMPARE(m_status, 200);
+    QCOMPARE(m_lastMime, QByteArray("image/png"));
+    QCOMPARE(getReply, stored);
+    QVERIFY(!getReply.contains("PRIVATE_METADATA_MARKER"));
+
+    // 头像持久化在服务数据目录而非数据库：重开 TaskStore / WebTaskApi 后仍在。
+    {
+        m_api.reset();
+        m_store.reset();
+        Database::instance().close();
+        QString error;
+        QVERIFY2(Database::instance().openAt(m_dir->filePath(QStringLiteral("test.db")), &error),
+                 qPrintable(error));
+        m_store.reset(new TaskStore(Database::instance().connection()));
+        QVERIFY2(m_store->load(&error), qPrintable(error));
+        m_api.reset(new WebTaskApi(m_store.get()));
+    }
+    QCOMPARE(avatar("GET"), stored);
+    QCOMPARE(m_status, 200);
+    QVERIFY(m_store->entities().isEmpty()); // 头像不写入任何任务实体
+
+    // DELETE 幂等恢复默认。
+    QCOMPARE(QJsonDocument::fromJson(avatar("DELETE")).object().value(QStringLiteral("ok")).toBool(), true);
+    QCOMPARE(m_status, 200);
+    QVERIFY(!QFileInfo::exists(avatarFile()));
+    QVERIFY(avatar("GET").isEmpty());
+    QCOMPARE(m_status, 204);
+    const QByteArray delAgain = avatar("DELETE");
+    QCOMPARE(m_status, 200);
+    QVERIFY(QJsonDocument::fromJson(delAgain).object().value(QStringLiteral("ok")).toBool());
+    QVERIFY(!QFileInfo::exists(avatarFile()));
+    QCOMPARE(resetSpy.count(), 0);
+}
+
+void WebTaskApiTests::avatarFormatPolicyAndMimeSniffing()
+{
+    QImage base(64, 64, QImage::Format_RGB32);
+    base.fill(Qt::darkCyan);
+    const QByteArray basePng = encodeImage(base, "PNG");
+    QVERIFY(!basePng.isEmpty());
+    avatar("PUT", "image/png", basePng);
+    QCOMPARE(m_status, 200);
+    const QByteArray before = readFileBytes(avatarFile());
+
+    // 非许可 Content-Type 一律 415，原头像不变。
+    for (const QByteArray &badMime : {QByteArray("image/gif"), QByteArray("image/svg+xml"),
+                                      QByteArray("image/bmp"), QByteArray("image/tiff"),
+                                      QByteArray("image/avif"), QByteArray("application/octet-stream"),
+                                      QByteArray("application/json"), QByteArray("image/png; charset=utf-8")}) {
+        avatar("PUT", badMime, basePng);
+        QVERIFY2(m_status == 415, badMime.constData());
+        QVERIFY(!m_lastMime.startsWith("image/"));
+        QCOMPARE(readFileBytes(avatarFile()), before);
+    }
+
+    // 格式与声明 MIME 不一致或非许可魔数：嗅探拒绝 415，原文件字节不变。
+    const QByteArray gifBytes = QByteArray("GIF89a", 6) + QByteArray(32, '\x01');
+    const QByteArray svgBytes = QByteArray("<svg xmlns=\"http://www.w3.org/2000/svg\"><script/></svg>");
+    const QByteArray bmpBytes = QByteArray("BM") + QByteArray(64, '\0');
+    const QByteArray randomBytes = QByteArray("definitely-not-an-image-payload");
+    for (const QByteArray &bogus : {gifBytes, svgBytes, bmpBytes, randomBytes}) {
+        avatar("PUT", "image/png", bogus);
+        QCOMPARE(m_status, 415);
+        QCOMPARE(readFileBytes(avatarFile()), before);
+    }
+
+    // 签名像 PNG 但内容截断不可解码：422，保留原头像。
+    const QByteArray truncated = basePng.left(basePng.size() / 2);
+    avatar("PUT", "image/png", truncated);
+    QVERIFY2(m_status == 422, qPrintable(QString::number(m_status)));
+    QCOMPARE(readFileBytes(avatarFile()), before);
+    QCOMPARE(avatar("GET"), before);
+    QCOMPARE(m_status, 200);
+
+    // JPEG：按 Qt 实际解码支持决定（有 qjpeg 则支持并规范化为 PNG；无则 415）。
+    QImage jpegSource(180, 90, QImage::Format_RGB32);
+    jpegSource.fill(Qt::darkGreen);
+    const QByteArray jpeg = encodeImage(jpegSource, "JPEG", 90);
+    if (runtimeReaderHas("jpeg") && !jpeg.isEmpty()) {
+        avatar("PUT", "image/jpeg", jpeg);
+        QCOMPARE(m_status, 200);
+        const QByteArray jpegPng = avatar("GET");
+        QCOMPARE(m_status, 200);
+        QCOMPARE(m_lastMime, QByteArray("image/png"));
+        QVERIFY(jpegPng.startsWith(QByteArray("\x89PNG\r\n\x1a\n", 8)));
+        QVERIFY(pngChunkTypes(jpegPng).size() >= 3);
+    } else {
+        avatar("PUT", "image/jpeg", jpeg.isEmpty() ? QByteArray("\xff\xd8\xff\xd9", 4) : jpeg);
+        QCOMPARE(m_status, 415);
+    }
+
+    // WebP：仅当 Qt 运行时具备 webp 解码插件时接受，否则 415。
+    const QByteArray fakeWebpHeader = QByteArray("RIFF\x24\x00\x00\x00WEBPVP8 ", 16);
+    avatar("PUT", "image/webp", fakeWebpHeader);
+    if (runtimeReaderHas("webp") && !encodeImage(jpegSource, "WEBP").isEmpty()) {
+        const QByteArray webp = encodeImage(jpegSource, "WEBP");
+        avatar("PUT", "image/webp", webp);
+        QCOMPARE(m_status, 200);
+    } else {
+        // 即便传入伪造 WebP 头也绝不写入，运行时无解码器直接 415。
+        avatar("PUT", "image/webp", fakeWebpHeader);
+        QCOMPARE(m_status, 415);
+        QVERIFY(!readFileBytes(avatarFile()).isEmpty());
+    }
+}
+
+void WebTaskApiTests::avatarPixelAndByteLimits()
+{
+    QImage base(64, 64, QImage::Format_RGB32);
+    base.fill(Qt::magenta);
+    const QByteArray basePng = encodeImage(base, "PNG");
+    avatar("PUT", "image/png", basePng);
+    QCOMPARE(m_status, 200);
+    const QByteArray before = readFileBytes(avatarFile());
+
+    // 原始字节上限：kMaxSourceBytes + 1 -> 413；恰好 kMaxSourceBytes（带尾部填充）可成功。
+    const QByteArray tooBig(profileavatar::kMaxSourceBytes + 1, 'x');
+    avatar("PUT", "image/png", tooBig);
+    QCOMPARE(m_status, 413);
+    QCOMPARE(readFileBytes(avatarFile()), before);
+
+    QByteArray padded = basePng;
+    padded.append(profileavatar::kMaxSourceBytes - basePng.size(), '\0');
+    QCOMPARE(padded.size(), profileavatar::kMaxSourceBytes);
+    avatar("PUT", "image/png", padded);
+    QCOMPARE(m_status, 200);
+
+    avatar("PUT", "image/png", QByteArray());
+    QCOMPARE(m_status, 400);
+    QCOMPARE(readFileBytes(avatarFile()), before);
+
+    // 伪造超大 IHDR 尺寸（CRC 已修正）：解码前像素/单边限制 422，绝不尝试分配位图。
+    for (const QSize &declared : {QSize(8193, 16), QSize(16, 8193), QSize(8000, 5000), QSize(0, 100)}) {
+        const QByteArray bomb = pngWithDeclaredSize(quint32(declared.width()), quint32(declared.height()));
+        QVERIFY(!bomb.isEmpty());
+        const QByteArray errBody = avatar("PUT", "image/png", bomb);
+        QCOMPARE(m_status, 422);
+        const QString error = QJsonDocument::fromJson(errBody).object()
+            .value(QStringLiteral("error")).toString();
+        QVERIFY2(error.contains(QStringLiteral("尺寸")), qPrintable(error));
+        QCOMPARE(readFileBytes(avatarFile()), before);
+    }
+    // 尺寸在许可范围内但像素数据损坏 -> 422 解码失败（不是尺寸限制文案），原图仍保留。
+    QByteArray corruptPng = basePng;
+    const int idatData = basePng.indexOf("IDAT") + 4;
+    QVERIFY(idatData > 40 && idatData + 1 < corruptPng.size());
+    corruptPng[idatData] = char(corruptPng.at(idatData) ^ 0xFF); // IHDR 完整，破坏 zlib CMF/FLG
+    corruptPng[idatData + 1] = char(corruptPng.at(idatData + 1) ^ 0xFF);
+    const QByteArray decodeErrBody = avatar("PUT", "image/png", corruptPng);
+    QCOMPARE(m_status, 422);
+    const QString decodeError = QJsonDocument::fromJson(decodeErrBody).object()
+        .value(QStringLiteral("error")).toString();
+    QVERIFY(!decodeError.isEmpty() && !decodeError.contains(QStringLiteral("超出限制")));
+    QCOMPARE(readFileBytes(avatarFile()), before);
+}
+
+void WebTaskApiTests::avatarExifOrientationBakedAndStripped()
+{
+    if (!runtimeReaderHas("jpeg")) QSKIP("Current Qt runtime has no JPEG decoder plugin.");
+    const auto closeTo = [](QRgb actual, QRgb expected) {
+        return qAbs(int(qRed(actual)) - int(qRed(expected))) < 60
+            && qAbs(int(qGreen(actual)) - int(qGreen(expected))) < 60
+            && qAbs(int(qBlue(actual)) - int(qBlue(expected))) < 60;
+    };
+
+    // orientation 3：旋转 180° -> TL=黄(源BR), TR=蓝(源BL), BL=绿(源TR), BR=红(源TL)。
+    const QByteArray jpeg3 = jpegWithOrientation(3, 200, 100);
+    QVERIFY(!jpeg3.isEmpty());
+    avatar("PUT", "image/jpeg", jpeg3);
+    QCOMPARE(m_status, 200);
+    const QByteArray png3 = avatar("GET");
+    QCOMPARE(m_status, 200);
+    const QList<QByteArray> chunks3 = pngChunkTypes(png3);
+    QVERIFY(!chunks3.contains("eXIf"));
+    for (const QByteArray &type : chunks3) QVERIFY((static_cast<quint8>(type.at(0)) & 0x20u) == 0u);
+    QImage img3;
+    QVERIFY(img3.loadFromData(png3, "PNG"));
+    QCOMPARE(img3.size(), QSize(256, 256));
+    QVERIFY(closeTo(img3.pixel(32, 32), 0xFFFFFF00u));   // TL yellow
+    QVERIFY(closeTo(img3.pixel(224, 32), 0xFF0000FFu));  // TR blue
+    QVERIFY(closeTo(img3.pixel(32, 224), 0xFF00FF00u));  // BL green
+    QVERIFY(closeTo(img3.pixel(224, 224), 0xFFFF0000u)); // BR red
+
+    // orientation 6：顺时针 90° -> TL=蓝(源BL), TR=红(源TL), BL=黄(源BR), BR=绿(源TR)。
+    const QByteArray jpeg6 = jpegWithOrientation(6, 200, 100);
+    QVERIFY(!jpeg6.isEmpty());
+    avatar("PUT", "image/jpeg", jpeg6);
+    QCOMPARE(m_status, 200);
+    const QByteArray png6 = avatar("GET");
+    QCOMPARE(m_status, 200);
+    QBuffer buf;
+    buf.setData(png6);
+    QVERIFY(buf.open(QIODevice::ReadOnly));
+    QImageReader reader(&buf);
+    QVERIFY(reader.canRead());
+    const QImage img6 = reader.read();
+    QCOMPARE(img6.size(), QSize(256, 256));
+    QCOMPARE(int(reader.transformation()), int(QImageIOHandler::TransformationNone));
+    QVERIFY(!pngChunkTypes(png6).contains("eXIf"));
+    QVERIFY(closeTo(img6.pixel(32, 32), 0xFF0000FFu));   // TL blue
+    QVERIFY(closeTo(img6.pixel(224, 32), 0xFFFF0000u));  // TR red
+    QVERIFY(closeTo(img6.pixel(32, 224), 0xFFFFFF00u));  // BL yellow
+    QVERIFY(closeTo(img6.pixel(224, 224), 0xFF00FF00u)); // BR green
+}
+
+void WebTaskApiTests::avatarSymlinkAndPathEscapeGuards()
+{
+    QTemporaryDir victimDir;
+    QVERIFY(victimDir.isValid());
+    const QByteArray secret("VICTIM_SECRET_BYTES_MUST_NEVER_BE_READ_OR_WRITTEN");
+    const QString victimAvatar = victimDir.filePath(QStringLiteral("avatar.png"));
+    QVERIFY(writeFileBytes(victimAvatar, secret));
+
+    QImage base(48, 48, QImage::Format_RGB32);
+    base.fill(Qt::yellow);
+    const QByteArray png = encodeImage(base, "PNG");
+    avatar("PUT", "image/png", png);
+    QCOMPARE(m_status, 200);
+    const QString profileDir = m_dir->filePath(QStringLiteral("profile"));
+    const QString linkPath = avatarFile();
+    QVERIFY(QFile::remove(linkPath));
+
+    // A. avatar.png 为指向外部文件的符号链接（Windows 无 SeCreateSymbolicLinkPrivilege 时跳过 A/D，继续 B/C）。
+    const bool fileLinkMade = makeSymlink(victimAvatar, linkPath, false);
+    if (fileLinkMade) {
+        avatar("PUT", "image/png", png);
+        QCOMPARE(m_status, 409);
+        QCOMPARE(readFileBytes(victimAvatar), secret);
+        const QByteArray leaked = avatar("GET");
+        QCOMPARE(m_status, 404);
+        QVERIFY(!leaked.contains(secret));
+        QVERIFY(m_lastMime.startsWith("application/json"));
+
+        // DELETE 对符号链接只解除链接项，绝不删除目标文件。
+        avatar("DELETE");
+        QCOMPARE(m_status, 200);
+        QVERIFY(!QFileInfo(linkPath).isSymLink());
+        QVERIFY(!QFileInfo(linkPath).exists());
+        QCOMPARE(readFileBytes(victimAvatar), secret);
+        QVERIFY(QDir().mkpath(profileDir));
+    } else {
+        qInfo("File symlink privilege unavailable; directory junction/link escape cases still run.");
+        QVERIFY(QDir().mkpath(profileDir));
+    }
+
+    // B. profile 目录本身是重定向到外部目录的链接/联接（符号链接或 junction）。
+    QVERIFY(QDir(profileDir).exists() && QDir(profileDir).entryList(QDir::AllEntries
+        | QDir::Hidden | QDir::NoDotAndDotDot).isEmpty());
+    QVERIFY(QDir().rmdir(profileDir));
+    QVERIFY(makeDirectoryLink(victimDir.path(), profileDir));
+    avatar("PUT", "image/png", png);
+    QCOMPARE(m_status, 409);
+    QCOMPARE(readFileBytes(victimAvatar), secret);
+    const QByteArray dirLeak = avatar("GET");
+    QCOMPARE(m_status, 404);
+    QVERIFY(!dirLeak.contains(secret));
+    avatar("DELETE");
+    QCOMPARE(m_status, 409);
+    QCOMPARE(readFileBytes(victimAvatar), secret);
+    QVERIFY(unlinkSymlink(profileDir, true));
+    QVERIFY(!QFileInfo(victimAvatar).isSymLink());
+    QCOMPARE(readFileBytes(victimAvatar), secret);
+    QVERIFY(QDir().mkpath(profileDir));
+
+    // C. 目标路径被目录占用：拒绝写与非递归删除。
+    const QString occupiedDir = linkPath;
+    QVERIFY(QDir().mkdir(occupiedDir));
+    avatar("PUT", "image/png", png);
+    QCOMPARE(m_status, 409);
+    const QByteArray occGet = avatar("GET");
+    QCOMPARE(m_status, 404);
+    QVERIFY(!occGet.startsWith(QByteArray("\x89PNG", 4)));
+    avatar("DELETE");
+    QCOMPARE(m_status, 409);
+    QVERIFY(QFileInfo(occupiedDir).isDir());
+    QVERIFY(QDir().rmdir(occupiedDir));
+
+    // D. 悬空符号链接（若支持文件符号链接）：PUT 不能顺着链接在外部创建目标文件。
+    if (fileLinkMade) {
+        const QString danglingTarget = victimDir.filePath(QStringLiteral("dangling-created.png"));
+        QVERIFY(!QFileInfo::exists(danglingTarget));
+        QVERIFY(makeSymlink(danglingTarget, linkPath, false));
+        avatar("PUT", "image/png", png);
+        QCOMPARE(m_status, 409);
+        QVERIFY(!QFileInfo::exists(danglingTarget));
+        const QByteArray dangGet = avatar("GET");
+        QCOMPARE(m_status, 404);
+        QVERIFY(!dangGet.startsWith(QByteArray("\x89PNG", 4)));
+        QVERIFY(unlinkSymlink(linkPath, false));
+    }
+
+    // F. avatar.png 本身是目录联接/目录链接：读 404、写 409、DELETE 只删链接项不碰目标目录内容。
+    QVERIFY(makeDirectoryLink(victimDir.path(), linkPath));
+    const QByteArray fLeaked = avatar("GET");
+    QCOMPARE(m_status, 404);
+    QVERIFY(!fLeaked.contains(secret));
+    avatar("PUT", "image/png", png);
+    QCOMPARE(m_status, 409);
+    QCOMPARE(readFileBytes(victimAvatar), secret);
+    avatar("DELETE");
+    QCOMPARE(m_status, 200);
+    QVERIFY(!QFileInfo(linkPath).exists()); // 联接项本身已移除
+    QVERIFY(QDir(victimDir.path()).exists());
+    QCOMPARE(readFileBytes(victimAvatar), secret);
+
+    // E. 硬链接（全平台无需特权可建）：QSaveFile 原子替换目录项，绝不就地改写硬链接目标。
+    const QString hardTarget = victimDir.filePath(QStringLiteral("hard-target.png"));
+    QVERIFY(writeFileBytes(hardTarget, secret));
+    bool hardMade = false;
+#ifdef Q_OS_WIN
+    hardMade = CreateHardLinkW(reinterpret_cast<LPCWSTR>(linkPath.utf16()),
+                               reinterpret_cast<LPCWSTR>(hardTarget.utf16()), nullptr) != 0;
+#else
+    hardMade = ::link(QFile::encodeName(hardTarget).constData(),
+                      QFile::encodeName(linkPath).constData()) == 0;
+#endif
+    QVERIFY(hardMade);
+    avatar("PUT", "image/png", png);
+    QCOMPARE(readFileBytes(hardTarget), secret); // 目标 inode 内容绝不被改写
+    QVERIFY(m_status == 200 || m_status == 409 || m_status == 500);
+    if (m_status == 200) QVERIFY(readFileBytes(linkPath) != secret);
+    QVERIFY(QFile::remove(linkPath)); // 普通目录项解除链接，不删目标
+    QCOMPARE(readFileBytes(hardTarget), secret);
+}
+
+void WebTaskApiTests::avatarFailurePreservesExistingAndNoTempLeaks()
+{
+    QImage first(100, 80, QImage::Format_RGB32);
+    first.fill(Qt::darkBlue);
+    QImage second(80, 100, QImage::Format_RGB32);
+    second.fill(Qt::darkYellow);
+    avatar("PUT", "image/png", encodeImage(first, "PNG"));
+    QCOMPARE(m_status, 200);
+    const QByteArray before = readFileBytes(avatarFile());
+
+    struct BadCase { QByteArray mime; QByteArray body; int status; };
+    const QList<BadCase> bad = {
+        {"image/jpeg", encodeImage(second, "PNG"), 415},
+        {"image/png", QByteArray("GIF89a-not-png"), 415},
+        {"image/gif", QByteArray("GIF89a-not-png"), 415},
+        {"image/png", encodeImage(second, "PNG").left(50), 422},
+        {"image/png", pngWithDeclaredSize(9000, 100), 422},
+        {"image/png", QByteArray(profileavatar::kMaxSourceBytes + 1, 'z'), 413},
+        {"application/octet-stream", encodeImage(second, "PNG"), 415},
+    };
+    for (const BadCase &c : bad) {
+        avatar("PUT", c.mime, c.body);
+        QCOMPARE(m_status, c.status);
+        QCOMPARE(readFileBytes(avatarFile()), before);
+        QCOMPARE(avatar("GET"), before);
+        QCOMPARE(m_status, 200);
+    }
+    avatar("POST", "image/png", encodeImage(second, "PNG"));
+    QCOMPARE(m_status, 405);
+    QCOMPARE(readFileBytes(avatarFile()), before);
+
+    // profile 目录没有任何 QSaveFile 临时残留文件。
+    const QString profileDir = m_dir->filePath(QStringLiteral("profile"));
+    const QStringList entries = QDir(profileDir).entryList(QDir::AllEntries | QDir::Hidden | QDir::NoDotAndDotDot);
+    QCOMPARE(entries, QStringList{QStringLiteral("avatar.png")});
+
+    // 只读目录触发 QSaveFile 打开/提交失败（Unix 权限模型有效时），原有字节不变。
+    QVERIFY(QFile::setPermissions(profileDir, QFileDevice::ReadOwner | QFileDevice::ExeOwner));
+    if (!QFileInfo(profileDir).isWritable()) {
+        avatar("PUT", "image/png", encodeImage(second, "PNG"));
+        QCOMPARE(m_status, 500);
+        QCOMPARE(readFileBytes(avatarFile()), before);
+        QVERIFY(QDir(profileDir).entryList(QDir::AllEntries | QDir::Hidden | QDir::NoDotAndDotDot)
+                == QStringList{QStringLiteral("avatar.png")});
+    }
+    QVERIFY(QFile::setPermissions(profileDir, QFileDevice::ReadOwner | QFileDevice::WriteOwner
+                                 | QFileDevice::ExeOwner));
+    QCOMPARE(readFileBytes(avatarFile()), before);
+}
+
+void WebTaskApiTests::avatarLoopbackWiringBypassesFlushAndHonorsWriteGate()
+{
+    QTemporaryDir webDir;
+    QVERIFY(webDir.isValid());
+    QVERIFY(writeFileBytes(webDir.filePath(QStringLiteral("index.html")), QByteArray("<p>ok</p>")));
+
+    LocalWebServer server;
+    QString error;
+    QVERIFY2(server.start(webDir.path(), &error), qPrintable(error));
+    const QUrl launch = server.launchUrl();
+    const QByteArray host = launch.authority().toLatin1();
+    const QByteArray token = QUrlQuery(launch.fragment()).queryItemValue("token").toLatin1();
+    const QByteArray auth = "Authorization: Bearer " + token + "\r\n";
+    const QByteArray origin = "Origin: http://" + host + "\r\n";
+
+    int jsonCalls = 0, flushLikeCalls = 0, uploadCalls = 0;
+    bool updateBusy = false;
+    // 与 KylinListApp 相同的包装：JSON 非 GET 与上传均触发原生便签 flushAll 代理。
+    server.setHandler([&](const QByteArray &method, const QString &path, const QJsonObject &body, int *status) {
+        ++jsonCalls;
+        if (path == QLatin1String("/api/v1/update/handshake/ack")) {
+            *status = 200;
+            return QJsonObject{{QStringLiteral("ok"), true}};
+        }
+        if (path == QLatin1String("/api/v1/profile/brand")) {
+            if (method != "GET") {
+                *status = 405;
+                return QJsonObject{{QStringLiteral("error"), QStringLiteral("仅支持 GET。")}};
+            }
+            *status = 200;
+            return QJsonObject{{QStringLiteral("name"), QStringLiteral("synthetic-brand")}};
+        }
+        if (updateBusy || method != "GET") ++flushLikeCalls;
+        if (updateBusy) {
+            *status = 409;
+            return QJsonObject{{QStringLiteral("error"), QStringLiteral("busy")}};
+        }
+        return m_api->handle(method, path, body, status);
+    });
+    server.setUploadHandler([&](const QString &, const QByteArray &, const QByteArray &,
+                                const QByteArray &, int *status) {
+        ++uploadCalls;
+        ++flushLikeCalls;
+        *status = 200;
+        return QJsonObject{{QStringLiteral("ok"), true}};
+    });
+
+    const auto exchange = [&](const QByteArray &verb, const QByteArray &target,
+                              const QByteArray &headers, const QByteArray &body) {
+        const QByteArray frame = verb + " " + target + " HTTP/1.1\r\nHost: " + host + "\r\n"
+            + headers + "Content-Length: " + QByteArray::number(body.size()) + "\r\n\r\n" + body;
+        QTcpSocket socket;
+        socket.setProxy(QNetworkProxy::NoProxy);
+        QEventLoop loop;
+        QByteArray response;
+        connect(&socket, &QTcpSocket::readyRead, &loop, [&]() { response += socket.readAll(); });
+        connect(&socket, &QTcpSocket::disconnected, &loop, [&]() {
+            response += socket.readAll();
+            loop.quit();
+        });
+        QTimer::singleShot(8000, &loop, &QEventLoop::quit);
+        connect(&socket, &QTcpSocket::connected, &loop, [&]() { socket.write(frame); });
+        socket.connectToHost(QHostAddress::LocalHost, quint16(launch.port()));
+        loop.exec();
+        return response;
+    };
+    const auto statusOf = [](const QByteArray &r) { return r.mid(9, 3).toInt(); };
+    const QByteArray apiPath = profileavatar::apiPath().toLatin1();
+
+    // 外层作用域结束析构 wired 后，server 仍在监听但头像 handler 已干净摘除。
+    {
+        WebTaskApi wired(m_store.get(), &server); // 与 KylinListApp 相同的 parent 挂接方式
+        QSignalSpy snapshotSpy(&wired, &WebTaskApi::snapshotChanged);
+        QSignalSpy taskResetSpy(m_store.get(), &TaskStore::tasksReset);
+
+        const QByteArray page = exchange("GET", "/", {}, QByteArray());
+        QCOMPARE(statusOf(page), 200);
+        QVERIFY(page.contains("img-src 'self' blob:;"));
+        QVERIFY(!page.contains("data:"));
+
+        const QByteArray def = exchange("GET", apiPath, auth, QByteArray());
+        QCOMPARE(statusOf(def), 204);
+        QVERIFY(!def.left(def.indexOf("\r\n\r\n")).contains("Content-Length"));
+        QCOMPARE(jsonCalls, 0);
+        QCOMPARE(flushLikeCalls, 0);
+
+        QImage src(120, 60, QImage::Format_RGB32);
+        src.fill(Qt::darkCyan);
+        const QByteArray png = encodeImage(src, "PNG");
+        const QByteArray putHeaders = auth + origin + "Content-Type: image/png\r\n";
+        const QByteArray putResp = exchange("PUT", apiPath, putHeaders, png);
+        QCOMPARE(statusOf(putResp), 200);
+        QVERIFY(QJsonDocument::fromJson(putResp.mid(putResp.indexOf("\r\n\r\n") + 4)).object()
+                .value(QStringLiteral("ok")).toBool());
+
+        const QByteArray getResp = exchange("GET", apiPath, auth, QByteArray());
+        QCOMPARE(statusOf(getResp), 200);
+        QVERIFY(getResp.contains("Content-Type: image/png\r\n"));
+        const QByteArray pngBody = getResp.mid(getResp.indexOf("\r\n\r\n") + 4);
+        QImage img;
+        QVERIFY(img.loadFromData(pngBody, "PNG"));
+        QCOMPARE(img.size(), QSize(256, 256));
+
+        // 未经鉴权的请求 401，不经 handler；静态路径不泄露头像。
+        const QByteArray noAuthPut = exchange("PUT", apiPath, origin + "Content-Type: image/png\r\n", png);
+        QCOMPARE(statusOf(noAuthPut), 401);
+        QCOMPARE(statusOf(exchange("GET", "/profile/avatar.png", auth, QByteArray())), 404);
+
+        // 真实读写全程零便签 flush、零 JSON/上传 lambda 调用、零任务快照变更。
+        QCOMPARE(jsonCalls, 0);
+        QCOMPARE(flushLikeCalls, 0);
+        QCOMPARE(uploadCalls, 0);
+        QCOMPARE(snapshotSpy.count(), 0);
+        QCOMPARE(taskResetSpy.count(), 0);
+
+        // m_updateBusy 包装（KylinListApp 的 lambda）本身不影响头像专用路由：
+        // 未挂 gate 时即使 updateBusy=true，头像写与读仍成功，且 jsonCalls/flush 为 0。
+        updateBusy = true;
+        QCOMPARE(statusOf(exchange("PUT", apiPath, putHeaders, png)), 200);
+        QCOMPARE(statusOf(exchange("GET", apiPath, auth, QByteArray())), 200);
+        QCOMPARE(jsonCalls, 0);
+        QCOMPARE(flushLikeCalls, 0);
+        updateBusy = false;
+
+        // 与 /api/v1/profile/brand（品牌 JSON 接口）共存：互不抢路由、均不触发头像/便签写入。
+        const QByteArray brandGet = exchange("GET", "/api/v1/profile/brand", auth, QByteArray());
+        QCOMPARE(statusOf(brandGet), 200);
+        QVERIFY(brandGet.contains("synthetic-brand"));
+        QCOMPARE(jsonCalls, 1);
+        QCOMPARE(flushLikeCalls, 0);
+        QCOMPARE(statusOf(exchange("POST", "/api/v1/profile/brand",
+            auth + origin + "Content-Type: application/json\r\n", "{}")), 405);
+
+        // 与更新冻结 gate 组合：updater 冻结时头像写被拒绝、GET 与真实握手路径放行。
+        const int baseJsonCalls = jsonCalls;
+        const QByteArray storedBeforeFreeze = readFileBytes(avatarFile());
+        bool frozen = true;
+        server.setWriteGate([&](const QByteArray &m, const QString &p) {
+            if (!frozen) return true;
+            if (m == "GET") return true;
+            if (p == QLatin1String("/api/v1/update/handshake/ack")
+                || p == QLatin1String("/api/v1/update/handshake/poll")) return true;
+            return false;
+        });
+        QCOMPARE(statusOf(exchange("GET", apiPath, auth, QByteArray())), 200);
+        QCOMPARE(statusOf(exchange("PUT", apiPath, putHeaders, png)), 409);
+        QCOMPARE(statusOf(exchange("DELETE", apiPath, auth + origin, QByteArray())), 409);
+        QCOMPARE(readFileBytes(avatarFile()), storedBeforeFreeze);
+        const QByteArray handshake = exchange("POST", "/api/v1/update/handshake/ack",
+            auth + origin + "Content-Type: application/json\r\n", "{}");
+        QCOMPARE(statusOf(handshake), 200); // 保存握手 endpoints 不被拒绝
+        QCOMPARE(jsonCalls, baseJsonCalls + 1);
+        QCOMPARE(statusOf(exchange("GET", "/api/v1/tasks", auth, QByteArray())), 200);
+        QCOMPARE(jsonCalls, baseJsonCalls + 2);
+        QCOMPARE(flushLikeCalls, 0); // 握手与 GET 不触发 flushAll
+
+        // 清 gate 后正常写恢复。
+        server.setWriteGate({});
+        QCOMPARE(statusOf(exchange("DELETE", apiPath, auth + origin, QByteArray())), 200);
+        QCOMPARE(jsonCalls, baseJsonCalls + 2); // 仍不经过 JSON handler
+        QCOMPARE(flushLikeCalls, 0);
+        QCOMPARE(statusOf(exchange("GET", apiPath, auth, QByteArray())), 204);
+    }
+    // WebTaskApi 析构后注销 binary handler，不会悬垂调用，也不回落 JSON handler。
+    QCOMPARE(statusOf(exchange("GET", apiPath, auth, QByteArray())), 503);
 }
 
 QTEST_GUILESS_MAIN(WebTaskApiTests)

@@ -73,7 +73,7 @@ test('vite.config.ts enforces chrome78 target, single ESM, no inline assets and 
 test('strict CSP in gate mirrors LocalWebServer.cpp verbatim', () => {
   assert.equal(
     STRICT_CSP,
-    "default-src 'none'; script-src 'self'; style-src 'self'; img-src 'self'; font-src 'self'; connect-src 'self'; frame-ancestors 'none'; base-uri 'none'; form-action 'none'",
+    "default-src 'none'; script-src 'self'; style-src 'self'; img-src 'self' blob:; font-src 'self'; connect-src 'self'; frame-ancestors 'none'; base-uri 'none'; form-action 'none'",
   )
   assert.ok(!STRICT_CSP.includes('unsafe-inline') && !STRICT_CSP.includes('unsafe-eval'))
   assert.ok(!STRICT_CSP.includes('data:'))

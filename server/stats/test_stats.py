@@ -219,6 +219,7 @@ class TestPatterns(unittest.TestCase):
             "/updates/files/10.20.30/linux-amd64-system-qt/pkg.zip": "10.20.30",
             "/updates/files/0.0.0/linux-arm64-system-qt/a.deb": "0.0.0",
             "/updates/files/2.0.0/linux-arm64-bundled-qt/c.deb": "2.0.0",
+            "/updates/files/1.3.0/linux-arm64-user-bundle/kylinlist_1.3.0_arm64_user-bundle.tar.gz": "1.3.0",
         }
         for path, version in cases.items():
             match = DOWNLOAD_PATH_RE.match(path)

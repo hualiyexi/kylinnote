@@ -1,4 +1,5 @@
 .detail {
+  position: relative;
   flex: none;
   width: var(--detail);
   min-width: 326px;
@@ -12,13 +13,23 @@
   padding: 0 16px;
   align-items: center;
 }
-.detail-header { border-bottom: 1px solid var(--line); padding-left: 20px; }
+.detail-header { margin-top: 8px; border-bottom: 1px solid var(--hairline); padding: 0 24px; }
+.detail-footer { border-top: 1px solid var(--hairline); }
+.detail-header .modal-close { margin-left: 8px; }
 .detail-header > * + * { margin-left: 2px; }
 .detail-header .check-button { width: 20px; height: 28px; }
 .detail-header .icon-button { width: 28px; height: 28px; }
 .detail-header .detail-bell { width: 26px; height: 26px; }
+.detail-footer > .menu, .detail-footer > .format-menu { display: flex; align-items: center; }
+.detail-footer > .menu { margin-left: 0; }
 .detail-footer > * + * { margin-left: 4px; }
+.detail-footer > * + .menu { margin-left: 4px; }
 .detail-footer .popup { top: auto; bottom: 36px; width: 164px; max-height: calc(100vh - 56px); overflow-y: auto; border: 1px solid var(--line); }
+.detail-footer .format-menu > button[aria-expanded='true'] { background: var(--hover); }
+.detail-format-layer { position: absolute; z-index: 27; right: 12px; bottom: 53px; width: 478px; max-width: calc(100% - 24px); }
+.detail.expanded-editor:not(.embedded) { position: absolute; top: 0; right: 0; bottom: 0; left: 0; z-index: 12; width: auto; }
+.detail.expanded-editor .detail-scroll > :not(.editor):not(.detail-writing-space):not(.overlay-error) { display: none; }
+.detail.expanded-editor .detail-scroll { padding-left: 32px; padding-right: 32px; }
 .detail-header .popup { width: 244px; }
 .priority-menu .popup { width: 164px; border: 1px solid var(--line); }
 .priority-menu.priority-1 .icon-button { color: var(--accent); }
@@ -29,49 +40,33 @@
 .task-info { margin: 8px; display: grid; grid-template-columns: auto minmax(0, 1fr); grid-gap: 8px; font-size: 13px; }
 .task-info dt { color: var(--muted); }
 .task-info dd { margin: 0; text-align: right; overflow-wrap: break-word; }
-.list-name { max-width: 50%; justify-content: flex-start; padding: 4px 6px; }
-.list-name.menu { padding: 0; }
-.list-name summary { width: auto; max-width: 160px; padding: 4px 6px; }
+.list-name { max-width: 50%; min-width: 0; font-size: 13px; }
+.list-name summary, .detail-footer > span.list-name { display: flex; align-items: center; justify-content: flex-start; height: 32px; padding: 0 6px; line-height: 20px; }
+.list-name summary { width: 100%; max-width: 160px; }
 .popup-trigger-text { margin-left: 8px; }
-.list-name .popup { width: 240px; }
+.detail-footer .list-name .popup { position: fixed; right: auto; width: 240px; max-width: calc(100vw - 16px); }
 .list-name .popup input { width: 100%; height: 32px; margin-bottom: 4px; padding: 0 8px; border: 1px solid var(--line); border-radius: 7px; }
+.list-name .popup button { line-height: 20px; }
 .list-name .popup button > span { flex: 1; }
 .list-folder { max-width: 72px; margin-left: 8px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--muted); }
 .section-assignment { flex: none; max-width: 110px; height: 30px; color: var(--muted); }
 .close-detail, .overlay-error { display: none; }
 .schedule { padding: 4px; border-radius: 6px; white-space: nowrap; }
 .schedule.overdue { color: var(--danger); }
-.detail-scroll { flex: 1; overflow-y: auto; padding: 12px 24px 20px; }
-.parent { margin-bottom: 8px; max-width: 100%; }
-.parent .icon { margin-left: 8px; }
+.detail-scroll { display: flex; flex: 1; flex-direction: column; min-height: 0; overflow-y: auto; padding: 16px 24px 12px; }
+.detail-scroll > * { flex: none; }
+.detail-scroll > .detail-writing-space { flex: 1 0 24px; cursor: text; }
+.parent { align-self: flex-start; margin-bottom: 8px; max-width: 100%; }
+.parent .icon { margin-left: 4px; }
 .editor { min-width: 0; }
-/* The hidden text and textarea occupy one grid cell. The scroll owner is the pane,
-   not each field. No inline style calculations or script-injected CSS needed. */
-.growing { display: grid; grid-template-columns: minmax(0, 1fr); cursor: text; }
-.growing span, .growing textarea {
-  display: block;
-  grid-area: 1 / 1;
-  width: 100%;
-  padding: 0;
-  font: inherit;
-  overflow: hidden;
-  resize: none;
-  white-space: pre-wrap;
-  overflow-wrap: break-word;
-  word-break: break-word;
-}
-.growing span { visibility: hidden; }
-.growing textarea:focus { outline: 0; }
-.title-input { display: block; width: 100%; height: 32px; font-size: 18px; font-weight: 600; line-height: 27px; }
+.title-input { display: block; width: 100%; height: 32px; margin-bottom: 8px; font-size: 18px; font-weight: 600; line-height: 27px; }
 .title-input:focus { outline: 0; }
-.body-input { margin-top: 4px; line-height: 24px; }
 .attachments { margin-top: 16px; padding-top: 10px; border-top: 1px solid var(--hairline); }
 .attachment-heading { display: flex; min-height: 30px; align-items: center; color: var(--muted); font-size: 13px; }
 .attachment-heading > .icon { margin-right: 7px; }
 .attachment-heading > small { margin-left: 6px; }
 .attachment-heading .text-action { font-size: 12px; }
 .attachment-input { display: none; }
-.attachment-empty { margin: 3px 0 8px; color: var(--secondary); font-size: 12px; line-height: 18px; }
 .attachment-list li { display: flex; min-height: 36px; align-items: center; border-bottom: 1px solid var(--hairline); }
 .attachment-open { display: flex; flex: 1; min-width: 0; min-height: 35px; padding: 5px 4px; align-items: center; border-radius: 6px; }
 .attachment-open:hover:not(:disabled) { background: var(--hover); }
@@ -111,7 +106,10 @@
 }
 .draft-alert details { margin: 6px 0; color: var(--text); }
 .draft-alert .preserve { white-space: pre-wrap; }
-.tags span { display: inline-block; color: var(--link); font-size: 13px; margin: 4px 10px 4px 0; }
+.detail-tags { display: flex; flex-wrap: wrap; align-items: center; margin-top: 8px; }
+.detail-tags .tag-chip, .detail-tags .tag-add { margin: 2px 6px 2px 0; }
+.detail-tags .tag-add { width: 22px; height: 22px; border: 1px solid currentColor; border-radius: 50%; color: var(--link); }
+.detail-tags .tag-add:hover:not(:disabled), .detail-tags .tag-add[aria-expanded='true'] { background: var(--tint); color: var(--accent); }
 .children, .reminders { margin-top: 12px; }
 .children li, .reminders li { min-height: 32px; display: flex; align-items: center; }
 .children li { border-bottom: 1px solid var(--hairline); }
@@ -129,8 +127,7 @@
 .reminders .icon-button { margin-left: auto; }
 .detail.embedded { display: flex; flex: 1; width: 100%; min-width: 0; height: 100%; border-left: 0; }
 .detail.embedded .close-detail { display: inline-flex; }
-.detail.embedded .detail-header, .detail.embedded .detail-footer { padding-right: 12px; padding-left: 12px; }
-.detail.embedded .detail-scroll { padding: 16px 20px 20px; }
+.detail.modal-detail .overlay-error { display: block; margin-top: 8px; }
 @media (max-width: 1060px) {
   .detail { display: none; }
   .has-detail .detail {
@@ -166,4 +163,44 @@
 @media (max-width: 560px) {
   .has-detail .detail { width: 100%; min-width: 0; }
   .month-open.has-detail .detail { width: 100%; min-width: 0; }
+}
+
+.board-detail-scrim {
+  position: fixed;
+  top: 0;
+  right: 0;
+  bottom: 0;
+  left: 0;
+  z-index: 19;
+  background: var(--dim);
+}
+.has-detail .detail.board-detail {
+  display: flex;
+  position: fixed;
+  z-index: 20;
+  top: var(--board-detail-top);
+  right: auto;
+  bottom: auto;
+  left: var(--board-detail-left);
+  width: var(--board-detail-width);
+  min-width: 0;
+  height: var(--board-detail-height);
+  border: 1px solid var(--hairline);
+  border-radius: 14px;
+  box-shadow: var(--shadow);
+}
+.board-detail .detail-header { margin-top: 0; padding: 0 16px; }
+.board-detail .detail-scroll { padding: 12px 22px 8px; }
+.board-detail .close-detail { display: inline-flex; }
+.board-detail .overlay-error { display: block; margin-top: 12px; }
+.has-detail .detail.board-detail.expanded-editor {
+  top: 0;
+  left: 0;
+  width: 100%;
+  height: 100%;
+  border-radius: 0;
+}
+@media (max-width: 480px) {
+  .board-detail .detail-header, .board-detail .detail-footer { padding: 0 8px; }
+  .board-detail .detail-scroll { padding-left: 16px; padding-right: 16px; }
 }

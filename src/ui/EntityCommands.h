@@ -33,7 +33,7 @@ enum class EntityCommand {
     // 已完成与多选
     EditCompletionTime, Complete, CopyText, Merge,
     // 视图级
-    ViewList, ViewBoard, ViewTime, HideCompleted, ShowDetail, DisplaySettings,
+    ViewList, ViewBoard, HideCompleted, ShowDetail, DisplaySettings,
     // 侧栏
     RenameList, DeleteList, RenameFolder, DeleteFolder, CreateListInFolder,
     Edit, ShowWhenNonEmpty, Hide, Share, Archive,

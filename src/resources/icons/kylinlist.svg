@@ -1,9 +1,22 @@
 <?xml version="1.0" encoding="UTF-8"?>
+<!-- 麒麟清单品牌母版（本地原创，可自由修改再生成派生资源）：
+     柔和珊瑚红圆角底 + 米白圆角便签（右下小折角、底边一道略深珊瑚色投影）
+     + 两个圆点眼睛与一条短笑弧。无动物、无文字、无外部素材。
+     仅用 presentation 属性，Qt 5.12 QtSvg 与 Chrome 78 通用；
+     16/24/32px 下便签轮廓（米白纸面 + 折角）与笑脸均可辨认。
+     派生资源由 tools/brand/generate_brand_assets.py 统一从本文件生成。 -->
 <svg xmlns="http://www.w3.org/2000/svg" width="64" height="64" viewBox="0 0 64 64">
-  <rect x="8" y="6" width="48" height="48" rx="4" fill="#FEF7B0" stroke="#C9B458" stroke-width="2"/>
-  <g stroke="#8A7A2A" stroke-width="3" stroke-linecap="round">
-    <line x1="18" y1="20" x2="46" y2="20"/>
-    <line x1="18" y1="32" x2="46" y2="32"/>
-    <line x1="18" y1="44" x2="38" y2="44"/>
-  </g>
+  <!-- 珊瑚红圆角底 -->
+  <path d="M 20 2 H 44 A 18 18 0 0 1 62 20 V 44 A 18 18 0 0 1 44 62 H 20 A 18 18 0 0 1 2 44 V 20 A 18 18 0 0 1 20 2 Z" fill="#EF7566"/>
+  <!-- 便签投影：同纸形下移 1.6，只在底边露出一道略深珊瑚色 -->
+  <path d="M 21 14.6 H 43 A 7 7 0 0 1 50 21.6 V 43.6 L 41 52.6 H 21 A 7 7 0 0 1 14 45.6 V 21.6 A 7 7 0 0 1 21 14.6 Z" fill="#D8614F"/>
+  <!-- 米白便签：右下角折起，露出底色 -->
+  <path d="M 21 13 H 43 A 7 7 0 0 1 50 20 V 42 L 41 51 H 21 A 7 7 0 0 1 14 44 V 20 A 7 7 0 0 1 21 13 Z" fill="#FFF6E6"/>
+  <!-- 折角背面（略深的纸色） -->
+  <path d="M 41 42 H 50 L 41 51 Z" fill="#F0D1A4"/>
+  <!-- 眼睛 -->
+  <circle cx="24.5" cy="29.5" r="4" fill="#4A2B27"/>
+  <circle cx="39.5" cy="29.5" r="4" fill="#4A2B27"/>
+  <!-- 短笑弧 -->
+  <path d="M 25.5 36.5 Q 32 44 38.5 36.5" fill="none" stroke="#4A2B27" stroke-width="3.8" stroke-linecap="round"/>
 </svg>

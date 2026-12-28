@@ -69,6 +69,9 @@ public:
     const UpdateManifest &manifest() const { return m_manifest; }
     const UpdateArtifact *targetArtifact() const;
     QString verifiedFilePath() const { return m_verifiedFilePath; }
+    // 本次已下载（或正在下载）安装包的完整 URL，用于核对传输可信来源。
+    QUrl downloadUrl() const { return m_downloadUrl; }
+    QUrl manifestUrl() const { return m_lastManifestUrl; }
     // 最近一次（或进行中）检查的来源：true 表示由自动检查发起。
     bool lastCheckAutomatic() const { return m_checkAutomatic; }
 
@@ -111,6 +114,8 @@ private:
     QFile m_downloadFile;
     QCryptographicHash m_hash{QCryptographicHash::Sha256};
     QString m_verifiedFilePath;
+    QUrl m_downloadUrl;
+    QUrl m_lastManifestUrl;
     qint64 m_downloadedBytes = 0;
     bool m_checkAutomatic = false;
     bool m_firstCheckPending = false;

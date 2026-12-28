@@ -110,8 +110,6 @@ CommandInfo commandInfo(EntityCommand cmd)
         return {"viewList", QStringLiteral("列表"), IconId::List};
     case EntityCommand::ViewBoard:
         return {"viewBoard", QStringLiteral("看板"), IconId::Checklist};
-    case EntityCommand::ViewTime:
-        return {"viewTime", QStringLiteral("时间线"), IconId::Calendar};
     case EntityCommand::HideCompleted:
         return {"hideCompleted", QStringLiteral("隐藏已完成"), IconId::Done};
     case EntityCommand::ShowDetail:
@@ -601,7 +599,6 @@ void EntityCommands::addViewBar(QMenu *menu)
     };
     addButton(EntityCommand::ViewList, QStringLiteral("view-list"));
     addButton(EntityCommand::ViewBoard, QStringLiteral("view-board"));
-    addButton(EntityCommand::ViewTime, QStringLiteral("view-timeline"));
 
     QAction *overflow = new QAction(AppIcons::icon(IconId::More), QStringLiteral("更多视图"), host);
     overflow->setObjectName(QStringLiteral("viewOverflowAction"));
@@ -1160,7 +1157,6 @@ void EntityCommands::execute(EntityCommand cmd, const QString &entityId)
     case EntityCommand::Merge:
     case EntityCommand::ViewList:
     case EntityCommand::ViewBoard:
-    case EntityCommand::ViewTime:
     case EntityCommand::HideCompleted:
     case EntityCommand::ShowDetail:
     case EntityCommand::DisplaySettings:

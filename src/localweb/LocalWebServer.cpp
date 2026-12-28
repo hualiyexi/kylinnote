@@ -23,6 +23,7 @@ constexpr int ConnectionTimeoutMs = 5000;
 constexpr int MaxHeaderBytes = 16 * 1024;
 constexpr int MaxBodyBytes = 1024 * 1024;
 constexpr int MaxUploadBytes = 2 * 1024 * 1024;
+constexpr int MaxAvatarBodyBytes = 4 * 1024 * 1024;
 constexpr int MaxEncodedFileNameBytes = 4096;
 constexpr int MaxRevisionBytes = 32;
 constexpr int MaxAssetBytes = 16 * 1024 * 1024;
@@ -32,6 +33,7 @@ const char *reason(int status)
     switch (status) {
     case 200: return "OK";
     case 201: return "Created";
+    case 204: return "No Content";
     case 400: return "Bad Request";
     case 401: return "Unauthorized";
     case 403: return "Forbidden";
@@ -55,15 +57,29 @@ void reply(QTcpSocket *socket, int status, const QByteArray &mime, const QByteAr
                "X-Content-Type-Options: nosniff\r\nX-Frame-Options: DENY\r\n"
                "Referrer-Policy: no-referrer\r\nCross-Origin-Resource-Policy: same-origin\r\n"
                "Content-Security-Policy: default-src 'none'; script-src 'self'; style-src 'self'; "
-               "img-src 'self'; font-src 'self'; connect-src 'self'; frame-ancestors 'none'; "
+               "img-src 'self' blob:; font-src 'self'; connect-src 'self'; frame-ancestors 'none'; "
                "base-uri 'none'; form-action 'none'\r\n\r\n";
     socket->write(headers);
     socket->write(body);
     socket->disconnectFromHost();
 }
 
+void replyNoContent(QTcpSocket *socket)
+{
+    // RFC 7230 3.3.2：204 不得携带 Content-Length 或消息体；保留全部安全头。
+    QByteArray headers = "HTTP/1.1 204 No Content\r\nConnection: close\r\nCache-Control: no-store\r\n"
+               "X-Content-Type-Options: nosniff\r\nX-Frame-Options: DENY\r\n"
+               "Referrer-Policy: no-referrer\r\nCross-Origin-Resource-Policy: same-origin\r\n"
+               "Content-Security-Policy: default-src 'none'; script-src 'self'; style-src 'self'; "
+               "img-src 'self' blob:; font-src 'self'; connect-src 'self'; frame-ancestors 'none'; "
+               "base-uri 'none'; form-action 'none'\r\n\r\n";
+    socket->write(headers);
+    socket->disconnectFromHost();
+}
+
 void replyJson(QTcpSocket *socket, int status, QJsonObject body = {})
 {
+    if (status == 204) return replyNoContent(socket);
     if (status < 200 || (status >= 300 && status < 400) || status >= 600) status = 500;
     // Only the application can supply public validation/conflict details. Never
     // reflect request bytes, private server errors, or filesystem diagnostics.
@@ -141,6 +157,11 @@ bool isUploadRoute(const QByteArray &method, const QByteArray &path)
     return rest.mid(slash + 1) == "attachments";
 }
 
+bool isAvatarPath(const QByteArray &path)
+{
+    return path == "/api/v1/profile/avatar";
+}
+
 bool validPath(const QByteArray &path)
 {
     // Vite asset names and API identifiers need no URL decoding. In particular
@@ -164,9 +185,11 @@ struct LocalWebServer::Request {
     QByteArray bytes;
     QByteArray encodedFileName;
     QByteArray revision;
+    QByteArray contentType;
     QByteArray authenticatedSession;
     qint64 length = -1;
     bool upload = false;
+    bool avatar = false;
     bool handled = false;
 
     bool isApi() const { return path.startsWith("/api/v1/") && path.size() > 8; }
@@ -189,6 +212,7 @@ struct LocalWebServer::Request {
         path = query < 0 ? target : target.left(query);
         if (!validPath(path)) return 400;
         const bool uploadRoute = isUploadRoute(method, path);
+        const bool avatarRoute = isAvatarPath(path);
 
         QHash<QByteArray, QByteArray> headers;
         for (const auto &line : lines) {
@@ -205,6 +229,7 @@ struct LocalWebServer::Request {
         const bool write = method != "GET";
         if (write && (!isApi() || (method != "POST" && method != "PATCH"
                                    && method != "PUT" && method != "DELETE"))) return 405;
+        if (avatarRoute && method != "GET" && method != "PUT" && method != "DELETE") return 405;
         // Same-origin GETs commonly omit Origin; writes must always supply it.
         if ((write || headers.contains("origin")) && headers.value("origin") != "http://" + host) return 403;
         const auto site = headers.value("sec-fetch-site");
@@ -215,7 +240,7 @@ struct LocalWebServer::Request {
         length = 0;
         const QByteArray size = headers.value("content-length", "0");
         if (size.isEmpty()) return 400;
-        const qint64 limit = uploadRoute ? MaxUploadBytes : MaxBodyBytes;
+        const qint64 limit = uploadRoute ? MaxUploadBytes : (avatarRoute ? MaxAvatarBodyBytes : MaxBodyBytes);
         for (char c : size) {
             if (c < '0' || c > '9') return 400;
             const int digit = c - '0';
@@ -236,6 +261,23 @@ struct LocalWebServer::Request {
             upload = true;
             encodedFileName = name;
             revision = rev;
+            return 200;
+        }
+        if (avatarRoute) {
+            // 头像精确路由：GET/DELETE 无请求体；PUT 仅收许可 MIME 的原始字节（非 JSON）。
+            // 在进入 m_handler / m_uploadHandler 之前独立分派，不触发外层便签 flush。
+            if (method == "GET" || method == "DELETE") {
+                if (length) return 400;
+                avatar = true;
+                return 200;
+            }
+            if (!length) return 400;
+            const auto type = headers.value("content-type").toLower().split(';');
+            if (type.size() != 1) return 415;
+            const QByteArray mimeType = type.first().trimmed();
+            if (mimeType != "image/png" && mimeType != "image/jpeg" && mimeType != "image/webp") return 415;
+            contentType = mimeType;
+            avatar = true;
             return 200;
         }
         if (write && !length && method != "DELETE") return 400;
@@ -351,6 +393,16 @@ void LocalWebServer::setUploadHandler(UploadHandler handler)
     m_uploadHandler = std::move(handler);
 }
 
+void LocalWebServer::setBinaryHandler(BinaryHandler handler)
+{
+    m_binaryHandler = std::move(handler);
+}
+
+void LocalWebServer::setWriteGate(WriteGate gate)
+{
+    m_writeGate = std::move(gate);
+}
+
 void LocalWebServer::acceptConnections()
 {
     while (QTcpSocket *socket = m_listener->nextPendingConnection()) {
@@ -388,6 +440,28 @@ void LocalWebServer::acceptConnections()
 
 void LocalWebServer::dispatch(QTcpSocket *socket, const Request &request)
 {
+    if (request.isApi() && m_writeGate && !m_writeGate(request.method, QString::fromLatin1(request.path)))
+        return replyJson(socket, 409, {{QStringLiteral("error"), QStringLiteral("应用正在准备更新，请稍后重试。")}});
+    if (request.avatar) {
+        if (!m_binaryHandler) return replyJson(socket, 503);
+        QPointer<QTcpSocket> client(socket);
+        QByteArray mime;
+        int status = 200;
+        const QByteArray result = m_binaryHandler(request.method, request.contentType, request.bytes,
+                                                  &mime, &status);
+        if (!client || client->state() != QAbstractSocket::ConnectedState) return;
+        if (status == 204) return replyNoContent(client);
+        if (status == 200 && mime == "image/png") {
+            if (result.isEmpty()) return replyJson(client, 500);
+            return reply(client, 200, "image/png", result);
+        }
+        QJsonObject jsonBody;
+        if (!result.isEmpty()) {
+            const auto doc = QJsonDocument::fromJson(result);
+            if (doc.isObject()) jsonBody = doc.object();
+        }
+        return replyJson(client, status, jsonBody);
+    }
     if (!request.isApi()) return serveAsset(socket, m_webRoot, request.path);
     if (request.upload) {
         if (!m_uploadHandler) return replyJson(socket, 503);

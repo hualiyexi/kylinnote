@@ -20,14 +20,22 @@ ResizeGrip::ResizeGrip(QWidget *parent)
     setAccessibleName(QStringLiteral("调整便签大小"));
 }
 
+void ResizeGrip::setInkColor(const QColor &color)
+{
+    m_ink = color;
+    update();
+}
+
 void ResizeGrip::paintEvent(QPaintEvent *event)
 {
     Q_UNUSED(event);
     QPainter painter(this);
     painter.setRenderHint(QPainter::Antialiasing, false);
 
-    QColor gripColor = ThemeManager::instance().color(ds::ColorToken::TextSecondary);
-    gripColor.setAlpha(110);
+    QColor gripColor = m_ink.isValid()
+        ? m_ink
+        : ThemeManager::instance().color(ds::ColorToken::TextSecondary);
+    gripColor.setAlpha(95);
     QPen pen(gripColor, 1);
     pen.setCapStyle(Qt::RoundCap);
     painter.setPen(pen);

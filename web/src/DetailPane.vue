@@ -1,22 +1,62 @@
 <script setup lang="ts">
-import { computed, nextTick, onUnmounted, ref, watch } from 'vue'
+import { computed, nextTick, onMounted, onUnmounted, ref, watch } from 'vue'
 import { useTasks } from './tasks.ts'
 import type { Attachment, Task } from './api.ts'
-import { localTime, taskDay } from './views.ts'
+import { localTime, manualLess, taskDay } from './views.ts'
 import Popup from './Popup.vue'
 import Icon from './Icon.vue'
 import TaskCheck from './TaskCheck.vue'
 import ScheduleDialog from './ScheduleDialog.vue'
+import MarkdownEditor from './MarkdownEditor.vue'
+import EditorFormatBar from './EditorFormatBar.vue'
+import { addTags, normalizeTags, removeTagAt, tagTone } from './tags.ts'
+import { attachmentIcon } from './attachmentIcons.ts'
+import type { MarkdownCommandName } from './markdown/commands.ts'
 
 const store = useTasks()
-const props = withDefaults(defineProps<{ embedded?: boolean }>(), { embedded: false })
-const emit = defineEmits<{ editTags: [task: Task]; back: [] }>()
-const task = computed(() => store.current || store.draft?.base)
+const props = defineProps<{ embedded?: boolean; modal?: boolean; floating?: boolean; canGoBack?: boolean; backgroundTaskId?: string }>()
+const emit = defineEmits<{ editTags: [task: Task]; back: []; close: []; navigate: [id: string]; openSubtask: [id: string] }>()
+const task = computed(() => props.backgroundTaskId ? store.tasks.get(props.backgroundTaskId) : store.current || store.draft?.base)
+const draft = computed(() => {
+  if (!props.backgroundTaskId) return store.draft
+  const item = task.value
+  return item && { title: item.title, body: item.body }
+})
 const archived = computed(() => task.value && store.lists.get(task.value.listId)?.archived)
-const disabled = computed(() => !!store.writing || store.conflict || store.expired || reloading.value || archived.value)
-const readonly = computed(() => store.writing === 'command' || task.value?.deleted || store.expired || reloading.value || archived.value)
-const children = computed(() => store.data.tasks.filter(item => !item.deleted && item.parentId === task.value?.id))
+const disabled = computed(() => !!props.backgroundTaskId || !!store.writing || store.conflict || store.expired || reloading.value || archived.value)
+const readonly = computed(() => !!props.backgroundTaskId || store.writing === 'command' || task.value?.deleted || store.expired || reloading.value || archived.value)
+const children = computed(() => store.data.tasks.filter(item => !item.deleted && item.parentId === task.value?.id)
+  .sort(manualLess))
 const parent = computed(() => task.value?.parentId ? store.tasks.get(task.value.parentId) : undefined)
+const tagSuggestions = computed(() => normalizeTags(store.data.tasks
+  .filter(item => !item.deleted && !store.lists.get(item.listId)?.archived)
+  .flatMap(item => item.tags || [])).sort((a, b) => a.localeCompare(b, 'zh-CN')))
+const tags = computed(() => (props.backgroundTaskId ? undefined : store.draft?.tags) || task.value?.tags || [])
+const tagAdd = ref<HTMLButtonElement>()
+const tagsDisabled = computed(() => readonly.value || store.conflict)
+function openTags() {
+  if (!tagAdd.value || tagsDisabled.value || store.composing) return
+  body.value?.startTag(tagAdd.value)
+}
+function changeTags(values: string[]) {
+  if (tagsDisabled.value || !store.draft || store.draft.base.id !== task.value?.id) return
+  store.draft.tags = values
+  input()
+}
+function removeTag(index: number) {
+  changeTags(removeTagAt(tags.value, index))
+  tagAdd.value?.focus({ preventScroll: true })
+}
+const detail = ref<HTMLElement>()
+const formatMenu = ref<HTMLElement>()
+const formatTrigger = ref<HTMLButtonElement>()
+const formatTools = ref<InstanceType<typeof EditorFormatBar>>()
+const formatOpen = ref(false)
+const expandedEditor = ref(false)
+function focusClose() {
+  detail.value?.querySelector<HTMLElement>('.close-detail')?.focus({ preventScroll: true })
+}
+defineExpose({ expandedEditor, focusClose })
 const sections = computed(() => store.data.sections.filter(section => section.listId === task.value?.listId)
   .sort((a, b) => (a.sortOrder || 0) - (b.sortOrder || 0)))
 const listQuery = ref('')
@@ -25,9 +65,10 @@ function folderName(folderId?: string | null) {
 }
 const listTargets = computed(() => store.searchListTargets(listQuery.value))
 const schedule = ref<InstanceType<typeof ScheduleDialog>>()
-const body = ref<HTMLTextAreaElement>()
+const body = ref<InstanceType<typeof MarkdownEditor>>()
 const reloading = ref(false)
 const addingChild = ref(!!store.detailInputs.child)
+const childInput = ref<HTMLInputElement>()
 const addingCheck = ref(!!store.detailInputs.check)
 const checkInput = ref<HTMLInputElement>()
 const editingCheck = ref('')
@@ -46,6 +87,18 @@ async function addAttachments() {
   const files = Array.from(input.files || [])
   input.value = ''
   await store.uploadAttachments(files)
+}
+
+function embeddedFileDrop(event: DragEvent) {
+  const transfer = event.dataTransfer
+  if (!props.embedded || !transfer || !Array.from(transfer.types).includes('Files')) return
+  event.preventDefault()
+  if (disabled.value || readonly.value) {
+    transfer.dropEffect = 'none'
+    return
+  }
+  transfer.dropEffect = 'copy'
+  if (event.type === 'drop') void store.uploadAttachments(Array.from(transfer.files))
 }
 
 function attachmentSize(bytes: number) {
@@ -145,11 +198,6 @@ const reminderHint = computed(() => task.value?.reminders?.map(item => {
   const { date, time } = localTime(item.triggerAtUtcMs)
   return `${date} ${time}`
 }).join('\n'))
-const formatIcons = ['heading', 'bold', 'italic', 'strike', 'bullets', 'numbers', 'quote', 'code'] as const
-const formats = [
-  ['标题', '## ', ''], ['加粗', '**', '**'], ['斜体', '*', '*'], ['删除线', '~~', '~~'],
-  ['无序列表', '- ', ''], ['有序列表', '1. ', ''], ['引用', '> ', ''], ['代码', '`', '`'],
-]
 let timer = 0
 let infoTicket = 0
 
@@ -180,23 +228,36 @@ async function infoToggled(open: boolean) {
   else infoFailed.value = true
 }
 
-async function editTags() {
-  if (task.value) emit('editTags', task.value)
+function format(action: MarkdownCommandName) {
+  if (readonly.value || store.composing) return
+  body.value?.format(action)
 }
 
-function format(index: number) {
-  const field = body.value
-  const edit = store.draft
-  if (!field || !edit || readonly.value || store.composing) return
-  const [, before, after] = formats[index]
-  const { selectionStart, selectionEnd } = field
-  const text = field.value.slice(selectionStart, selectionEnd)
-  const value = after ? before + text + after : text.split('\n').map(line => before + line).join('\n')
-  field.setRangeText(value, selectionStart, selectionEnd, 'end')
-  edit.body = field.value
-  field.focus()
-  field.setSelectionRange(selectionStart + before.length, selectionStart + value.length - after.length)
-  input()
+function closeFormatOutside(event: MouseEvent) {
+  if (formatOpen.value && event.target instanceof Node && !formatMenu.value?.contains(event.target)) formatOpen.value = false
+}
+
+function escapeDetail(event: KeyboardEvent) {
+  if (event.key !== 'Escape' && event.key !== 'Esc' && event.keyCode !== 27) return
+  if (event.defaultPrevented || event.isComposing || event.keyCode === 229) return
+  // Handle Escape before the contenteditable or native dialog sees it.
+  if (event.target instanceof Element && event.target.closest('.menu[open], .check-edit, .child-input, dialog:not(.detail-host)')) return
+  body.value?.escapeEditor(event)
+  if (event.defaultPrevented) return
+  if (formatOpen.value) {
+    formatTools.value?.handleEscape(event)
+    if (event.defaultPrevented) return
+    formatOpen.value = false
+    formatTrigger.value?.focus()
+  } else if (expandedEditor.value) expandedEditor.value = false
+  else return
+  event.preventDefault()
+  event.stopPropagation()
+}
+
+function toggleExpandedEditor() {
+  expandedEditor.value = !expandedEditor.value
+  void nextTick(() => body.value?.focus())
 }
 
 function scheduleSave() {
@@ -229,7 +290,11 @@ watch(() => store.writing, async (now, previous) => {
     if (store.dirty && !store.saveError) scheduleSave()
   }
 })
-onUnmounted(() => window.clearTimeout(timer))
+onMounted(() => document.addEventListener('mousedown', closeFormatOutside))
+onUnmounted(() => {
+  window.clearTimeout(timer)
+  document.removeEventListener('mousedown', closeFormatOutside)
+})
 
 async function reload() {
   if (!window.confirm('重新加载将放弃此处未保存的修改。要继续吗？')) return
@@ -254,9 +319,15 @@ function cancelChild() {
   body.value?.focus()
 }
 
+function focusChildInput() {
+  if (disabled.value || !task.value || !store.isActive(task.value)) return
+  addingChild.value = true
+  nextTick(() => childInput.value?.focus())
+}
+
 function toggleChild() {
-  addingChild.value = !addingChild.value
-  if (addingChild.value) nextTick(() => document.getElementById('child-title')?.focus())
+  if (addingChild.value) addingChild.value = false
+  else focusChildInput()
 }
 
 function toggleDeleted() {
@@ -289,10 +360,13 @@ function moveFirst() {
 </script>
 
 <template>
-  <aside class="detail" :class="{ embedded: props.embedded }" aria-label="任务详情">
-    <template v-if="store.draft && task">
+  <aside ref="detail" class="detail" :class="{ embedded: props.embedded, 'modal-detail': props.modal, 'expanded-editor': expandedEditor }" aria-label="任务详情"
+         :role="props.floating ? 'dialog' : undefined" @keydown.capture="escapeDetail" @dragover="embeddedFileDrop" @drop="embeddedFileDrop">
+    <template v-if="draft && task">
       <header class="detail-header">
-        <button class="icon-button close-detail" aria-label="关闭详情" v-tooltip="'关闭详情 (Esc)'" @click="props.embedded ? emit('back') : store.select()"><Icon name="close" /></button>
+        <button v-if="props.modal ? props.canGoBack : true" class="icon-button close-detail"
+                :aria-label="props.modal ? '返回上一项' : '关闭详情'" v-tooltip="props.modal ? '返回上一项' : '关闭详情 (Esc)'"
+                @click="props.embedded ? emit('back') : props.floating ? emit('close') : store.select()"><Icon :name="props.modal ? 'chevronLeft' : 'close'" :size="18" /></button>
         <TaskCheck :task="task" />
         <button v-if="task.kind !== 'note' && !task.deleted" class="text-icon schedule" v-tooltip="'设置日期、时间与提醒'" :aria-label="`日期与提醒：${dateChip}`"
                 :class="{ overdue: delayDays || (store.isActive(task) && task.dueAtUtcMs && task.dueAtUtcMs < Date.now()) }"
@@ -321,41 +395,52 @@ function moveFirst() {
             <template v-if="task.completedAtUtcMs"><dt>完成时间</dt><dd>{{ timestamp(task.completedAtUtcMs) }}</dd></template>
           </dl>
         </Popup>
+        <button v-if="props.modal" class="icon-button modal-close" aria-label="关闭详情" v-tooltip="'关闭详情 (Esc)'" autofocus @click="emit('close')"><Icon name="close" :size="18" /></button>
       </header>
-      <div v-if="store.conflict || store.saveError || (store.dirty && store.loadError)" class="draft-alert" role="alert">
+      <div v-if="!props.backgroundTaskId && (store.conflict || store.saveError || (store.dirty && store.loadError))" class="draft-alert" role="alert">
         <p v-if="store.conflict">此任务已在别处更改，草稿仍在下方。请先复制要保留的内容，再重新加载。</p>
         <p v-else>{{ store.saveError || store.loadError }}</p>
         <details v-if="store.conflict && store.current">
           <summary>查看最新内容</summary>
           <strong>{{ store.current.title }}</strong><p class="preserve">{{ store.current.body }}</p>
         </details>
+        <button v-if="store.saveError && store.dirty && !store.conflict" class="text-action"
+                :disabled="disabled || store.composing" @click="store.flush()">重试保存</button>
         <button class="text-action" :disabled="!!store.writing || reloading || store.expired" @click="reload">放弃草稿并重新加载</button>
       </div>
       <div class="detail-scroll">
-        <button v-if="parent" class="text-icon parent" @click="store.select(parent.id)"><span class="ellipsis">{{ parent.title }}</span><Icon name="right" :size="14" /></button>
-        <div class="editor" @compositionstart="store.composing = true" @compositionend="endComposition" @input="input">
-          <input v-model="store.draft.title" class="title-input" type="text" aria-label="标题" placeholder="标题" maxlength="500"
-                 autocomplete="off" :readonly="readonly" @keydown.enter="titleEnter">
-          <label class="growing body-input">
-            <span aria-hidden="true">{{ store.draft.body }} </span>
-            <textarea ref="body" v-model="store.draft.body" rows="3" aria-label="说明" placeholder="记录内容…" :readonly="readonly"
-                      @keydown.ctrl.b.prevent="format(1)" @keydown.ctrl.i.prevent="format(2)" @keydown.ctrl.shift.x.prevent="format(3)"></textarea>
-          </label>
+        <button v-if="parent" class="text-icon parent" @click="emit('navigate', parent.id)"><span class="ellipsis">{{ parent.title }}</span><Icon name="right" :size="14" /></button>
+        <div class="editor">
+          <input v-model="draft.title" class="title-input" type="text" aria-label="标题" placeholder="标题" maxlength="500"
+                 autocomplete="off" :readonly="readonly" @keydown.enter="titleEnter" @input="input"
+                 @compositionstart="store.composing = true" @compositionend="endComposition">
+          <MarkdownEditor ref="body" v-model="draft.body" :readonly="readonly" :overlay="detail" :toolbar-open="formatOpen"
+                          :tags="tags" :tag-suggestions="tagSuggestions" :tags-disabled="tagsDisabled" @input="input"
+                          @select-tag="tag => changeTags(addTags(tags, [tag]))" @navigate="id => emit('navigate', id)"
+                          :subtask-disabled="disabled || !store.isActive(task)" @attachment="chooseAttachments" @subtask="focusChildInput"
+                          @compositionstart="store.composing = true" @compositionend="endComposition" />
         </div>
-        <section class="attachments" aria-label="附件">
+        <div v-if="tags.length || !tagsDisabled" class="detail-tags" aria-label="任务标签">
+          <span v-for="(tag, index) in tags" :key="tag" class="tag-chip" :data-tone="tagTone(tag)">
+            <span class="tag-chip-text">{{ tag }}</span>
+            <button v-if="!tagsDisabled" type="button" class="tag-chip-remove" :aria-label="`移除标签：${tag}`"
+                    v-tooltip="'移除标签'" @click="removeTag(index)"><Icon name="close" :size="12" /></button>
+          </span>
+          <button v-if="!tagsDisabled" ref="tagAdd" type="button" class="icon-button tag-add" aria-label="添加标签"
+                  v-tooltip="'添加标签，也可在正文输入 #'" :aria-expanded="!!body?.tagAnchor" :disabled="store.composing"
+                  @click="openTags"><Icon name="plus" :size="14" /></button>
+        </div>
+        <section v-show="task.attachments?.length" class="attachments" aria-label="附件">
           <div class="attachment-heading">
-            <Icon name="attachment" :size="16" /><span>附件</span><small v-if="task.attachments?.length">{{ task.attachments.length }}</small>
-            <span class="spacer"></span>
-            <button v-if="!task.deleted && !archived" class="text-action" :disabled="disabled" @click="chooseAttachments">添加附件</button>
-            <input ref="fileInput" class="attachment-input" type="file" multiple tabindex="-1" aria-hidden="true" @change="addAttachments">
+            <Icon name="attachment" :size="16" /><span>附件</span><small>{{ task.attachments?.length }}</small>
           </div>
-          <p v-if="!task.attachments?.length" class="attachment-empty">可将操作系统中的文件拖到当前任务，单文件不超过 2 MiB。</p>
-          <ul v-else class="attachment-list">
+          <input ref="fileInput" class="attachment-input" type="file" multiple tabindex="-1" aria-hidden="true" @change="addAttachments">
+          <ul class="attachment-list">
             <li v-for="item in task.attachments" :key="item.id">
               <button class="attachment-open" :disabled="!!store.writing || store.expired"
                       v-tooltip="'使用系统默认程序打开'" :aria-label="`打开附件：${item.originalName}`"
                       @click="store.openAttachment(item)">
-                <Icon name="attachment" :size="17" />
+                <Icon :name="attachmentIcon(item)" :size="17" />
                 <span class="ellipsis">{{ item.originalName }}</span>
                 <small>{{ attachmentSize(item.size) }}</small>
               </button>
@@ -383,18 +468,18 @@ function moveFirst() {
                  autocomplete="off" @keydown.esc.stop="cancelCheck">
           <button class="text-action" :disabled="disabled">添加</button>
         </form>
-        <div v-if="task.tags?.length" class="tags"><span v-for="tag in task.tags" :key="tag">#{{ tag }}</span></div>
         <ul v-if="children.length" class="children">
           <li v-for="child in children" :key="child.id">
-            <TaskCheck :task="child" /><button class="ellipsis" @click="store.select(child.id)">{{ child.title }}</button>
+            <TaskCheck :task="child" /><button class="ellipsis" @click="emit('openSubtask', child.id)">{{ child.title }}</button>
           </li>
         </ul>
         <form v-if="addingChild" class="child-input" @submit.prevent="submitChild">
-          <input id="child-title" v-model="store.detailInputs.child" aria-label="子任务标题" placeholder="子任务标题" autocomplete="off"
+          <input id="child-title" ref="childInput" v-model="store.detailInputs.child" aria-label="子任务标题" placeholder="子任务标题" autocomplete="off"
                  @keydown.esc.stop="cancelChild">
           <button class="text-action" :disabled="disabled || !store.detailInputs.child.trim()">添加</button>
         </form>
-        <p v-if="store.commandError" class="error overlay-error" role="alert">{{ store.commandError }}</p>
+        <p v-if="!props.backgroundTaskId && store.commandError" class="error overlay-error" role="alert">{{ store.commandError }}</p>
+        <div v-if="!readonly && !draft.body.trim()" class="detail-writing-space" aria-hidden="true" @click="body?.focus()"></div>
       </div>
       <footer class="detail-footer">
         <select v-if="sections.length" class="section-assignment" :value="task.sectionId || ''" aria-label="所属分区"
@@ -402,7 +487,7 @@ function moveFirst() {
           <option value="">未分区</option>
           <option v-for="section in sections" :key="section.id" :value="section.id">{{ section.name }}</option>
         </select>
-        <Popup v-if="!task.deleted && !archived" class="text-icon list-name" label="移动到清单"
+        <Popup v-if="!task.deleted && !archived" class="list-name" label="移动到清单" anchor-above
                :icon="task.listId === store.data.inboxId ? 'inbox' : task.kind === 'note' ? 'noteList' : 'list'" :size="16"
                :text="store.lists.get(task.listId)?.name || '收集箱'">
           <input v-model="listQuery" aria-label="搜索目标清单" placeholder="搜索清单" @keydown.enter.prevent="moveFirst">
@@ -415,13 +500,17 @@ function moveFirst() {
         </Popup>
         <span v-else class="text-icon list-name"><Icon :name="task.listId === store.data.inboxId ? 'inbox' : task.kind === 'note' ? 'noteList' : 'list'" :size="16" /><span class="ellipsis">{{ store.lists.get(task.listId)?.name || '收集箱' }}</span></span>
         <span class="spacer"></span>
-        <small v-if="store.writing === 'edit'" role="status">正在保存…</small>
-        <button v-else-if="store.dirty && !store.conflict" class="text-action" :disabled="disabled" v-tooltip="'保存 (Ctrl+S)'" @click="store.flush()">保存</button>
-        <Popup v-if="!task.deleted && !archived" icon="format" label="文本格式" :size="16">
-          <button v-for="([label], index) in formats" :key="label" :disabled="readonly" @click="format(index)">
-            <Icon :name="formatIcons[index]" :size="16" />{{ label }}
+        <div v-if="!readonly" ref="formatMenu" class="format-menu">
+          <button ref="formatTrigger" type="button" class="icon-button" aria-label="文本格式" v-tooltip="'文本格式'"
+                  :aria-expanded="formatOpen" :disabled="store.composing" @mousedown.prevent @click="formatOpen = !formatOpen">
+            <Icon name="format" :size="16" />
           </button>
-        </Popup>
+          <div v-if="formatOpen" class="detail-format-layer">
+            <EditorFormatBar ref="formatTools" :active="body?.active" :expanded="expandedEditor" :disabled="readonly || store.composing"
+                             @command="format" @expand="toggleExpandedEditor" @date="kind => body?.insertDate(kind)"
+                             @link="formatOpen = false; body?.openLink()" @attachment="chooseAttachments" />
+          </div>
+        </div>
         <Popup icon="more" label="详情更多操作" :size="18">
           <template v-if="!task.deleted && !archived">
             <button v-if="store.isActive(task)" :aria-expanded="addingChild" :disabled="disabled" @click="toggleChild"><Icon name="subtask" :size="18" />添加子任务</button>
@@ -430,7 +519,8 @@ function moveFirst() {
                     @click="store.change(task, { abandoned: task.status !== 'abandoned' })">
               <Icon :name="task.status === 'abandoned' ? 'restore' : 'abandoned'" :size="18" />{{ task.status === 'abandoned' ? '恢复为待办' : '放弃任务' }}
             </button>
-            <button :disabled="disabled" @click="editTags"><Icon name="tag" :size="18" />编辑标签</button>
+            <button :disabled="tagsDisabled || store.composing" @click="openTags"><Icon name="tag" :size="18" />添加标签</button>
+            <button :disabled="disabled" v-tooltip="'可拖入文件，单文件不超过 2 MiB'" @click="chooseAttachments"><Icon name="attachment" :size="18" />添加附件</button>
             <button :aria-pressed="task.starred" :disabled="disabled" @click="store.change(task, { starred: !task.starred })">
               <Icon :name="task.starred ? 'unpin' : 'star'" :size="18" />{{ task.starred ? '取消置顶' : '置顶' }}
             </button>

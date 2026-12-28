@@ -226,7 +226,7 @@ bool TaskRepository::readSnapshot(EntitySnapshot *out, QString *error) const
             "SELECT id,kind,title,body_markdown,folder_id,list_id,section_id,parent_id,sort_order,status,"
             "deleted_at_utc_ms,start_at_utc_ms,due_at_utc_ms,all_day_date,all_day_end_date,timezone,recurrence_series_id,occurrence_key,"
             "priority,pinned_at_utc_ms,created_at_utc_ms,updated_at_utc_ms,completed_at_utc_ms,abandoned_at_utc_ms,revision,server_revision,"
-            "continuous_reminder,recurrence_cycle "
+            "continuous_reminder,recurrence_cycle,pinned_order "
             "FROM entities ORDER BY created_at_utc_ms,id"))) return sqlFailure(entities, error);
     QHash<QString, int> indexes;
     while (entities.next()) {
@@ -255,6 +255,7 @@ bool TaskRepository::readSnapshot(EntitySnapshot *out, QString *error) const
         task.continuousReminder = continuousValue == 1;
         const int cycleValue = entities.value(27).toInt();
         task.recurrenceCycle = cycleValue;
+        task.pinnedOrder = entities.value(28).toLongLong();
         if ((continuousValue != 0 && continuousValue != 1) || cycleValue < 0)
             return entitycodec::fail(error, QStringLiteral("实体持续提醒或重复周期损坏"));
         if (!task.recurrenceSeriesId.isEmpty()) {
@@ -653,11 +654,11 @@ bool TaskRepository::saveTask(StoredEntity *stored, QString *error)
     if (!query.prepare(inserting
             ? QStringLiteral("INSERT INTO entities(id,kind,title,body_markdown,folder_id,list_id,section_id,parent_id,sort_order,status,"
                 "deleted_at_utc_ms,start_at_utc_ms,due_at_utc_ms,all_day_date,all_day_end_date,timezone,recurrence_series_id,occurrence_key,priority,"
-                "pinned_at_utc_ms,created_at_utc_ms,updated_at_utc_ms,completed_at_utc_ms,abandoned_at_utc_ms,continuous_reminder,recurrence_cycle) "
-                "VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)")
+                "pinned_at_utc_ms,created_at_utc_ms,updated_at_utc_ms,completed_at_utc_ms,abandoned_at_utc_ms,continuous_reminder,recurrence_cycle,pinned_order) "
+                "VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)")
             : QStringLiteral("UPDATE entities SET kind=?,title=?,body_markdown=?,folder_id=?,list_id=?,section_id=?,parent_id=?,sort_order=?,status=?,"
                 "deleted_at_utc_ms=?,start_at_utc_ms=?,due_at_utc_ms=?,all_day_date=?,all_day_end_date=?,timezone=?,recurrence_series_id=?,occurrence_key=?,priority=?,"
-                "pinned_at_utc_ms=?,created_at_utc_ms=?,updated_at_utc_ms=?,completed_at_utc_ms=?,abandoned_at_utc_ms=?,continuous_reminder=?,recurrence_cycle=?,revision=revision+1 "
+                "pinned_at_utc_ms=?,created_at_utc_ms=?,updated_at_utc_ms=?,completed_at_utc_ms=?,abandoned_at_utc_ms=?,continuous_reminder=?,recurrence_cycle=?,pinned_order=?,revision=revision+1 "
                 "WHERE id=? AND revision=?"))) return sqlFailure(query, error);
     if (inserting) query.addBindValue(task.id);
     query.addBindValue(entityKindName(task.kind)); query.addBindValue(safeText(task.title)); query.addBindValue(safeText(task.body));
@@ -671,6 +672,7 @@ bool TaskRepository::saveTask(StoredEntity *stored, QString *error)
     query.addBindValue(utcMs(task.createdAt)); query.addBindValue(utcMs(task.updatedAt));
     query.addBindValue(msValue(task.completedAt)); query.addBindValue(msValue(task.abandonedAt));
     query.addBindValue(task.continuousReminder ? 1 : 0); query.addBindValue(task.recurrenceCycle);
+    query.addBindValue(task.pinnedOrder);
     if (!inserting) { query.addBindValue(task.id); query.addBindValue(stored->revision); }
     if (!query.exec()) return sqlFailure(query, error);
     if (!inserting && query.numRowsAffected() != 1) return entitycodec::fail(error, QStringLiteral("任务已被其他操作修改，请重新加载"));
@@ -858,7 +860,8 @@ bool TaskRepository::saveAttachment(const Attachment &attachment, QString *error
     if (exists.next()) {
         if (exists.value(0).toString() != attachment.entityId)
             return entitycodec::fail(error, QStringLiteral("附件不能移动到其他实体"));
-        query.prepare(QStringLiteral("UPDATE attachments SET local_state=?,verified_at_utc_ms=? WHERE id=?"));
+        query.prepare(QStringLiteral("UPDATE attachments SET relative_path=?,local_state=?,verified_at_utc_ms=? WHERE id=?"));
+        query.addBindValue(attachment.relativePath);
         query.addBindValue(attachmentFileStateName(attachment.localState)); query.addBindValue(msValue(attachment.verifiedAt));
         query.addBindValue(attachment.id);
     } else {
@@ -1362,8 +1365,8 @@ bool TaskRepository::replaceAll(const EntitySnapshot &incoming, const QVector<En
         QSqlQuery query(m_database);
         query.prepare(QStringLiteral("INSERT INTO entities(id,kind,title,body_markdown,folder_id,list_id,section_id,parent_id,sort_order,status,"
             "deleted_at_utc_ms,start_at_utc_ms,due_at_utc_ms,all_day_date,all_day_end_date,timezone,recurrence_series_id,occurrence_key,priority,"
-            "pinned_at_utc_ms,revision,server_revision,created_at_utc_ms,updated_at_utc_ms,completed_at_utc_ms,abandoned_at_utc_ms,continuous_reminder,recurrence_cycle) "
-            "VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)"));
+            "pinned_at_utc_ms,revision,server_revision,created_at_utc_ms,updated_at_utc_ms,completed_at_utc_ms,abandoned_at_utc_ms,continuous_reminder,recurrence_cycle,pinned_order) "
+            "VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)"));
         query.addBindValue(row.id); query.addBindValue(entityKindName(row.kind)); query.addBindValue(safeText(row.title)); query.addBindValue(safeText(row.body));
         query.addBindValue(nullableText(row.folderId)); query.addBindValue(row.listId); query.addBindValue(nullableText(row.sectionId));
         query.addBindValue(nullableText(row.parentId)); query.addBindValue(row.sortOrder); query.addBindValue(taskStatusName(row.status));
@@ -1376,6 +1379,7 @@ bool TaskRepository::replaceAll(const EntitySnapshot &incoming, const QVector<En
         query.addBindValue(utcMs(row.createdAt)); query.addBindValue(utcMs(row.updatedAt));
         query.addBindValue(msValue(row.completedAt)); query.addBindValue(msValue(row.abandonedAt));
         query.addBindValue(row.continuousReminder ? 1 : 0); query.addBindValue(row.recurrenceCycle);
+        query.addBindValue(row.pinnedOrder);
         if (!query.exec()) { sqlFailure(query, error); return abort(); }
     }
     for (const ChecklistItem &row : incoming.checklistItems) {

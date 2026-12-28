@@ -2,6 +2,7 @@
 #include <QAction>
 #include <QCursor>
 #include <QEvent>
+#include <QFontMetrics>
 #include <QGraphicsDropShadowEffect>
 #include <QGuiApplication>
 #include <QHBoxLayout>
@@ -11,6 +12,8 @@
 #include <QResizeEvent>
 #include <QScreen>
 #include <QSizePolicy>
+#include <QStyle>
+#include <QStyleOptionButton>
 #include <QToolButton>
 #include <QVBoxLayout>
 #include "../domain/ViewSpec.h"
@@ -24,6 +27,18 @@ namespace {
 constexpr int kCardWidth = 320;
 constexpr int kShadowMargin = 12;
 constexpr int kScreenMargin = 24;
+constexpr int kHeaderIconWidth = 20;
+constexpr int kHeaderMinHeight = 28;
+constexpr int kHeaderVerticalPadding = 8;
+constexpr int kTitleMinHeight = 34;
+constexpr int kTitleVerticalPadding = 12;
+constexpr int kActionMinHeight = 36;
+constexpr int kActionVerticalPadding = 16;
+
+// 高度以实际字体行高为下限校正，保留原有紧凑尺寸，同时避免中文回退字体或缩放时上下裁切。
+int metricHeight(const QFontMetrics& metrics, int minimum, int verticalPadding) {
+    return qMax(minimum, metrics.height() + verticalPadding);
+}
 
 QString reminderSchedule(const Entity& task, const QString& reminderId) {
     for (const TaskReminder& reminder : task.reminders) {
@@ -78,14 +93,18 @@ ReminderPopup::ReminderPopup(const Entity& task, QString reminderId, QWidget* pa
     header->setSpacing(8);
     m_scheduleIcon = new QLabel(m_card);
     m_scheduleIcon->setObjectName(QStringLiteral("ReminderScheduleIcon"));
-    m_scheduleIcon->setFixedSize(20, 28);
     m_scheduleIcon->setAlignment(Qt::AlignCenter);
-    header->addWidget(m_scheduleIcon);
     auto* schedule = new QLabel(reminderSchedule(task, m_reminderId), m_card);
     schedule->setObjectName(QStringLiteral("ReminderSchedule"));
-    schedule->setFont(ds::qfont(ds::FontScene::Caption));
+    schedule->setFont(ds::qfont(ds::FontScene::MenuCaption));
     schedule->setTextFormat(Qt::PlainText);
-    header->addWidget(schedule);
+    schedule->setAlignment(Qt::AlignLeft | Qt::AlignVCenter);
+    const int headerHeight = metricHeight(schedule->fontMetrics(), kHeaderMinHeight,
+                                          kHeaderVerticalPadding);
+    m_scheduleIcon->setFixedSize(kHeaderIconWidth, headerHeight);
+    schedule->setMinimumHeight(headerHeight);
+    header->addWidget(m_scheduleIcon, 0, Qt::AlignVCenter);
+    header->addWidget(schedule, 0, Qt::AlignVCenter);
     header->addStretch();
     m_close = new QToolButton(m_card);
     m_close->setObjectName(QStringLiteral("ReminderDismissButton"));
@@ -93,7 +112,7 @@ ReminderPopup::ReminderPopup(const Entity& task, QString reminderId, QWidget* pa
     m_close->setAccessibleName(QStringLiteral("关闭提醒"));
     m_close->setToolTip(QStringLiteral("关闭提醒，不修改任务状态"));
     m_close->setAutoRaise(true);
-    header->addWidget(m_close);
+    header->addWidget(m_close, 0, Qt::AlignVCenter);
     layout->addLayout(header);
 
     m_title = new QPushButton(m_card);
@@ -101,24 +120,27 @@ ReminderPopup::ReminderPopup(const Entity& task, QString reminderId, QWidget* pa
     m_title->setProperty("fullText", task.title);
     m_title->setFlat(true);
     m_title->setCursor(Qt::PointingHandCursor);
-    m_title->setMinimumHeight(34);
+    m_title->setFont(ds::qfont(ds::FontScene::Section));
+    m_title->setMinimumHeight(metricHeight(m_title->fontMetrics(), kTitleMinHeight,
+                                           kTitleVerticalPadding));
     m_title->setSizePolicy(QSizePolicy::Expanding, QSizePolicy::Preferred);
-    QFont titleFont = ds::qfont(ds::FontScene::Body);
-    titleFont.setPointSizeF(ds::pointSize(ds::TypeScale::Subtitle));
-    m_title->setFont(titleFont);
     m_title->setAccessibleName(QStringLiteral("查看任务：%1").arg(task.title));
     m_title->setToolTip(QStringLiteral("%1\n点击查看任务").arg(task.title));
     m_title->installEventFilter(this);
     layout->addWidget(m_title);
     layout->addSpacing(14);
 
+    const QFont actionFont = ds::qfont(ds::FontScene::Body);
+    const int actionHeight = metricHeight(QFontMetrics(actionFont), kActionMinHeight,
+                                          kActionVerticalPadding);
     auto* buttons = new QHBoxLayout;
     buttons->setContentsMargins(0, 0, 0, 0);
     buttons->setSpacing(10);
     auto* done = new QPushButton(QStringLiteral("完成"), m_card);
     done->setObjectName(QStringLiteral("ReminderDoneButton"));
     done->setProperty("primary", true);
-    done->setFixedHeight(36);
+    done->setFont(actionFont);
+    done->setFixedHeight(actionHeight);
     done->setAccessibleName(QStringLiteral("标记完成"));
     done->setToolTip(QStringLiteral("标记任务完成"));
     buttons->addWidget(done, 1);
@@ -126,9 +148,10 @@ ReminderPopup::ReminderPopup(const Entity& task, QString reminderId, QWidget* pa
     m_snooze = new QToolButton(m_card);
     m_snooze->setObjectName(QStringLiteral("ReminderSnoozeButton"));
     m_snooze->setText(QStringLiteral("稍后提醒"));
+    m_snooze->setFont(actionFont);
     m_snooze->setToolButtonStyle(Qt::ToolButtonTextOnly);
     m_snooze->setPopupMode(QToolButton::InstantPopup);
-    m_snooze->setFixedHeight(36);
+    m_snooze->setFixedHeight(actionHeight);
     m_snooze->setSizePolicy(QSizePolicy::Expanding, QSizePolicy::Fixed);
     m_snooze->setAccessibleName(QStringLiteral("稍后提醒"));
     m_snooze->setToolTip(QStringLiteral("选择稍后提醒时间"));
@@ -164,8 +187,8 @@ ReminderPopup::ReminderPopup(const Entity& task, QString reminderId, QWidget* pa
     connect(&ThemeManager::instance(), &ThemeManager::themeChanged, this,
             [this](ds::Theme) { applyTheme(); });
     applyTheme();
-    updateTitleElision();
     adjustSize();
+    updateTitleElision();
     positionOnScreen();
 }
 
@@ -262,14 +285,23 @@ void ReminderPopup::resizeEvent(QResizeEvent* event) {
 }
 
 bool ReminderPopup::eventFilter(QObject* watched, QEvent* event) {
-    if (watched == m_title && event->type() == QEvent::Resize)
+    if (watched == m_title
+        && (event->type() == QEvent::Resize || event->type() == QEvent::FontChange)) {
         updateTitleElision();
+    }
     return QDialog::eventFilter(watched, event);
 }
 
 void ReminderPopup::updateTitleElision() {
-    if (!m_title || m_title->width() <= 20) return;
+    if (!m_title) return;
+    QStyleOptionButton option;
+    option.initFrom(m_title);
+    option.rect = m_title->rect();
+    const QRect contents = m_title->style()->subElementRect(
+        QStyle::SE_PushButtonContents, &option, m_title);
+    if (contents.width() <= 0) return;
     const QString fullText = m_title->property("fullText").toString();
-    m_title->setText(m_title->fontMetrics().elidedText(fullText, Qt::ElideRight, m_title->width() - 12));
+    m_title->setText(m_title->fontMetrics().elidedText(
+        fullText, Qt::ElideRight, contents.width()));
 }
 }  // namespace kl

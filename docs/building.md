@@ -6,11 +6,11 @@ KylinList 使用 C++14、Qt Widgets、Qt Sql/SQLite 和 Qt Network。Linux 系�
 
 普通开发无需自己重复搭建打包环境。推送到 `main` 后打开 [Actions](https://github.com/hualiyexi/kylinnote/actions/workflows/build.yml)，进入对应提交的成功运行，在页面底部的 **Artifacts** 下载：
 
-- `kylinlist-linux-arm64`：飞腾等 ARM64 设备使用，包含系统 Qt 小包和自带 Qt 的 bundle。
-- `kylinlist-linux-amd64`：x86_64 麒麟或 x86 虚拟机使用，同样包含系统 Qt 小包和 bundle。
+- `kylinlist-linux-arm64`：飞腾等 ARM64 设备使用，包含系统 Qt 小包、自带 Qt 的 deb 和用户级 `user-bundle`。
+- `kylinlist-linux-amd64`：x86_64 麒麟或 x86 虚拟机使用，包含同样三种安装形式。
 - `kylinlist-windows-x64`：包含安装 EXE 和便携 ZIP。
 
-旧版银河麒麟请优先安装自带 Qt 5.12.8 的 `kylinlist_<版本>_<架构>_bundle.deb`；较新麒麟可选没有 `_bundle` 后缀的系统 Qt 小包。安装命令为 `sudo apt install ./kylinlist_<版本>_<架构>[_bundle].deb`，架构填 `arm64` 或 `amd64`；基础系统依赖已齐时，也可离线用 `sudo dpkg -i 文件名.deb`。目标机无需 qmake 或开发工具。Artifacts 保留 14 天；`v*` 标签对应的三个构建目标全部通过后，产物会放入 [Releases](https://github.com/hualiyexi/kylinnote/releases)。
+旧版银河麒麟优先用自带 Qt 5.12.8 的同架构用户级包，解压后双击包内图形安装器，无需 root。确认机器支持系统 deb 安装、且具备授权时，也可选自带 Qt 的 `kylinlist_<版本>_<架构>_bundle.deb`；较新麒麟可选没有 `_bundle` 后缀的系统 Qt 小包。安装命令为 `sudo apt install ./kylinlist_<版本>_<架构>[_bundle].deb`，架构填 `arm64` 或 `amd64`；基础系统依赖已齐时，也可离线用 `sudo dpkg -i 文件名.deb`。目标机无需 qmake 或开发工具。Artifacts 保留 14 天；`v*` 标签对应的三个构建目标全部通过后，产物会放入 [Releases](https://github.com/hualiyexi/kylinnote/releases)。
 
 具体环境、已验证结果及何时需要重新检查见[兼容性基线](kylin-development-workflow.md)。**部署用客户端安装包只从上述 GitHub CI 获取，不在开发机本地编译。**日常内网发布可直接用 `python -I kylinlist-deploy/fetch_ci_release.py <RUN_ID> <新目录>` 下载并核验完整 `kylinlist-update-bundle`，再用 `bash kylinlist-deploy/package.sh <目录>` 生成自动发布的 incoming；详见[更新流程](updates.md)与 `kylinlist-deploy/README.txt`。以下本地构建命令只用于开发、兼容性诊断或单独测试，不是日常发布步骤。
 
@@ -26,7 +26,7 @@ npm --prefix web run build
 
 前端改动后重跑测试和最后的构建。CI 在进入 Linux 兼容容器之前生成 `web/dist/`，不在旧 glibc 容器中运行 Node。CMake 把同一份产物复制到构建目录的 `bin/web/`，安装到 Windows 的 `web/` 或 Linux 的 `share/kylinlist/web/`。不要只拷贝可执行文件。目标机需要兼容的系统浏览器，不需要 npm、Node、独立 Web 服务或互联网。原生提醒和便签不依赖浏览器通知权限。
 
-Linux 旧基线构建还调用 `packaging/user-installer/build.sh`，从同架构 bundle 生成 `kylinlist_<版本>_<架构>_user-bundle.tar.gz` 和 SHA-256 校验文件。解压到可执行、保留 Linux 权限的目录，双击“安装麒麟清单”。程序装在 `~/.local/opt/kylinlist/`，不用系统 deb 安装器。升级时先退出程序，再运行新版安装器；卸载仅移除受管程序和入口，不删除个人数据。该身份不走现有 deb 自动更新通道。普通用户可在 Linux 运行 `bash packaging/user-installer/test.sh` 做隔离模拟，传入压缩包路径则额外验证真实安装器和 X11 启动。现场文件管理器解压、双击和浏览器版本仍须在麒麟验证。
+Linux 旧基线构建还调用 `packaging/user-installer/build.sh`，从同架构 bundle 生成 `kylinlist_<版本>_<架构>_user-bundle.tar.gz` 和 SHA-256 校验文件。解压到可执行、保留 Linux 权限的目录，双击“安装麒麟清单”。程序装在 `~/.local/opt/kylinlist/`，不用系统 deb 安装器。旧用户版首次升级时先退出程序，再运行新版安装器；之后新版可以在确认后通过 `userBundles` 在线更新，不会使用 deb 包替换。卸载仅移除受管程序和入口，不删除个人数据。普通用户可在 Linux 运行 `bash packaging/user-installer/test.sh` 做隔离模拟，传入压缩包路径则额外验证真实安装器和 X11 启动。现场文件管理器解压、双击和浏览器版本仍须在麒麟验证。
 
 ## Windows 本地工具（全部位于仓库 .tools）
 
@@ -256,7 +256,7 @@ GitHub Actions 的 Linux ARM64、Linux amd64 与 Windows x64 三个构建目标�
 
 Qt 的 LGPLv3 文本、MD4C MIT 许可证、Twemoji CC-BY-4.0 全文与署名及第三方说明会随包保留。Qt 对应版本源代码可从 https://code.qt.io/ 获取；fcitx-qt5 平台输入法插件的版本、许可证与源地址，以及彩色 Emoji 的固定版本和校验信息见仓库根的 `THIRD_PARTY.md`。
 
-三个构建目标全部通过后，`update-bundle` 作业运行 `packaging/generate-update-manifest.py`，把六个安装包汇总为内网更新发布目录并上传为 `kylinlist-update-bundle`；`v*` 标签构建还会校验标签与 `CMakeLists.txt` 项目版本严格一致。本地只验证单架构时，可对已有产物单独运行生成器：
+三个构建目标全部通过后，`update-bundle` 作业运行 `packaging/generate-update-manifest.py`，把原六个安装包和两个用户级包汇总为内网更新发布目录并上传为 `kylinlist-update-bundle`；`v*` 标签构建还会校验标签与 `CMakeLists.txt` 项目版本严格一致。本地只验证单架构时，可对已有产物单独运行生成器：
 
 ```bash
 python -I packaging/generate-update-manifest.py --dist dist --version 1.2.0 \

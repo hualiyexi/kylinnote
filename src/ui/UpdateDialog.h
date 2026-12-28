@@ -51,18 +51,20 @@ private:
     bool m_automaticPrompt = false;
 };
 
-// 更新服务器设置：基础地址 + 自动检查开关。
+// 更新服务器设置：基础地址、自动检查与预下载。
 class UpdateSettingsDialog : public QDialog {
     Q_OBJECT
 public:
     explicit UpdateSettingsDialog(const QString &baseUrl, bool autoCheckEnabled,
-                                  QWidget *parent = nullptr);
+                                  bool autoDownloadEnabled, QWidget *parent = nullptr);
     QString baseUrl() const;
     bool autoCheckEnabled() const;
+    bool autoDownloadEnabled() const;
 
 private:
     QLineEdit *m_url = nullptr;
     QCheckBox *m_auto = nullptr;
+    QCheckBox *m_autoDownload = nullptr;
     QLabel *m_error = nullptr;
 };
 

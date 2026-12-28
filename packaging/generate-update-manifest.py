@@ -19,6 +19,10 @@ Output layout (inside --output):
     updates/files/<version>/<platform>-<arch>-<variant>/<original file name>
     RELEASE-INFO.json
 
+The stable manifest keeps the original v1 six-entry "artifacts" array. Linux
+user-level offline installers are listed separately in the optional top-level
+"userBundles" array, using the same artifact fields with variant "user-bundle".
+
 manifest.json "path" values are relative to <server-base>/updates/. The Qt
 client downloads <server-base>/updates/<path> and verifies sha256.
 
@@ -60,6 +64,10 @@ LINUX_LAYOUT = (
 
 WINDOWS_SIDECAR_NAME = "windows-update-artifacts.json"
 WINDOWS_KIND_VARIANTS = ("setup", "portable")
+USER_BUNDLE_VARIANT = "user-bundle"
+USER_BUNDLE_ARCHES = ("arm64", "amd64")
+USER_BUNDLE_CHECKSUM_SUFFIX = ".sha256"
+USER_BUNDLE_SHA256_LINE_RE = re.compile(r"^([0-9a-f]{64}) [ *](.+)$")
 
 INSTALL_INFO_LOOKUP_PATHS = (
     "usr/share/kylinlist/install-info.json",
@@ -134,6 +142,10 @@ def windows_expected_files(version):
         "setup": "KylinList-{0}-Windows-x64-Setup.exe".format(version),
         "portable": "KylinList-{0}-Windows-x64.zip".format(version),
     }
+
+
+def user_bundle_filename(version, arch):
+    return "kylinlist_{0}_{1}_user-bundle.tar.gz".format(version, arch)
 
 
 def target_directory(platform, arch, variant):
@@ -255,26 +267,31 @@ def ensure_git_sha_matches_ci(git_sha, ci_info):
             "GITHUB_SHA={1}".format(git_sha, ci_info["headSha"]))
 
 
-def build_manifest(version, notes, published_at, artifacts):
+def manifest_artifact_entry(entry):
     return {
+        "platform": entry["platform"],
+        "arch": entry["arch"],
+        "variant": entry["variant"],
+        "packageVersion": entry["packageVersion"],
+        "path": entry["path"],
+        "size": entry["size"],
+        "sha256": entry["sha256"],
+    }
+
+
+def build_manifest(version, notes, published_at, artifacts, user_bundles=None):
+    manifest = {
         "schemaVersion": SCHEMA_VERSION,
         "channel": CHANNEL,
         "version": version,
         "publishedAt": published_at,
         "notes": notes,
-        "artifacts": [
-            {
-                "platform": entry["platform"],
-                "arch": entry["arch"],
-                "variant": entry["variant"],
-                "packageVersion": entry["packageVersion"],
-                "path": entry["path"],
-                "size": entry["size"],
-                "sha256": entry["sha256"],
-            }
-            for entry in artifacts
-        ],
+        "artifacts": [manifest_artifact_entry(entry) for entry in artifacts],
     }
+    if user_bundles:
+        manifest["userBundles"] = [
+            manifest_artifact_entry(entry) for entry in user_bundles]
+    return manifest
 
 
 def expected_dist_names(version, include_windows):
@@ -282,6 +299,8 @@ def expected_dist_names(version, include_windows):
     if include_windows:
         names.append(WINDOWS_SIDECAR_NAME)
         names.extend(windows_expected_files(version).values())
+        for arch in USER_BUNDLE_ARCHES:
+            names.append(user_bundle_filename(version, arch))
     return names
 
 
@@ -438,6 +457,59 @@ def collect_artifacts(dist_dir, version, work_dir, include_windows):
     return artifacts
 
 
+def read_user_bundle_checksum(dist_dir, filename):
+    """Return the sidecar digest, or None when the optional .sha256 is absent.
+
+    CI uploads the .sha256 sidecars next to the archives and we verify them when
+    present. The authoritative hash written to the manifest is always computed
+    from the archive bytes themselves, just like deb and Windows artifacts.
+    """
+    sidecar = Path(dist_dir) / (filename + USER_BUNDLE_CHECKSUM_SUFFIX)
+    if not sidecar.exists() and not sidecar.is_symlink():
+        return None
+    try:
+        text = sidecar.read_text(encoding="utf-8")
+    except (OSError, ValueError) as error:
+        raise UpdateError(
+            "cannot read {0}: {1}".format(sidecar.name, error)) from error
+    lines = text.splitlines()
+    if len(lines) != 1:
+        raise UpdateError(
+            "{0}: expected exactly one checksum line".format(sidecar.name))
+    match = USER_BUNDLE_SHA256_LINE_RE.match(lines[0])
+    if not match or match.group(2) != filename:
+        raise UpdateError(
+            "{0}: expected '<sha256>  {1}'".format(sidecar.name, filename))
+    return match.group(1)
+
+
+def inspect_user_bundles(dist_dir, version):
+    """Validate generated user-level offline installers and their checksums."""
+    dist_dir = Path(dist_dir)
+    results = []
+    for arch in USER_BUNDLE_ARCHES:
+        filename = user_bundle_filename(version, arch)
+        path = dist_dir / filename
+        if not path.is_file():
+            raise UpdateError("missing artifact: {0}".format(path))
+        expected_sha256 = read_user_bundle_checksum(dist_dir, filename)
+        sha256, size = file_sha256_and_size(path)
+        if expected_sha256 is not None and sha256 != expected_sha256:
+            raise UpdateError(
+                "{0}: checksum mismatch (sidecar {1}, actual {2})".format(
+                    filename, expected_sha256, sha256))
+        results.append({
+            "platform": "linux",
+            "arch": arch,
+            "variant": USER_BUNDLE_VARIANT,
+            "packageVersion": version,
+            "filename": filename,
+            "sha256": sha256,
+            "size": size,
+        })
+    return results
+
+
 def load_notes(notes_file, version):
     if not notes_file:
         return "KylinList {0}。".format(version)
@@ -467,22 +539,27 @@ def prepare_output(raw):
 
 
 def write_release(dist_dir, output, version, git_sha, notes, artifacts, partial,
-                  ci_info=None):
+                  ci_info=None, user_bundles=None):
     """Copy artifacts into the release layout and write manifest + RELEASE-INFO.
 
     ci_info is the GitHub Actions provenance object from build_ci_info(), or
-    None for local non-CI runs (no "ci" key is written then).
+    None for local non-CI runs (no "ci" key is written then). user_bundles are
+    optional user-level offline installer entries; the stable manifest stores
+    them in the independent top-level "userBundles" array and RELEASE-INFO
+    inventories them alongside the standard artifacts.
     """
     published = utc_timestamp()
     manifest_artifacts = []
+    manifest_user_bundles = []
     info_artifacts = []
-    for entry in artifacts:
+
+    def copy_entry(entry, manifest_entries):
         relative = artifact_relative_path(
             version, entry["platform"], entry["arch"], entry["variant"], entry["filename"])
         destination = output / "updates" / relative
         destination.parent.mkdir(parents=True, exist_ok=True)
         shutil.copy2(dist_dir / entry["filename"], destination)
-        manifest_artifacts.append({
+        manifest_entries.append({
             "platform": entry["platform"],
             "arch": entry["arch"],
             "variant": entry["variant"],
@@ -497,7 +574,13 @@ def write_release(dist_dir, output, version, git_sha, notes, artifacts, partial,
             "sha256": entry["sha256"],
             "size": entry["size"],
         })
-    manifest = build_manifest(version, notes, published, manifest_artifacts)
+
+    for entry in artifacts:
+        copy_entry(entry, manifest_artifacts)
+    for entry in user_bundles or ():
+        copy_entry(entry, manifest_user_bundles)
+    manifest = build_manifest(
+        version, notes, published, manifest_artifacts, manifest_user_bundles)
     manifest_path = output / "updates" / UPDATE_SCHEMA_DIR / CHANNEL / "manifest.json"
     manifest_path.parent.mkdir(parents=True, exist_ok=True)
     manifest_path.write_text(
@@ -528,8 +611,9 @@ def parse_args(argv):
                         help="commit SHA recorded in RELEASE-INFO.json (CI passes GITHUB_SHA)")
     parser.add_argument("--output", required=True, help="release directory to create")
     parser.add_argument("--allow-partial", choices=["linux"], default=None,
-                        help="local dry-run only: require just the four debs, skip Windows; "
-                             "RELEASE-INFO.json is marked partial and must never be published")
+                        help="local dry-run only: require just the four debs, skip Windows "
+                             "and userBundles; RELEASE-INFO.json is marked partial and must "
+                             "never be published")
     return parser.parse_args(argv)
 
 
@@ -567,16 +651,22 @@ def run(args):
     notes = load_notes(args.notes_file, args.version)
     with tempfile.TemporaryDirectory(prefix="kylinlist-manifest-") as work:
         artifacts = collect_artifacts(dist_dir, args.version, Path(work), include_windows)
+    user_bundles = inspect_user_bundles(dist_dir, args.version) if include_windows else []
     output = prepare_output(args.output)
     manifest, manifest_path = write_release(
-        dist_dir, output, args.version, git_sha, notes, artifacts, partial, ci_info)
+        dist_dir, output, args.version, git_sha, notes, artifacts, partial, ci_info,
+        user_bundles)
     print("==> {0}".format(manifest_path))
-    print("==> {0} ({1} artifacts, partial={2})".format(
-        output / "RELEASE-INFO.json", len(artifacts), partial))
+    print("==> {0} ({1} artifacts, {2} userBundles, partial={3})".format(
+        output / "RELEASE-INFO.json", len(artifacts), len(user_bundles), partial))
     if ci_info is not None:
         print("    ci: {0} run {1} ({2})".format(
             ci_info["repository"], ci_info["runId"], ci_info["runUrl"]))
     for artifact in manifest["artifacts"]:
+        print("    {0}/{1}/{2}: {3} ({4} bytes)".format(
+            artifact["platform"], artifact["arch"], artifact["variant"],
+            artifact["path"], artifact["size"]))
+    for artifact in manifest.get("userBundles", ()):
         print("    {0}/{1}/{2}: {3} ({4} bytes)".format(
             artifact["platform"], artifact["arch"], artifact["variant"],
             artifact["path"], artifact["size"]))

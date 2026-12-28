@@ -35,6 +35,10 @@ struct UpdateManifest {
     QString publishedAt;
     QString notes;
     QVector<UpdateArtifact> artifacts;
+    // 可选的用户级离线安装包数组（Linux variant=user-bundle）。
+    // 字段与 artifacts 项完全相同，但与 artifacts 严格分池选择，绝不跨安装形式回退。
+    QVector<UpdateArtifact> userBundles;
+
     // 可选的逐版本发布公告（协议 v1 扩展；旧清单没有该数组）。
     // 解析时已按版本升序规范化且版本互不重复。
     QVector<ReleaseNote> history;

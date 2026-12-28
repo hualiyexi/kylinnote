@@ -439,6 +439,11 @@ private slots:
     void taskDropReparentValidationAndPersistence();
     void taskDropListSectionValidatesMembership();
     void taskDropAtomicFailuresAndIdempotence();
+    void treeDropManualSiblingDomainsAndBoardSections();
+    void treeDropInsideTreeCycleAndMinimalRanks();
+    void treeDropPinnedOrderClosureAndIsolation();
+    void treeDropVersionSnapshotCounterAndConcurrency();
+    void migratesV9ToV11PinnedOrderAndDesktopColors();
     void createSubtaskInheritsDatesOnly();
     void backupRoundTripAndLegacyRejection();
     void backupValidationAndSqlRollbackAreAtomic();
@@ -455,6 +460,7 @@ private slots:
     void viewDefCrudCasTombstoneOutboxAndBackup();
     void attachmentContentImportContracts();
     void attachmentImportBytesTransactionsAndOpener();
+    void attachmentLegacySuffixMigrationAndRollback();
     void attachmentImageAndOfficeExtensionRegression();
 
 private:
@@ -496,8 +502,8 @@ void TaskTests::freshSchemaNeverMigratesLegacy()
     QString error;
     QVERIFY2(Database::instance().open(&error), qPrintable(error));
     QCOMPARE(Database::instance().path(), dbPath());
-    QCOMPARE(Database::schemaVersion(), 9);
-    QCOMPARE(scalar(QStringLiteral("PRAGMA user_version")).toInt(), 9);
+    QCOMPARE(Database::schemaVersion(), 11);
+    QCOMPARE(scalar(QStringLiteral("PRAGMA user_version")).toInt(), 11);
     QCOMPARE(scalar(QStringLiteral("PRAGMA application_id")).toInt(), Database::applicationId());
     QCOMPARE(scalar(QStringLiteral("SELECT COUNT(*) FROM entities")).toInt(), 0);
     QCOMPARE(inspect(legacy, QStringLiteral("SELECT title FROM notes")).toString(), QStringLiteral("旧数据"));
@@ -521,6 +527,7 @@ void TaskTests::freshSchemaNeverMigratesLegacy()
     // v8：全天结束日期是可空列，旧行为 NULL 即单日全天。
     QCOMPARE(columnMatchCount(entityColumns, QStringList() << QStringLiteral("all_day_date") << QStringLiteral("all_day_end_date")), 2);
     QCOMPARE(columnMatchCount(entityColumns, QStringList() << QStringLiteral("all_day_end_date"), true), 0);
+    QCOMPARE(columnMatchCount(entityColumns, QStringList() << QStringLiteral("pinned_order"), true), 1);
     QCOMPARE(columnMatchCount(folderColumns, QStringList() << QStringLiteral("parent_id")), 0);
     QCOMPARE(columnMatchCount(listColumns, QStringList() << QStringLiteral("kind")), 1);
     const QStringList listAppearance = QStringList() << QStringLiteral("icon") << QStringLiteral("color")
@@ -625,11 +632,21 @@ void TaskTests::rejectsWrongIdentityAndFutureVersion()
     QCOMPARE(inspect(v4, QStringLiteral("PRAGMA user_version")).toInt(), 4);
     QCOMPARE(inspect(v4, QStringLiteral("SELECT id FROM tasks")).toString(), QStringLiteral("legacy"));
     const QString future = m_directory->filePath(QStringLiteral("future.db"));
-    QVERIFY(seed(future, {QStringLiteral("CREATE TABLE future_data(id TEXT)"), QStringLiteral("PRAGMA user_version=10"),
-                          QStringLiteral("PRAGMA application_id=%1").arg(Database::applicationId())}));
+    QVERIFY(seed(future, {QStringLiteral("CREATE TABLE future_data(id TEXT)"), QStringLiteral("PRAGMA user_version=12"),
+                          QStringLiteral("PRAGMA application_id=%1").arg(Database::applicationId()),
+                          QStringLiteral("INSERT INTO future_data VALUES('keep')")}));
     QVERIFY(!Database::instance().openAt(future, &error));
-    QVERIFY(error.contains(QStringLiteral("v9")));
-    QCOMPARE(inspect(future, QStringLiteral("PRAGMA user_version")).toInt(), 10);
+    QVERIFY(error.contains(QStringLiteral("v11")));
+    QCOMPARE(inspect(future, QStringLiteral("PRAGMA user_version")).toInt(), 12);
+    // 旧 build/1.0.x 占用的 v10 明确拒绝且不改写，不走主线升级也不当未来版本放行。
+    const QString legacyTen = m_directory->filePath(QStringLiteral("legacy-v10.db"));
+    QVERIFY(seed(legacyTen, {QStringLiteral("CREATE TABLE ten_data(id TEXT)"), QStringLiteral("PRAGMA user_version=10"),
+                             QStringLiteral("PRAGMA application_id=%1").arg(Database::applicationId()),
+                             QStringLiteral("INSERT INTO ten_data VALUES('keep10')")}));
+    QVERIFY(!Database::instance().openAt(legacyTen, &error));
+    QVERIFY(error.contains(QStringLiteral("v10")) || error.contains(QStringLiteral("schema 10")));
+    QCOMPARE(inspect(legacyTen, QStringLiteral("PRAGMA user_version")).toInt(), 10);
+    QCOMPARE(inspect(legacyTen, QStringLiteral("SELECT id FROM ten_data")).toString(), QStringLiteral("keep10"));
     QVERIFY(!Database::instance().openAt(QString(), &error));
     QVERIFY(open());
 }
@@ -660,7 +677,9 @@ void TaskTests::migratesV5ToV8Atomically()
     QVERIFY(seed(v5, statements));
     QString error;
     QVERIFY2(Database::instance().openAt(v5, &error), qPrintable(error));   // 打开即迁移
-    QCOMPARE(inspect(v5, QStringLiteral("PRAGMA user_version")).toInt(), 9);
+    QCOMPARE(inspect(v5, QStringLiteral("PRAGMA user_version")).toInt(), 11);
+    QCOMPARE(columnMatchCount(tableInfoAt(v5, QStringLiteral("entities")), QStringList() << QStringLiteral("pinned_order"), true), 1);
+    QCOMPARE(inspect(v5, QStringLiteral("SELECT COUNT(*) FROM entities WHERE pinned_order<>0")).toInt(), 0);
     QCOMPARE(columnMatchCount(tableInfoAt(v5, QStringLiteral("entities")), QStringList() << QStringLiteral("all_day_end_date")), 1);
     QCOMPARE(columnMatchCount(tableInfoAt(v5, QStringLiteral("lists")),
                               QStringList() << QStringLiteral("icon") << QStringLiteral("color")
@@ -733,7 +752,7 @@ void TaskTests::migratesV6ToV8Atomically()
     QVERIFY(seed(v6, statements));
     QString error;
     QVERIFY2(Database::instance().openAt(v6, &error), qPrintable(error));   // 打开即迁移
-    QCOMPARE(inspect(v6, QStringLiteral("PRAGMA user_version")).toInt(), 9);
+    QCOMPARE(inspect(v6, QStringLiteral("PRAGMA user_version")).toInt(), 11);
     QCOMPARE(columnMatchCount(tableInfoAt(v6, QStringLiteral("entities")), QStringList() << QStringLiteral("all_day_end_date")), 1);
     QCOMPARE(columnMatchCount(tableInfoAt(v6, QStringLiteral("folders")), QStringList() << QStringLiteral("icon")), 1);
     QCOMPARE(inspect(v6, QStringLiteral("SELECT icon FROM folders WHERE id='%1'").arg(folder)).toString(), QString());
@@ -777,8 +796,8 @@ void TaskTests::migratesV7ToV8Atomically()
     QVERIFY(seed(v7, statements));
     QString error;
     QVERIFY2(Database::instance().openAt(v7, &error), qPrintable(error));   // 打开即迁移
-    QCOMPARE(inspect(v7, QStringLiteral("PRAGMA user_version")).toInt(), 9);
-    QCOMPARE(Database::schemaVersion(), 9);
+    QCOMPARE(inspect(v7, QStringLiteral("PRAGMA user_version")).toInt(), 11);
+    QCOMPARE(Database::schemaVersion(), 11);
     const QList<QVariantMap> columns = tableInfo(QStringLiteral("entities"));
     QCOMPARE(columnMatchCount(columns, QStringList() << QStringLiteral("all_day_date") << QStringLiteral("all_day_end_date")), 2);
     QCOMPARE(columnMatchCount(columns, QStringList() << QStringLiteral("all_day_end_date"), true), 0);   // 可空
@@ -794,8 +813,8 @@ void TaskTests::migratesV7ToV8Atomically()
         QVERIFY2(store.saveTask(value), qPrintable(store.lastError()));      // 升级后的库可以写入范围
     }
     Database::instance().close();
-    QVERIFY2(Database::instance().openAt(v7, &error), qPrintable(error));    // 已是 v9：直接打开，不再迁移
-    QCOMPARE(inspect(v7, QStringLiteral("PRAGMA user_version")).toInt(), 9);
+    QVERIFY2(Database::instance().openAt(v7, &error), qPrintable(error));    // 已是 v11：直接打开，不再迁移
+    QCOMPARE(inspect(v7, QStringLiteral("PRAGMA user_version")).toInt(), 11);
     {
         TaskStore reloaded(Database::instance().connection()); QVERIFY2(reloaded.load(), qPrintable(reloaded.lastError()));
         QCOMPARE(reloaded.entity(allDay).allDayDate, QDate(2026, 1, 31));
@@ -1791,7 +1810,7 @@ void TaskTests::attachmentContentImportContracts()
         const Attachment row = store.importAttachmentBytes(id, name, pkBytes);
         QVERIFY2(!row.id.isEmpty(), qPrintable(store.lastError()));
         QCOMPARE(row.originalName, name);
-        QVERIFY2(row.relativePath.endsWith(QStringLiteral("_") + extension), qPrintable(row.relativePath));
+        QVERIFY2(row.relativePath.endsWith(QStringLiteral(".") + extension), qPrintable(row.relativePath));
         QVERIFY(!row.relativePath.contains(QLatin1Char('/')));
         QCOMPARE(row.mime, QString::fromLatin1(entry.mime));
         QVERIFY(!row.mime.contains(QStringLiteral("macroEnabled"))); // 列表只允许小写 MIME
@@ -1808,7 +1827,7 @@ void TaskTests::attachmentContentImportContracts()
 
     const Attachment archive = store.importAttachmentBytes(id, QStringLiteral("原始压缩包.zip"), pkBytes);
     QVERIFY2(!archive.id.isEmpty(), qPrintable(store.lastError()));
-    QVERIFY(archive.relativePath.endsWith(QStringLiteral("_zip")));
+    QVERIFY(archive.relativePath.endsWith(QStringLiteral(".zip")));
     QCOMPARE(archive.mime, QStringLiteral("application/zip"));
     QCOMPARE(archive.isImage, false);
 
@@ -1817,7 +1836,7 @@ void TaskTests::attachmentContentImportContracts()
     const Attachment unicode = store.importAttachmentBytes(id, unicodeName, markdown);
     QVERIFY2(!unicode.id.isEmpty(), qPrintable(store.lastError()));
     QCOMPARE(unicode.originalName, unicodeName);
-    QVERIFY(unicode.relativePath.endsWith(QStringLiteral("_md")));
+    QVERIFY(unicode.relativePath.endsWith(QStringLiteral(".md")));
     QCOMPARE(unicode.mime, QStringLiteral("text/markdown"));
     QCOMPARE(readBytes(attachmentPath(unicode.relativePath)), markdown);
 
@@ -1843,7 +1862,7 @@ void TaskTests::attachmentContentImportContracts()
     QCOMPARE(boundaryName.size(), 512);
     const Attachment boundary = store.importAttachmentBytes(id, boundaryName, QByteArray("max-name"));
     QVERIFY2(!boundary.id.isEmpty(), qPrintable(store.lastError()));
-    QVERIFY(boundary.relativePath.endsWith(QStringLiteral("_txt")));
+    QVERIFY(boundary.relativePath.endsWith(QStringLiteral(".txt")));
 
     const int sizeDbBefore = scalar(QStringLiteral("SELECT COUNT(*) FROM attachments")).toInt();
     const int sizeFilesBefore = attachmentFileCount();
@@ -1861,7 +1880,7 @@ void TaskTests::attachmentContentImportContracts()
     QVERIFY2(!exact.id.isEmpty(), qPrintable(store.lastError()));
     QCOMPARE(exact.size, attachmentcodec::kMaximumAttachmentBytes);
     QCOMPARE(exact.sha256, AttachmentStore::sha256(maxBytes));
-    QVERIFY(exact.relativePath.endsWith(QStringLiteral("_bin")));
+    QVERIFY(exact.relativePath.endsWith(QStringLiteral(".bin")));
     QCOMPARE(exact.mime, QStringLiteral("application/octet-stream"));
     QCOMPARE(scalar(QStringLiteral("SELECT size FROM attachments WHERE id='%1'").arg(exact.id)).toLongLong(),
              attachmentcodec::kMaximumAttachmentBytes);
@@ -1885,12 +1904,12 @@ void TaskTests::attachmentImportBytesTransactionsAndOpener()
     QCOMPARE(openedPaths.size(), 1);
     QCOMPARE(openedPaths.first(), store.attachmentFilePath(xlsx));
     QCOMPARE(openedPaths.first(), attachmentPath(xlsx.relativePath));
-    QVERIFY(QFileInfo(openedPaths.first()).fileName().endsWith(QStringLiteral("_xlsx")));
+    QVERIFY(QFileInfo(openedPaths.first()).fileName().endsWith(QStringLiteral(".xlsx")));
     QCOMPARE(readBytes(openedPaths.first()), xlsxBytes);
     QVERIFY(store.openAttachment(xlsm.id));
     QCOMPARE(openedPaths.size(), 2);
     QCOMPARE(openedPaths.last(), attachmentPath(xlsm.relativePath));
-    QVERIFY(QFileInfo(openedPaths.last()).fileName().endsWith(QStringLiteral("_xlsm")));
+    QVERIFY(QFileInfo(openedPaths.last()).fileName().endsWith(QStringLiteral(".xlsm")));
     QCOMPARE(readBytes(openedPaths.last()), xlsxBytes);
 
     // readContent 的大小/SHA 校验必须先于 opener：同长度篡改不能触发打开。
@@ -1952,6 +1971,64 @@ void TaskTests::attachmentImportBytesTransactionsAndOpener()
     QCOMPARE(scalar(QStringLiteral("SELECT revision FROM entities WHERE id='%1'").arg(archivedTask)).toLongLong(), archivedRevision);
 }
 
+void TaskTests::attachmentLegacySuffixMigrationAndRollback()
+{
+    QVERIFY(open()); TaskStore store(Database::instance().connection()); QVERIFY(store.load());
+    const QString id = store.createTask(QStringLiteral("旧附件后缀迁移")); QVERIFY(!id.isEmpty());
+    const QByteArray text("plain-text-attachment");
+    const Attachment original = store.importAttachmentBytes(id, QStringLiteral("说明.txt"), text);
+    QVERIFY2(!original.id.isEmpty(), qPrintable(store.lastError()));
+    QVERIFY(original.relativePath.endsWith(QStringLiteral(".txt")));
+    const QString modernPath = attachmentPath(original.relativePath);
+    const QString legacyRelativePath = original.id + QStringLiteral("_txt");
+    const QString legacyPath = attachmentPath(legacyRelativePath);
+    const QString revisionSql = QStringLiteral("SELECT revision FROM entities WHERE id='%1'").arg(id);
+    const qint64 entityRevision = scalar(revisionSql).toLongLong();
+
+    // 模拟 1.3.0 初版已经落库的 UUID_txt：数据库与磁盘都必须是旧布局。
+    QVERIFY(QFile::rename(modernPath, legacyPath));
+    QVERIFY(execute(QStringLiteral("UPDATE attachments SET relative_path='%1' WHERE id='%2'")
+                        .arg(legacyRelativePath, original.id)));
+    QVERIFY(store.load());
+    QCOMPARE(store.attachments(id).first().relativePath, legacyRelativePath);
+    QVERIFY(QFile::exists(legacyPath)); QVERIFY(!QFile::exists(modernPath));
+
+    QStringList openedPaths;
+    store.setAttachmentOpener([&openedPaths](const QString &path) { openedPaths.append(path); return true; });
+    QVERIFY2(store.openAttachment(original.id), qPrintable(store.lastError()));
+    QCOMPARE(openedPaths.size(), 1);
+    QCOMPARE(openedPaths.first(), modernPath);
+    QCOMPARE(QFileInfo(openedPaths.first()).suffix(), QStringLiteral("txt"));
+    QCOMPARE(readBytes(openedPaths.first()), text);
+    QVERIFY(QFile::exists(modernPath)); QVERIFY(!QFile::exists(legacyPath));
+    QCOMPARE(store.attachments(id).first().relativePath, original.relativePath);
+    QCOMPARE(scalar(QStringLiteral("SELECT relative_path FROM attachments WHERE id='%1'").arg(original.id)).toString(),
+             original.relativePath);
+    QCOMPARE(scalar(revisionSql).toLongLong(), entityRevision); // 打开/迁移不推进任务正文 revision
+
+    // 数据库拒绝路径更新时，文件必须恢复旧名，且不能调用系统打开器。
+    QVERIFY(QFile::rename(modernPath, legacyPath));
+    QVERIFY(execute(QStringLiteral("UPDATE attachments SET relative_path='%1' WHERE id='%2'")
+                        .arg(legacyRelativePath, original.id)));
+    QVERIFY(store.load());
+    QVERIFY(execute(QStringLiteral("CREATE TRIGGER reject_attachment_path BEFORE UPDATE OF relative_path ON attachments "
+                                   "BEGIN SELECT RAISE(ABORT,'path update failure'); END")));
+    QVERIFY(!store.openAttachment(original.id));
+    QCOMPARE(openedPaths.size(), 1);
+    QVERIFY(QFile::exists(legacyPath)); QVERIFY(!QFile::exists(modernPath));
+    QCOMPARE(readBytes(legacyPath), text);
+    QCOMPARE(store.attachments(id).first().relativePath, legacyRelativePath);
+    QVERIFY(execute(QStringLiteral("DROP TRIGGER reject_attachment_path")));
+
+    // 故障解除后同一旧附件可以再次迁移，不需要重新上传。
+    QVERIFY2(store.openAttachment(original.id), qPrintable(store.lastError()));
+    QCOMPARE(openedPaths.size(), 2);
+    QCOMPARE(openedPaths.last(), modernPath);
+    QCOMPARE(QFileInfo(openedPaths.last()).suffix(), QStringLiteral("txt"));
+    QCOMPARE(readBytes(modernPath), text);
+    QVERIFY(!QFile::exists(legacyPath));
+}
+
 void TaskTests::attachmentImageAndOfficeExtensionRegression()
 {
     QVERIFY(open()); TaskStore store(Database::instance().connection()); QVERIFY(store.load());
@@ -1959,7 +2036,7 @@ void TaskTests::attachmentImageAndOfficeExtensionRegression()
     const QByteArray pkXlsx = QByteArray("PK\x03\x04", 4) + QByteArray("ooxml-payload");
     const Attachment office = store.importAttachmentBytes(id, QStringLiteral("带PK表头.xlsx"), pkXlsx);
     QVERIFY2(!office.id.isEmpty(), qPrintable(store.lastError()));
-    QVERIFY(office.relativePath.endsWith(QStringLiteral("_xlsx")));
+    QVERIFY(office.relativePath.endsWith(QStringLiteral(".xlsx")));
     QCOMPARE(office.mime, QStringLiteral("application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"));
     QVERIFY(!office.isImage);
 
@@ -1969,14 +2046,14 @@ void TaskTests::attachmentImageAndOfficeExtensionRegression()
     QVERIFY2(!noSuffix.id.isEmpty(), qPrintable(store.lastError()));
     QVERIFY(noSuffix.isImage);
     QCOMPARE(noSuffix.mime, QStringLiteral("image/png"));
-    QVERIFY2(noSuffix.relativePath.endsWith(QStringLiteral("_png")), qPrintable(noSuffix.relativePath));
+    QVERIFY2(noSuffix.relativePath.endsWith(QStringLiteral(".png")), qPrintable(noSuffix.relativePath));
     QCOMPARE(readBytes(attachmentPath(noSuffix.relativePath)), png);
 
     const Attachment wrongSuffix = store.importAttachmentBytes(id, QStringLiteral("误命名.xlsx"), png);
     QVERIFY2(!wrongSuffix.id.isEmpty(), qPrintable(store.lastError()));
     QVERIFY(wrongSuffix.isImage);
     QCOMPARE(wrongSuffix.mime, QStringLiteral("image/png"));
-    QVERIFY2(wrongSuffix.relativePath.endsWith(QStringLiteral("_png")), qPrintable(wrongSuffix.relativePath));
+    QVERIFY2(wrongSuffix.relativePath.endsWith(QStringLiteral(".png")), qPrintable(wrongSuffix.relativePath));
     QCOMPARE(readBytes(attachmentPath(wrongSuffix.relativePath)), png);
 }
 
@@ -2072,7 +2149,7 @@ void TaskTests::dateOnlyAndMidnightBackup()
     const QList<QVariantList> before = queryRows(QStringLiteral("SELECT * FROM entities ORDER BY id"));
     QVERIFY2(store.exportBackup(backupPath()), qPrintable(store.lastError()));
     const QJsonObject root = readMetadata(backupPath());
-    QCOMPARE(root.value(QStringLiteral("version")).toInt(), 5);
+    QCOMPARE(root.value(QStringLiteral("version")).toInt(), backupcodec::kVersion);
     const QJsonArray entities = root.value(QStringLiteral("entities")).toArray();
     QCOMPARE(entities.size(), 1);
     const QJsonObject exported = entities.first().toObject();
@@ -2088,7 +2165,7 @@ void TaskTests::dateOnlyAndMidnightBackup()
     QCOMPARE(store.entity(id).allDayDate, allDayDate);
     QCOMPARE(store.entity(id).startAt, startAt);
     QCOMPARE(store.entity(id).dueAt, dueAt);
-    QCOMPARE(scalar(QStringLiteral("PRAGMA user_version")).toInt(), 9);
+    QCOMPARE(scalar(QStringLiteral("PRAGMA user_version")).toInt(), 11);
 }
 
 // 全天范围：validate 规则、EntityCodec 读写（含没有该键的旧备份）、真正落库、关闭重开、备份导出再导入。
@@ -2278,6 +2355,7 @@ void TaskTests::entityCodecAndBackupRoundTrip()
     Entity note;
     note.id = newUuid(); note.kind = EntityKind::Note; note.title = QStringLiteral("保留任务字段的笔记");
     note.body = QStringLiteral("**完整正文**"); note.listId = newUuid(); note.sortOrder = 91; note.pinnedAt = created.addSecs(60);
+    note.pinnedOrder = 5;
     note.status = TaskStatus::Completed; note.completed = true; note.completedAt = created.addDays(1);
     note.startAt = created; note.dueAt = created.addDays(2); note.priority = 3;
     note.createdAt = created; note.updatedAt = created.addDays(1);
@@ -2298,6 +2376,7 @@ void TaskTests::entityCodecAndBackupRoundTrip()
     QCOMPARE(decoded.startAt, note.startAt); QCOMPARE(decoded.dueAt, note.dueAt); QCOMPARE(decoded.priority, 3);
     QCOMPARE(decoded.recurrenceSeriesId, note.recurrenceSeriesId); QCOMPARE(decoded.occurrenceKey, note.occurrenceKey);
     QCOMPARE(decoded.sortOrder, qint64(91)); QCOMPARE(decoded.pinnedAt, note.pinnedAt);
+    QCOMPARE(decoded.pinnedOrder, qint64(5));
     QCOMPARE(decoded.checklist.first().entityId, note.id); QCOMPARE(decoded.reminders.first().entityId, note.id);
     Entity invalid = note; invalid.parentId = note.id; QVERIFY(!entitycodec::validate(invalid, &error));
     invalid = note; invalid.kind = EntityKind::Task; invalid.completed = false; QVERIFY(!entitycodec::validate(invalid, &error));
@@ -2322,7 +2401,7 @@ void TaskTests::entityCodecAndBackupRoundTrip()
     const QVector<EntityEvent> events{first, second};
     const QJsonObject root = backupcodec::toJson(snapshot, events);
     QCOMPARE(root.value(QStringLiteral("format")).toString(), QStringLiteral("KylinList.Entities"));
-    QCOMPARE(root.value(QStringLiteral("version")).toInt(), 5);
+    QCOMPARE(root.value(QStringLiteral("version")).toInt(), backupcodec::kVersion);
     QCOMPARE(root.value(QStringLiteral("defaultTimezone")).toString(), QStringLiteral("UTC"));
     QCOMPARE(root.value(QStringLiteral("entities")).toArray().size(), 1);
     QCOMPARE(root.value(QStringLiteral("events")).toArray().size(), 2);
@@ -2343,6 +2422,22 @@ void TaskTests::entityCodecAndBackupRoundTrip()
     QCOMPARE(restored.lists.first().icon, QStringLiteral("👨‍👩‍👧‍👦"));
     QCOMPARE(restored.lists.first().color, QStringLiteral("#FF8800"));
     QCOMPARE(restored.lists.first().archivedAtUtcMs, qint64(0));
+    QCOMPARE(restored.entities.first().entity.pinnedOrder, qint64(5));
+    // v5 备份缺 pinnedOrder 键：读入按未手排 0 处理；v6 非法负 pinnedOrder 拒绝。
+    {
+        QJsonObject v5Root = root; v5Root.insert(QStringLiteral("version"), 5);
+        QJsonArray v5Entities = v5Root.value(QStringLiteral("entities")).toArray();
+        QJsonObject v5Entity = v5Entities.first().toObject(); v5Entity.remove(QStringLiteral("pinnedOrder"));
+        v5Entities.replace(0, v5Entity); v5Root.insert(QStringLiteral("entities"), v5Entities);
+        EntitySnapshot v5Restored;
+        QVERIFY2(backupcodec::fromJson(v5Root, &v5Restored, &restoredEvents, &restoredTimezone, &error), qPrintable(error));
+        QCOMPARE(v5Restored.entities.first().entity.pinnedOrder, qint64(0));
+        QJsonObject badV6 = v5Root; badV6.insert(QStringLiteral("version"), 6);
+        QJsonObject badPinEntity = v5Entity; badPinEntity.insert(QStringLiteral("pinnedOrder"), -1);
+        QJsonArray badPinEntities; badPinEntities.append(badPinEntity); badV6.insert(QStringLiteral("entities"), badPinEntities);
+        EntitySnapshot rejectedPin;
+        QVERIFY(!backupcodec::fromJson(badV6, &rejectedPin, &restoredEvents, &restoredTimezone, &error));
+    }
     QCOMPARE(restored.entities.first().entity.kind, EntityKind::Note); QCOMPARE(restored.entities.first().entity.body, note.body);
     QCOMPARE(restoredEvents.size(), 2); QVERIFY(!restoredEvents.first().oldValue.isValid());
     QCOMPARE(restoredEvents.first().newValue.toString(), note.body);
@@ -2402,8 +2497,8 @@ void TaskTests::entityCodecAndBackupRoundTrip()
     QVERIFY2(backupcodec::fromJson(v3Root, &v3Restored, &restoredEvents, &restoredTimezone, &error), qPrintable(error));
     QCOMPARE(v3Restored.lists.first().icon, QStringLiteral("👨‍👩‍👧‍👦"));
     QVERIFY(v3Restored.folders.first().icon.isEmpty());
-    // 未来版本与非法外观拒绝（旧程序同样拒绝 v4）。
-    old = root; old.insert(QStringLiteral("version"), 6);
+    // 未来版本（当前 v6，拒绝 v7+）与非法外观拒绝（旧程序同样拒绝新 v6）。
+    old = root; old.insert(QStringLiteral("version"), backupcodec::kVersion + 1);
     QVERIFY(!backupcodec::fromJson(old, &rejected, &restoredEvents, &restoredTimezone, &error));
     old = root; QJsonArray badFolders = old.value(QStringLiteral("folders")).toArray();
     QJsonObject badFolder = badFolders.first().toObject(); badFolder.insert(QStringLiteral("icon"), QString(17, QChar(0x4E2D)));
@@ -3937,7 +4032,599 @@ void TaskTests::taskDropAtomicFailuresAndIdempotence()
     QCOMPARE(stale.entity(a).allDayDate, today);
 }
 
-// 子任务创建：继承日期/时区/清单/段落，不继承置顶、提醒、重复、完成状态；非法父项拒绝。
+// 树拖放 manual/siblings：真实兄弟域、根同清单同分区、看板跨分区整棵分支同步 sectionId、不隐式改父。
+void TaskTests::treeDropManualSiblingDomainsAndBoardSections()
+{
+    QVERIFY(open()); TaskStore store(Database::instance().connection()); QVERIFY(store.load());
+    const QString list = store.createList(QStringLiteral("树拖放清单"));
+    const QString otherList = store.createList(QStringLiteral("另一清单"));
+    const QString s1 = store.createSection(list, QStringLiteral("分区一"));
+    const QString s2 = store.createSection(list, QStringLiteral("分区二"));
+    QVERIFY(isUuid(s1) && isUuid(s2));
+
+    const auto setEntity = [&](const QString &id, const std::function<void(Entity &)> &fn) {
+        Entity value = store.entity(id); fn(value); return store.saveTask(value);
+    };
+    const QString r1 = store.createTask(QStringLiteral("根一"), list, s1);
+    const QString r2 = store.createTask(QStringLiteral("根二"), list, s1);
+    const QString r3 = store.createTask(QStringLiteral("根三"), list, s1);
+    QVERIFY(setEntity(r1, [](Entity &e) { e.sortOrder = 10; e.allDayDate = QDate(2026, 12, 20); }));
+    QVERIFY(setEntity(r2, [](Entity &e) { e.sortOrder = 20; e.priority = 3; }));
+    QVERIFY(setEntity(r3, [](Entity &e) { e.sortOrder = 30; }));
+
+    const QString c1 = store.createSubtask(QStringLiteral("子一"), r1);
+    const QString c2 = store.createSubtask(QStringLiteral("子二"), r1);
+    const QString g1 = store.createSubtask(QStringLiteral("孙一"), c1);
+    const QString anchor = store.createTask(QStringLiteral("异父根"), list, s1);
+    const QString otherKid = store.createSubtask(QStringLiteral("异父子"), anchor);
+    QVERIFY(isUuid(c1) && isUuid(c2) && isUuid(g1) && isUuid(otherKid));
+    QVERIFY(setEntity(c1, [](Entity &e) { e.sortOrder = 5; }));
+    QVERIFY(setEntity(c2, [](Entity &e) { e.sortOrder = 9; }));
+    QVERIFY(setEntity(otherKid, [](Entity &e) { e.sortOrder = 77; }));
+    const QString noteRoot = store.createNote(QStringLiteral("清单笔记"), list, s1);
+    QVERIFY(setEntity(anchor, [](Entity &e) { e.sortOrder = 40; }));
+    QVERIFY(setEntity(noteRoot, [](Entity &e) { e.sortOrder = 50; }));
+
+    const QString s2a = store.createTask(QStringLiteral("二区甲"), list, s2);
+    const QString s2b = store.createTask(QStringLiteral("二区乙"), list, s2);
+    QVERIFY(setEntity(s2a, [](Entity &e) { e.sortOrder = 10; }));
+    QVERIFY(setEntity(s2b, [](Entity &e) { e.sortOrder = 20; }));
+    const QString foreignRoot = store.createTask(QStringLiteral("他清单根"), otherList, QString());
+
+    const auto domainOrder = [&store](const QString &listId, const QString &sectionId, const QString &parentId) {
+        QVector<Entity> rows;
+        for (const Entity &e : store.entities()) {
+            if (e.deleted || e.listId != listId || e.parentId != parentId) continue;
+            if (parentId.isEmpty() && e.sectionId != sectionId) continue;
+            rows.append(e);
+        }
+        std::sort(rows.begin(), rows.end(), [](const Entity &a, const Entity &b) {
+            if (a.sortOrder != b.sortOrder) return a.sortOrder < b.sortOrder;
+            if (a.createdAt != b.createdAt) return a.createdAt > b.createdAt;
+            return a.id < b.id;
+        });
+        QStringList ids; for (const Entity &e : rows) ids.append(e.id); return ids;
+    };
+    const QString rowsSql = QStringLiteral("SELECT * FROM entities ORDER BY id");
+    const QString eventsSql = QStringLiteral("SELECT COUNT(*) FROM entity_events");
+
+    // siblings 纯换位：子域内调序，根域与异父域完全不动。
+    const QString vBeforeSiblings = store.dropVersion();
+    QVERIFY2(store.moveEntityForTreeDrop(c2, c1, QStringLiteral("before"), QStringLiteral("siblings")), qPrintable(store.lastError()));
+    QVERIFY(store.dropVersion() != vBeforeSiblings);
+    QCOMPARE(store.entity(c2).sortOrder, 0);
+    QCOMPARE(store.entity(c1).sortOrder, 1);
+    QCOMPARE(domainOrder(list, s1, r1), QStringList({c2, c1}));
+    QCOMPARE(store.entity(r1).sortOrder, 10); QCOMPARE(store.entity(r2).sortOrder, 20);
+    QCOMPARE(store.entity(otherKid).sortOrder, 77);
+    QCOMPARE(store.entity(g1).parentId, c1); QCOMPARE(store.entity(g1).sectionId, s1);
+
+    // 非同一真实兄弟域 / siblings 非前后落点 / 隐式改父：整批零写入。
+    const auto rejectedAgainst = [&](const QList<QVariantList> &rowsSnapshot,
+                                     const QList<QVariantList> &eventsSnapshot, const QString &versionSnapshot) {
+        return [&store, &rowsSql, &eventsSql, rowsSnapshot, eventsSnapshot, versionSnapshot](
+                   const QString &src, const QString &tgt, const QString &pl, const QString &md,
+                   const QString &listId, const QString &sectionId) {
+            QVERIFY2(!store.moveEntityForTreeDrop(src, tgt, pl, md, listId, sectionId), qPrintable(pl + QLatin1Char('/') + md));
+            QVERIFY(!store.lastError().isEmpty());
+            QCOMPARE(queryRows(rowsSql), rowsSnapshot);
+            QCOMPARE(queryRows(eventsSql), eventsSnapshot);
+            QCOMPARE(store.dropVersion(), versionSnapshot);
+        };
+    };
+    const auto rowsBefore = queryRows(rowsSql), eventsBefore = queryRows(eventsSql);
+    const auto rejected = rejectedAgainst(rowsBefore, eventsBefore, store.dropVersion());
+    rejected(r2, c1, QStringLiteral("before"), QStringLiteral("siblings"), QString(), QString());      // 根与子不同兄弟域
+    rejected(c1, otherKid, QStringLiteral("before"), QStringLiteral("siblings"), QString(), QString()); // 异父
+    rejected(r1, s2a, QStringLiteral("before"), QStringLiteral("siblings"), QString(), QString());      // 不同分区的根
+    rejected(c2, c1, QStringLiteral("inside"), QStringLiteral("siblings"), QString(), QString());       // siblings 不支持 inside
+    rejected(r2, c1, QStringLiteral("before"), QStringLiteral("manual"), QString(), QString());         // 根不能排到子旁变子
+    rejected(c1, r2, QStringLiteral("before"), QStringLiteral("manual"), QString(), QString());         // 子不能排到根旁脱父
+    rejected(c1, otherKid, QStringLiteral("before"), QStringLiteral("manual"), QString(), QString());   // 不能跨父调整
+    rejected(r2, foreignRoot, QStringLiteral("before"), QStringLiteral("manual"), QString(), QString());// 跨普通清单根
+    rejected(r2, foreignRoot, QStringLiteral("inside"), QStringLiteral("manual"), QString(), QString());
+
+    // manual 同父子重排与根跨看板分区：整棵分支同步 sectionId，后代 sortOrder/parentId 不动。
+    QVERIFY2(store.moveEntityForTreeDrop(c1, c2, QStringLiteral("after"), QStringLiteral("manual")), qPrintable(store.lastError()));
+    QCOMPARE(domainOrder(list, s1, r1), QStringList({c2, c1}));
+    QCOMPARE(store.entity(c1).parentId, r1);
+    const QDateTime pinBefore = utc(2026, 12, 1, 9, 0);
+    QVERIFY(store.setPinnedAt(r1, pinBefore));
+    QVERIFY(setEntity(r1, [](Entity &e) { e.priority = 2; }));
+    const Entity c1BeforeBranchMove = store.entity(c1), g1BeforeBranchMove = store.entity(g1);
+    QVERIFY2(store.moveEntityForTreeDrop(r1, s2b, QStringLiteral("before"), QStringLiteral("manual")), qPrintable(store.lastError()));
+    QCOMPARE(domainOrder(list, s2, QString()), QStringList({s2a, r1, s2b}));
+    QCOMPARE(domainOrder(list, s1, QString()), QStringList({r2, r3, anchor, noteRoot}));
+    QCOMPARE(store.entity(r1).sectionId, s2);
+    QCOMPARE(store.entity(r1).parentId, QString());
+    QCOMPARE(store.entity(c1).sectionId, s2); QCOMPARE(store.entity(c2).sectionId, s2);
+    QCOMPARE(store.entity(g1).sectionId, s2);
+    QCOMPARE(store.entity(c1).parentId, c1BeforeBranchMove.parentId);
+    QCOMPARE(store.entity(g1).parentId, c1);
+    QCOMPARE(store.entity(c1).sortOrder, c1BeforeBranchMove.sortOrder);
+    QCOMPARE(store.entity(g1).sortOrder, g1BeforeBranchMove.sortOrder);
+    QCOMPARE(store.entity(r1).pinnedAt, pinBefore);
+    QCOMPARE(store.entity(r1).priority, 2);
+    QCOMPARE(store.entity(r1).allDayDate, QDate(2026, 12, 20));          // 看板跨分区不改计划日期
+    QCOMPARE(store.entity(otherKid).sectionId, s1); QCOMPARE(store.entity(otherKid).sortOrder, 77);
+
+    // manual section：子项明确移到看板分区即成为该分区末尾的根（显式脱离），整棵分支同步 sectionId。
+    QVERIFY2(store.moveEntityForTreeDrop(c2, QString(), QStringLiteral("section"), QStringLiteral("manual"),
+                                        list, s1), qPrintable(store.lastError()));
+    QCOMPARE(store.entity(c2).parentId, QString()); QCOMPARE(store.entity(c2).sectionId, s1);
+    QCOMPARE(domainOrder(list, s1, QString()).last(), c2);
+    const Entity g1SortBefore = store.entity(g1);
+    QVERIFY2(store.moveEntityForTreeDrop(c1, QStringLiteral("ignored-anchor"), QStringLiteral("section"), QStringLiteral("manual"),
+                                        list, QString()), qPrintable(store.lastError()));
+    QCOMPARE(store.entity(c1).parentId, QString()); QCOMPARE(store.entity(c1).sectionId, QString());
+    QCOMPARE(store.entity(g1).sectionId, QString());                    // 后代 g1 仍属 c1 但分区收拢一致
+    QCOMPARE(store.entity(g1).parentId, c1);
+    QCOMPARE(store.entity(g1).sortOrder, g1SortBefore.sortOrder);
+    QCOMPARE(domainOrder(list, QString(), QString()).last(), c1);       // append 到未分区根末尾
+
+    // 目标 sectionId 不属于 listId、不存在分区、跨清单：零写入拒绝。
+    const auto rowsBeforeSectionErrors = queryRows(rowsSql);
+    const auto eventsBeforeSectionErrors = queryRows(eventsSql);
+    const auto rejectedSection = rejectedAgainst(rowsBeforeSectionErrors, eventsBeforeSectionErrors, store.dropVersion());
+    rejectedSection(r3, QString(), QStringLiteral("section"), QStringLiteral("manual"), list, newUuid());
+    rejectedSection(r3, QString(), QStringLiteral("section"), QStringLiteral("manual"), otherList, s2);
+    rejectedSection(r3, QString(), QStringLiteral("section"), QStringLiteral("manual"), otherList, QString());
+    rejectedSection(r3, QString(), QStringLiteral("inside"), QStringLiteral("bogus-mode"), list, s1);
+
+    // 重开持久化核对。
+    QVERIFY(store.load());
+    QCOMPARE(store.entity(c1).parentId, QString());
+    QCOMPARE(store.entity(g1).sectionId, QString());
+    QCOMPARE(domainOrder(list, s2, QString()), QStringList({s2a, r1, s2b}));
+}
+
+void TaskTests::treeDropInsideTreeCycleAndMinimalRanks()
+{
+    QVERIFY(open()); TaskStore store(Database::instance().connection()); QVERIFY(store.load());
+    const QString list = store.createList(QStringLiteral("设父整树清单"));
+    const QString otherList = store.createList(QStringLiteral("外部清单"));
+    const QString sa = store.createSection(list, QStringLiteral("源分区"));
+    const QString sb = store.createSection(list, QStringLiteral("目标分区"));
+    const QString parent = store.createTask(QStringLiteral("目标父"), list, sb);
+    const QString k1 = store.createSubtask(QStringLiteral("目标子一"), parent);
+    const QString k2 = store.createSubtask(QStringLiteral("目标子二"), parent);
+    Entity k1v = store.entity(k1); k1v.sortOrder = 5; QVERIFY(store.saveTask(k1v));
+    Entity k2v = store.entity(k2); k2v.sortOrder = 9; QVERIFY(store.saveTask(k2v));
+
+    const QString src = store.createTask(QStringLiteral("源分支根"), list, sa);
+    Entity sv = store.entity(src); sv.allDayDate = QDate(2026, 12, 25); sv.priority = 3; QVERIFY(store.saveTask(sv));
+    const QDateTime pin = utc(2026, 12, 2, 8, 0); QVERIFY(store.setPinnedAt(src, pin));
+    const QString cA = store.createSubtask(QStringLiteral("分支子A"), src);
+    const QString cB = store.createSubtask(QStringLiteral("分支子B"), src);
+    const QString grand = store.createSubtask(QStringLiteral("分支孙"), cA);
+    Entity cAv = store.entity(cA); cAv.sortOrder = 30; QVERIFY(store.saveTask(cAv));
+    Entity cBv = store.entity(cB); cBv.sortOrder = 10; QVERIFY(store.saveTask(cBv));   // cB 排在 cA 前
+
+    const QString outsideRoot = store.createTask(QStringLiteral("旁支根"), list, sa);
+    const QString outsideKid = store.createSubtask(QStringLiteral("旁支子"), outsideRoot);
+    Entity outsideKidV = store.entity(outsideKid); outsideKidV.sortOrder = 88; QVERIFY(store.saveTask(outsideKidV));
+    const qint64 outsideRootRevision = scalar(QStringLiteral("SELECT revision FROM entities WHERE id='%1'").arg(outsideRoot)).toLongLong();
+
+    QVERIFY2(store.moveEntityForTreeDrop(src, parent, QStringLiteral("inside"), QStringLiteral("manual")),
+             qPrintable(store.lastError()));
+    QCOMPARE(store.entity(src).parentId, parent);
+    QCOMPARE(store.entity(src).listId, list);
+    QCOMPARE(store.entity(src).sectionId, sb);                          // 收拢到 target 真实分区 SB
+    QCOMPARE(store.entity(src).pinnedAt, pin);
+    QCOMPARE(store.entity(src).priority, 3);
+    QCOMPARE(store.entity(src).allDayDate, QDate(2026, 12, 25));
+    QCOMPARE(store.entity(src).status, TaskStatus::Active);
+
+    for (const QString &descendant : {cA, cB, grand}) {
+        QCOMPARE(store.entity(descendant).sectionId, sb);               // 整树 listId/sectionId 一致
+        QCOMPARE(store.entity(descendant).listId, list);
+    }
+    QCOMPARE(store.entity(cA).parentId, src); QCOMPARE(store.entity(cB).parentId, src);
+    QCOMPARE(store.entity(grand).parentId, cA);
+    QCOMPARE(store.entity(cA).sortOrder, qint64(30));                   // 后代 sortOrder 完全未写
+    QCOMPARE(store.entity(cB).sortOrder, qint64(10));                   // cB 仍在 cA 前（内部顺序不变）
+    QVERIFY(store.entity(cB).sortOrder < store.entity(cA).sortOrder);
+    QCOMPARE(scalar(QStringLiteral("SELECT revision FROM entities WHERE id='%1'").arg(outsideRoot)).toLongLong(),
+             outsideRootRevision);                                      // 无关域完全未写（revision 不动）
+
+    QVector<Entity> kids;
+    for (const Entity &e : store.entities()) if (e.parentId == parent && !e.deleted) kids.append(e);
+    std::sort(kids.begin(), kids.end(), [](const Entity &a, const Entity &b) { return a.sortOrder < b.sortOrder; });
+    QCOMPARE(kids.size(), 3);
+    QCOMPARE(kids.at(0).id, k1); QCOMPARE(kids.at(0).sortOrder, qint64(0));
+    QCOMPARE(kids.at(1).id, k2); QCOMPARE(kids.at(1).sortOrder, qint64(1));
+    QCOMPARE(kids.at(2).id, src); QCOMPARE(kids.at(2).sortOrder, qint64(2));
+    QCOMPARE(store.entity(outsideKid).sortOrder, qint64(88));
+    QCOMPARE(store.entity(outsideKid).sectionId, sa);
+
+    // 幂等与重开持久化：已处于末尾时再次同样 inside 零写入、dropVersion 不变。
+    const QString rowsSql = QStringLiteral("SELECT * FROM entities ORDER BY id");
+    const auto rowsAfterFirst = queryRows(rowsSql);
+    const QString versionAfterFirst = store.dropVersion();
+    QVERIFY(store.moveEntityForTreeDrop(src, parent, QStringLiteral("inside"), QStringLiteral("manual")));
+    QCOMPARE(queryRows(rowsSql), rowsAfterFirst);
+    QCOMPARE(store.dropVersion(), versionAfterFirst);
+    QVERIFY(store.load());
+    QCOMPARE(store.entity(src).parentId, parent);
+    QCOMPARE(store.entity(grand).sectionId, sb);
+    QCOMPARE(store.entity(cB).sortOrder, qint64(10));
+
+    // 资格夹具（均在快照前就绪）。
+    const QString doneParent = store.createTask(QStringLiteral("已完成父"), list, sb);
+    QVERIFY(store.setCompleted(doneParent, true));
+    const QString doneSrc = store.createTask(QStringLiteral("已完成源"), list, sa);
+    QVERIFY(store.setCompleted(doneSrc, true));
+    const QString abandonParent = store.createTask(QStringLiteral("放弃父"), list, sb);
+    QVERIFY(store.abandonTask(abandonParent));
+    const QString noteInList = store.createNote(QStringLiteral("同清单笔记"), list, sb);
+    const QString foreignParent = store.createTask(QStringLiteral("他清单父"), otherList);
+    const QString archList = store.createList(QStringLiteral("归档清单"));
+    const QString archTarget = store.createTask(QStringLiteral("归档目标"), archList);
+    QVERIFY(store.setListArchived(archList, true));
+    const QString trashSrc = store.createTask(QStringLiteral("回收源"), list, sa);
+    QVERIFY(store.trashTask(trashSrc));
+    const QString trashTarget = store.createTask(QStringLiteral("回收目标"), list, sb);
+    QVERIFY(store.trashTask(trashTarget));
+
+    const auto rowsLocked = queryRows(rowsSql);
+    const auto eventsLocked = queryRows(QStringLiteral("SELECT COUNT(*) FROM entity_events"));
+    const QString versionLocked = store.dropVersion();
+    const auto rejectInside = [&](const QString &sourceId, const QString &targetId) {
+        QVERIFY(!store.moveEntityForTreeDrop(sourceId, targetId, QStringLiteral("inside"), QStringLiteral("manual")));
+        QVERIFY(!store.lastError().isEmpty());
+        QCOMPARE(queryRows(rowsSql), rowsLocked);
+        QCOMPARE(queryRows(QStringLiteral("SELECT COUNT(*) FROM entity_events")), eventsLocked);
+        QCOMPARE(store.dropVersion(), versionLocked);
+    };
+    rejectInside(src, src);                                             // 自身
+    rejectInside(src, grand);                                           // 后代（跨多级祖先链：src -> cA -> grand）
+    rejectInside(parent, cA);                                           // parent -> src -> cA：父移入其后代
+    rejectInside(noteInList, parent);                                   // 笔记不能作为子任务
+    rejectInside(k1, noteInList);                                       // 笔记不能作为父任务
+    rejectInside(doneSrc, parent);                                      // 非活动源
+    rejectInside(k1, doneParent);                                       // 非活动目标父
+    rejectInside(k1, abandonParent);                                    // 放弃目标父
+    rejectInside(src, foreignParent);                                   // 跨清单 inside
+    rejectInside(src, archTarget);                                      // 目标在归档清单
+    rejectInside(trashSrc, parent);                                     // 源在回收站
+    rejectInside(k1, trashTarget);                                      // 目标在回收站
+}
+
+void TaskTests::treeDropPinnedOrderClosureAndIsolation()
+{
+    QVERIFY(open()); TaskStore store(Database::instance().connection()); QVERIFY(store.load());
+    const QString list1 = store.createList(QStringLiteral("置顶清单一"));
+    const QString list2 = store.createList(QStringLiteral("置顶清单二"));
+    const QString pA = store.createTask(QStringLiteral("置顶A"), list1);
+    const QString pB = store.createTask(QStringLiteral("置顶B"), list2);
+    const QString pC = store.createTask(QStringLiteral("置顶C"), list1);
+    const QDateTime t1 = utc(2026, 12, 1, 8, 0), t2 = utc(2026, 12, 2, 8, 0), t3 = utc(2026, 12, 3, 8, 0);
+    QVERIFY(store.setPinnedAt(pA, t1)); QVERIFY(store.setPinnedAt(pB, t2)); QVERIFY(store.setPinnedAt(pC, t3));
+
+    const auto setFields = [&](const QString &id, qint64 sortOrder, int priority, const QDate &day) {
+        Entity e = store.entity(id); e.sortOrder = sortOrder; e.priority = priority; e.allDayDate = day;
+        return store.saveTask(e);
+    };
+    QVERIFY(setFields(pA, 50, 1, QDate(2026, 12, 20)));
+    QVERIFY(setFields(pB, 60, 2, QDate(2026, 12, 21)));
+    QVERIFY(setFields(pC, 70, 3, QDate(2026, 12, 22)));
+    QCOMPARE(store.entity(pA).pinnedOrder, qint64(0));                  // setPinnedAt/saveTask 不改 pinnedAt 后保持 0
+
+    // 非闭包成员：置顶非根、已完成置顶、回收置顶、归档清单置顶、普通未置顶。
+    const QString childPin = store.createSubtask(QStringLiteral("置顶子任务"), pA);
+    QVERIFY(store.setPinnedAt(childPin, t2.addSecs(30)));
+    const QString donePin = store.createTask(QStringLiteral("已完成置顶"), list1);
+    QVERIFY(store.setPinnedAt(donePin, t2.addSecs(60))); QVERIFY(store.setCompleted(donePin, true));
+    const QString trashPin = store.createTask(QStringLiteral("回收置顶"), list1);
+    QVERIFY(store.setPinnedAt(trashPin, t2.addSecs(90))); QVERIFY(store.trashTask(trashPin));
+    const QString archList = store.createList(QStringLiteral("归档置顶清单"));
+    const QString archPin = store.createTask(QStringLiteral("归档置顶"), archList);
+    QVERIFY(store.setPinnedAt(archPin, t2.addSecs(120)));
+    QVERIFY(store.setListArchived(archList, true));
+    const QString plain = store.createTask(QStringLiteral("未置顶"), list1);
+
+    // 初始闭包展示序（0 组按 pinnedAt 降序）：[pC, pB, pA]。
+    // pA before pC -> 手排后期望 [pA, pC, pB]，pinnedOrder 为 1,2,3。
+    QVERIFY2(store.moveEntityForTreeDrop(pA, pC, QStringLiteral("before"), QStringLiteral("pinned")),
+             qPrintable(store.lastError()));
+    QCOMPARE(store.entity(pA).pinnedOrder, qint64(1));
+    QCOMPARE(store.entity(pC).pinnedOrder, qint64(2));
+    QCOMPARE(store.entity(pB).pinnedOrder, qint64(3));
+    // 跨清单全局手排绝不动 sortOrder、时间、priority、pinnedAt、归属与状态。
+    QCOMPARE(store.entity(pA).sortOrder, qint64(50)); QCOMPARE(store.entity(pC).sortOrder, qint64(70));
+    QCOMPARE(store.entity(pB).sortOrder, qint64(60));
+    QCOMPARE(store.entity(pA).priority, 1); QCOMPARE(store.entity(pB).priority, 2); QCOMPARE(store.entity(pC).priority, 3);
+    QCOMPARE(store.entity(pA).allDayDate, QDate(2026, 12, 20));
+    QCOMPARE(store.entity(pB).allDayDate, QDate(2026, 12, 21));
+    QCOMPARE(store.entity(pC).allDayDate, QDate(2026, 12, 22));
+    QCOMPARE(store.entity(pA).pinnedAt, t1); QCOMPARE(store.entity(pB).pinnedAt, t2); QCOMPARE(store.entity(pC).pinnedAt, t3);
+    QCOMPARE(store.entity(pB).listId, list2);
+    // 非闭包成员 pinnedOrder 保持 0。
+    for (const QString &excluded : {childPin, donePin, trashPin, archPin, plain})
+        QCOMPARE(store.entity(excluded).pinnedOrder, qint64(0));
+
+    // 持久化与幂等：已排好再次同样移动 -> dropVersion 与 revision 不变。
+    QVERIFY(store.load());
+    QCOMPARE(store.entity(pA).pinnedOrder, qint64(1)); QCOMPARE(store.entity(pC).pinnedOrder, qint64(2));
+    const QString rowsSql = QStringLiteral("SELECT * FROM entities ORDER BY id");
+    const auto rankedRows = queryRows(rowsSql);
+    const QString rankedVersion = store.dropVersion();
+    QVERIFY(store.moveEntityForTreeDrop(pA, pC, QStringLiteral("before"), QStringLiteral("pinned")));
+    QCOMPARE(queryRows(rowsSql), rankedRows); QCOMPARE(store.dropVersion(), rankedVersion);
+
+    // 再次手排 pB before pA -> [pB, pA, pC]；随后新置顶 pinnedOrder=0 位于最上方且不扰动手排序列。
+    QVERIFY(store.moveEntityForTreeDrop(pB, pA, QStringLiteral("before"), QStringLiteral("pinned")));
+    QCOMPARE(store.entity(pB).pinnedOrder, qint64(1));
+    QCOMPARE(store.entity(pA).pinnedOrder, qint64(2));
+    QCOMPARE(store.entity(pC).pinnedOrder, qint64(3));
+    const QString pNew = store.createTask(QStringLiteral("新置顶"), list1);
+    QVERIFY(store.setPinnedAt(pNew, utc(2026, 12, 5, 8, 0)));
+    QCOMPARE(store.entity(pNew).pinnedOrder, qint64(0));
+    // 取消再重新置顶已手排项：回到未手排 0。
+    QVERIFY(store.setPinnedAt(pB, QDateTime()));
+    QVERIFY(store.setPinnedAt(pB, utc(2026, 12, 6, 8, 0)));
+    QCOMPARE(store.entity(pB).pinnedOrder, qint64(0));
+
+    // 普通 saveTask 编辑正文/标题不改变已手排的 pinnedOrder（例如 pA=2）。
+    Entity editA = store.entity(pA); editA.body = QStringLiteral("正文更新"); QVERIFY(store.saveTask(editA));
+    QCOMPARE(store.entity(pA).pinnedOrder, qint64(2));
+
+    // 归档/回收/非闭包/非 before-after 目标一律拒绝且零写入。
+    const QString archPinnedSource = store.createTask(QStringLiteral("先置顶后归档"), list2);
+    QVERIFY(store.setPinnedAt(archPinnedSource, t1));
+    const QString archList2 = store.createList(QStringLiteral("后归档清单二"));
+    Entity movedArch = store.entity(archPinnedSource); movedArch.listId = archList2; QVERIFY(store.saveTask(movedArch));
+    QVERIFY(store.setListArchived(archList2, true));
+
+    const auto lockedRows = queryRows(rowsSql);
+    const auto lockedEvents = queryRows(QStringLiteral("SELECT COUNT(*) FROM entity_events"));
+    const QString lockedVersion = store.dropVersion();
+    const auto rejected = [&](const QString &src, const QString &tgt, const QString &pl) {
+        QVERIFY(!store.moveEntityForTreeDrop(src, tgt, pl, QStringLiteral("pinned")));
+        QCOMPARE(queryRows(rowsSql), lockedRows);
+        QCOMPARE(queryRows(QStringLiteral("SELECT COUNT(*) FROM entity_events")), lockedEvents);
+        QCOMPARE(store.dropVersion(), lockedVersion);
+    };
+    rejected(plain, pA, QStringLiteral("before"));                      // 未置顶
+    rejected(pA, plain, QStringLiteral("before"));                      // 目标未置顶
+    rejected(childPin, pA, QStringLiteral("before"));                   // 非根置顶
+    rejected(pA, childPin, QStringLiteral("before"));
+    rejected(donePin, pA, QStringLiteral("before"));                    // 已完成非活动
+    rejected(pA, donePin, QStringLiteral("before"));
+    rejected(trashPin, pA, QStringLiteral("before"));                   // 回收站
+    rejected(pA, trashPin, QStringLiteral("before"));
+    rejected(archPin, pA, QStringLiteral("before"));                    // 归档清单内置顶
+    rejected(pA, archPin, QStringLiteral("before"));
+    rejected(archPinnedSource, pA, QStringLiteral("before"));           // 置顶后清单归档
+    rejected(pA, archPinnedSource, QStringLiteral("before"));
+    rejected(pA, pC, QStringLiteral("inside"));                         // pinned 仅支持 before/after
+    rejected(pA, pC, QStringLiteral("section"));
+}
+
+void TaskTests::treeDropVersionSnapshotCounterAndConcurrency()
+{
+    QVERIFY(open()); TaskStore store(Database::instance().connection()); QVERIFY(store.load());
+    bool ok = false;
+    const QString v0 = store.dropVersion();
+    const qint64 n0 = v0.toLongLong(&ok);
+    QVERIFY(ok && n0 >= 1 && v0 == QString::number(n0));                // 规范十进制字符串
+
+    const QString list = store.createList(QStringLiteral("快照版本清单"));
+    const QString a = store.createTask(QStringLiteral("甲"), list);
+    const QString b = store.createTask(QStringLiteral("乙"), list);
+    const QString c = store.createTask(QStringLiteral("丙"), list);
+    for (int i = 0; i < 3; ++i) {
+        Entity e = store.entity(QStringList({a, b, c}).at(i)); e.sortOrder = i; QVERIFY(store.saveTask(e));
+    }
+    const QString list2 = store.createList(QStringLiteral("并发清单"));
+    const QString x = store.createTask(QStringLiteral("X"), list2);
+    const QString y = store.createTask(QStringLiteral("Y"), list2);
+    const QString z = store.createTask(QStringLiteral("Z"), list2);
+    for (int i = 0; i < 3; ++i) {
+        Entity e = store.entity(QStringList({x, y, z}).at(i)); e.sortOrder = i; QVERIFY(store.saveTask(e));
+    }
+
+    const QString vSetup = store.dropVersion();
+    QVERIFY(store.setCompleted(a, true));                              // 状态真实变化推进快照编号
+    const QString vAfterComplete = store.dropVersion();
+    QVERIFY(vAfterComplete != vSetup);
+    const qint64 aRevision = scalar(QStringLiteral("SELECT revision FROM entities WHERE id='%1'").arg(a)).toLongLong();
+
+    // 同状态 setCompleted / setStatus 零写入，不推进 dropVersion，并清理旧 lastError。
+    QVERIFY(!store.moveEntityForTreeDrop(newUuid(), b, QStringLiteral("before"), QStringLiteral("manual")));
+    QVERIFY(!store.lastError().isEmpty());
+    QVERIFY(store.setCompleted(a, true));
+    QVERIFY(store.lastError().isEmpty());
+    QCOMPARE(store.dropVersion(), vAfterComplete);
+    QVERIFY(store.setStatus(a, TaskStatus::Completed));
+    QVERIFY(store.lastError().isEmpty());
+    QCOMPARE(store.dropVersion(), vAfterComplete);
+    QCOMPARE(scalar(QStringLiteral("SELECT revision FROM entities WHERE id='%1'").arg(a)).toLongLong(), aRevision);
+
+    // pending note（原生便签落库编辑）推进快照编号：旧 version 拖放 409 语义零写入，新快照内容保留。
+    const QString note = store.createNote(QStringLiteral("便签"), list);
+    Entity noteEdit = store.entity(note); noteEdit.body = QStringLiteral("桌面便签已 flush 的新正文");
+    QVERIFY(store.saveTask(noteEdit));
+    const QString vAfterNote = store.dropVersion();
+    QVERIFY(vAfterNote != vAfterComplete);
+    const QString rowsSql = QStringLiteral("SELECT * FROM entities ORDER BY id");
+    const auto rowsBeforeStale = queryRows(rowsSql);
+    QVERIFY(!store.moveEntityForTreeDrop(c, b, QStringLiteral("before"), QStringLiteral("manual"),
+                                        QString(), QString(), vSetup));  // 陈旧 version 拒绝
+    QCOMPARE(queryRows(rowsSql), rowsBeforeStale);
+    QCOMPARE(store.dropVersion(), vAfterNote);
+    // 使用当前 version 成功，且不覆盖便签正文或 a 的完成状态。
+    QVERIFY2(store.moveEntityForTreeDrop(c, b, QStringLiteral("before"), QStringLiteral("manual"),
+                                        QString(), QString(), vAfterNote), qPrintable(store.lastError()));
+    QVERIFY(store.dropVersion() != vAfterNote);
+    QCOMPARE(store.entity(note).body, noteEdit.body);
+    QCOMPARE(store.entity(a).status, TaskStatus::Completed);
+
+    // 跨 Store 并发写者：本 Store 内存快照未变（dropVersion 自洽），repository CAS 在同一事务整批回滚。
+    TaskStore writer(Database::instance().connection()); QVERIFY(writer.load());
+    Entity concurrentY = writer.entity(y); concurrentY.body = QStringLiteral("另一写者已保存"); QVERIFY(writer.saveTask(concurrentY));
+    const QString vSelfBeforeCas = store.dropVersion();
+    const auto rowsBeforeCas = queryRows(rowsSql);
+    const auto eventsBeforeCas = queryRows(QStringLiteral("SELECT COUNT(*) FROM entity_events"));
+    QVERIFY(!store.moveEntityForTreeDrop(z, x, QStringLiteral("before"), QStringLiteral("manual"),
+                                        QString(), QString(), vSelfBeforeCas));
+    QVERIFY(!store.lastError().isEmpty());
+    QCOMPARE(queryRows(rowsSql), rowsBeforeCas);                        // 所有兄弟行零部分写入
+    QCOMPARE(queryRows(QStringLiteral("SELECT COUNT(*) FROM entity_events")), eventsBeforeCas);
+    QCOMPARE(store.dropVersion(), vSelfBeforeCas);
+    // 重读真实快照后版本前进，同一命令成功且不覆盖并发写入的正文。
+    QVERIFY(store.load());
+    QVERIFY(store.dropVersion() != vSelfBeforeCas);
+    const QString vReloaded = store.dropVersion();
+    QVERIFY2(store.moveEntityForTreeDrop(z, x, QStringLiteral("before"), QStringLiteral("manual"),
+                                        QString(), QString(), vReloaded), qPrintable(store.lastError()));
+    QCOMPARE(store.entity(y).body, QStringLiteral("另一写者已保存"));
+    QCOMPARE(store.entity(z).sortOrder, qint64(0)); QCOMPARE(store.entity(x).sortOrder, qint64(1));
+    QCOMPARE(store.entity(y).sortOrder, qint64(2));
+}
+
+void TaskTests::migratesV9ToV11PinnedOrderAndDesktopColors()
+{
+    const QString v11SeedPath = m_directory->filePath(QStringLiteral("seed-v11-source.db"));
+    QString error;
+    QVERIFY2(Database::instance().openAt(v11SeedPath, &error), qPrintable(error));
+    QString taskId, noteId, deviceNoteId = newUuid(), deviceId = newUuid(), inboxId;
+    {
+        TaskStore store(Database::instance().connection()); QVERIFY2(store.load(), qPrintable(store.lastError()));
+        const QString list = store.createList(QStringLiteral("v9 原清单"));
+        taskId = store.createTask(QStringLiteral("v9 置顶任务"), list);
+        noteId = store.createTask(QStringLiteral("v9 普通任务"), list);
+        QVERIFY(store.setPinnedAt(taskId, utc(2026, 12, 1, 10, 0)));
+        inboxId = store.inboxListId();
+    }
+    QVERIFY(taskId != noteId && !inboxId.isEmpty());
+    QVERIFY(execute(QStringLiteral("INSERT INTO desktop_notes(id,entity_id,device_id,color,geometry,z_order,layer,open,created_at_utc_ms,updated_at_utc_ms) "
+                                   "VALUES('%1','%2','%3',4,'40,50,200,120',3,1,1,1770000000000,1770000000100)")
+                        .arg(deviceNoteId, taskId, deviceId)));
+
+    const auto dumpDdl = [](QStringList *tables, QStringList *indexes, QStringList *triggers) {
+        QSqlQuery q(Database::instance().connection());
+        if (!q.exec(QStringLiteral("SELECT type,sql FROM sqlite_master WHERE sql IS NOT NULL AND name NOT LIKE 'sqlite_%'"))) return false;
+        while (q.next()) {
+            const QString type = q.value(0).toString();
+            QString sql = q.value(1).toString();
+            if (type == QStringLiteral("table") && sql.contains(QStringLiteral("CREATE TABLE entities"))) {
+                const QString col = QStringLiteral("pinned_order INTEGER NOT NULL DEFAULT 0 CHECK(pinned_order>=0),");
+                if (!sql.contains(col)) return false;
+                sql.remove(col);
+                tables->append(sql);
+            } else if (type == QStringLiteral("table") && sql.contains(QStringLiteral("CREATE TABLE desktop_notes"))) {
+                const QString check = QStringLiteral("CHECK(color BETWEEN 0 AND 11)");
+                if (!sql.contains(check)) return false;
+                sql.replace(check, QStringLiteral("CHECK(color BETWEEN 0 AND 5)"));
+                tables->append(sql);
+            } else if (type == QStringLiteral("table")) tables->append(sql);
+            else if (type == QStringLiteral("index")) {
+                if (sql.contains(QStringLiteral("pinned_order"))) return false;
+                indexes->append(sql);
+            } else if (type == QStringLiteral("trigger")) {
+                if (sql.contains(QStringLiteral("pinned_order"))) return false;
+                triggers->append(sql);
+            }
+        }
+        return true;
+    };
+    const auto dumpRows = [](const QString &table, const QStringList &skipColumns) {
+        QStringList out;
+        QSqlQuery q(Database::instance().connection());
+        if (!q.exec(QStringLiteral("SELECT * FROM %1").arg(table))) return out;
+        while (q.next()) {
+            const QSqlRecord rec = q.record();
+            QStringList cols, vals;
+            for (int i = 0; i < rec.count(); ++i) {
+                const QString col = rec.fieldName(i);
+                if (skipColumns.contains(col)) continue;
+                cols.append(col);
+                const QVariant v = q.value(i);
+                if (v.isNull()) vals.append(QStringLiteral("NULL"));
+                else if (v.type() == QVariant::Int || v.type() == QVariant::LongLong
+                         || v.type() == QVariant::UInt || v.type() == QVariant::ULongLong)
+                    vals.append(v.toString());
+                else {
+                    QString text = v.toString(); text.replace(QStringLiteral("'"), QStringLiteral("''"));
+                    vals.append(QLatin1Char('\'') + text + QLatin1Char('\''));
+                }
+            }
+            out.append(QStringLiteral("INSERT INTO %1(%2) VALUES(%3)")
+                           .arg(table, cols.join(QStringLiteral(",")), vals.join(QStringLiteral(","))));
+        }
+        return out;
+    };
+
+    QStringList tables, indexes, triggers;
+    QVERIFY(dumpDdl(&tables, &indexes, &triggers));
+    QStringList tableNames;
+    {
+        QSqlQuery q(Database::instance().connection());
+        QVERIFY(q.exec(QStringLiteral("SELECT name FROM sqlite_master WHERE type='table' AND name NOT LIKE 'sqlite_%'")));
+        while (q.next()) tableNames.append(q.value(0).toString());
+    }
+    QStringList dataStatements;
+    for (const QString &table : tableNames)
+        dataStatements.append(dumpRows(table, table == QStringLiteral("entities") ? QStringList({QStringLiteral("pinned_order")}) : QStringList()));
+    Database::instance().close();
+
+    const auto makeV9Statements = [&]() {
+        QStringList s{QStringLiteral("PRAGMA foreign_keys=OFF"),
+                      QStringLiteral("PRAGMA application_id=%1").arg(Database::applicationId())};
+        s.append(tables); s.append(indexes); s.append(triggers); s.append(dataStatements);
+        s.append(QStringLiteral("PRAGMA user_version=9"));
+        s.append(QStringLiteral("PRAGMA foreign_keys=ON"));
+        return s;
+    };
+    const QString v9Path = m_directory->filePath(QStringLiteral("pure-v9.db"));
+    QVERIFY(seed(v9Path, makeV9Statements()));
+    QCOMPARE(inspect(v9Path, QStringLiteral("PRAGMA user_version")).toInt(), 9);
+    QCOMPARE(columnMatchCount(tableInfoAt(v9Path, QStringLiteral("entities")), QStringList() << QStringLiteral("pinned_order")), 0);
+
+    // 失败回滚：预占 desktop_notes_v11 临时表名，迁移中途失败必须保留 v9 原表、列与版本。
+    const QString brokenPath = m_directory->filePath(QStringLiteral("broken-v9.db"));
+    QStringList brokenSql = makeV9Statements();
+    brokenSql << QStringLiteral("CREATE TABLE desktop_notes_v11(id TEXT PRIMARY KEY,sentinel TEXT)")
+              << QStringLiteral("INSERT INTO desktop_notes_v11 VALUES('keep','sentinel')");
+    QVERIFY(seed(brokenPath, brokenSql));
+    QVERIFY(!Database::instance().openAt(brokenPath, &error));
+    QVERIFY(!Database::instance().isOpen());
+    QVERIFY(error.contains(QStringLiteral("v9")));
+    QCOMPARE(inspect(brokenPath, QStringLiteral("PRAGMA user_version")).toInt(), 9);
+    QCOMPARE(columnMatchCount(tableInfoAt(brokenPath, QStringLiteral("entities")), QStringList() << QStringLiteral("pinned_order")), 0);
+    QCOMPARE(inspect(brokenPath, QStringLiteral("SELECT sentinel FROM desktop_notes_v11 WHERE id='keep'")).toString(), QStringLiteral("sentinel"));
+    QCOMPARE(inspect(brokenPath, QStringLiteral("SELECT color FROM desktop_notes WHERE id='%1'").arg(deviceNoteId)).toInt(), 4);
+
+    // 成功升级 v9→v11：pinned_order 默认 0，pinnedAt/正文保留，desktop_notes 颜色 CHECK 扩到 11 且原值保留。
+    QVERIFY2(Database::instance().openAt(v9Path, &error), qPrintable(error));
+    QCOMPARE(inspect(v9Path, QStringLiteral("PRAGMA user_version")).toInt(), 11);
+    QCOMPARE(Database::schemaVersion(), 11);
+    QCOMPARE(columnMatchCount(tableInfoAt(v9Path, QStringLiteral("entities")), QStringList() << QStringLiteral("pinned_order"), true), 1);
+    QCOMPARE(inspect(v9Path, QStringLiteral("SELECT pinned_order FROM entities WHERE id='%1'").arg(taskId)).toInt(), 0);
+    QCOMPARE(inspect(v9Path, QStringLiteral("SELECT color FROM desktop_notes WHERE id='%1'").arg(deviceNoteId)).toInt(), 4);
+    QVERIFY(execute(QStringLiteral("UPDATE desktop_notes SET color=11 WHERE id='%1'").arg(deviceNoteId)));
+    {
+        TaskStore store(Database::instance().connection()); QVERIFY2(store.load(), qPrintable(store.lastError()));
+        const Entity pinnedTask = store.entity(taskId);
+        QVERIFY(pinnedTask.pinnedAt.isValid()); QCOMPARE(pinnedTask.pinnedOrder, qint64(0));
+        QVERIFY(store.setPinnedAt(taskId, utc(2026, 12, 7, 10, 0)));
+        QCOMPARE(store.entity(taskId).pinnedOrder, qint64(0));
+        // 置顶后手排写正数 pinnedOrder 可落库重读；先置顶 noteId 使其进入闭包。
+        QVERIFY(store.setPinnedAt(noteId, utc(2026, 12, 8, 10, 0)));
+        QVERIFY2(store.moveEntityForTreeDrop(noteId, taskId, QStringLiteral("before"), QStringLiteral("pinned")),
+                 qPrintable(store.lastError()));
+        QCOMPARE(store.entity(noteId).pinnedOrder, qint64(1));
+        QCOMPARE(store.entity(taskId).pinnedOrder, qint64(2));
+    }
+    Database::instance().close();
+    QVERIFY2(Database::instance().openAt(v9Path, &error), qPrintable(error));
+    QCOMPARE(inspect(v9Path, QStringLiteral("SELECT pinned_order FROM entities WHERE id='%1'").arg(noteId)).toLongLong(), qint64(1));
+    QCOMPARE(inspect(v9Path, QStringLiteral("SELECT pinned_order FROM entities WHERE id='%1'").arg(taskId)).toLongLong(), qint64(2));
+    QCOMPARE(inspect(v9Path, QStringLiteral("SELECT color FROM desktop_notes WHERE id='%1'").arg(deviceNoteId)).toInt(), 11);
+    QCOMPARE(pragmaRowCount(QStringLiteral("PRAGMA foreign_key_check")), 0);
+}
+
 void TaskTests::createSubtaskInheritsDatesOnly()
 {
     QVERIFY(open()); TaskStore store(Database::instance().connection()); QVERIFY(store.load());
@@ -4058,7 +4745,7 @@ void TaskTests::backupRoundTripAndLegacyRejection()
     QCOMPARE(QString::fromLatin1(bytes.left(4)), QStringLiteral("KLB1"));
     QVector<attachmentcodec::BackupFrame> frames; const QJsonObject root = readMetadata(backupPath(), &frames);
     QCOMPARE(root.value(QStringLiteral("format")).toString(), QStringLiteral("KylinList.Entities"));
-    QCOMPARE(root.value(QStringLiteral("version")).toInt(), 5); QCOMPARE(frames.size(), 1);
+    QCOMPARE(root.value(QStringLiteral("version")).toInt(), backupcodec::kVersion); QCOMPARE(frames.size(), 1);
     QCOMPARE(root.value(QStringLiteral("defaultTimezone")).toString(), QStringLiteral("Asia/Shanghai"));
     QCOMPARE(root.value(QStringLiteral("events")).toArray().size(), expectedEvents.size());
     QCOMPARE(root.value(QStringLiteral("checklistItems")).toArray().size(), 1);
@@ -4412,8 +5099,8 @@ void TaskTests::migratesV8ToV9AndRebuildsSeries()
     QVERIFY(seed(v8, statements));
     QString error;
     QVERIFY2(Database::instance().openAt(v8, &error), qPrintable(error));
-    QCOMPARE(Database::schemaVersion(), 9);
-    QCOMPARE(inspect(v8, QStringLiteral("PRAGMA user_version")).toInt(), 9);
+    QCOMPARE(Database::schemaVersion(), 11);
+    QCOMPARE(inspect(v8, QStringLiteral("PRAGMA user_version")).toInt(), 11);
     QCOMPARE(columnMatchCount(tableInfo(QStringLiteral("lists")), QStringList() << QStringLiteral("pinned"), true), 1);
     QCOMPARE(columnMatchCount(tableInfo(QStringLiteral("entities")), QStringList() << QStringLiteral("continuous_reminder")
                              << QStringLiteral("recurrence_cycle"), true), 2);
@@ -4422,6 +5109,9 @@ void TaskTests::migratesV8ToV9AndRebuildsSeries()
     QCOMPARE(scalar(QStringLiteral("SELECT pinned FROM lists WHERE is_inbox=1")).toInt(), 0);
     QCOMPARE(scalar(QStringLiteral("SELECT continuous_reminder FROM entities WHERE id='%1'").arg(linkedTask)).toInt(), 0);
     QCOMPARE(scalar(QStringLiteral("SELECT recurrence_cycle FROM entities WHERE id='%1'").arg(linkedTask)).toInt(), 0);
+    QCOMPARE(columnMatchCount(tableInfo(QStringLiteral("entities")), QStringList() << QStringLiteral("pinned_order"), true), 1);
+    QCOMPARE(scalar(QStringLiteral("SELECT pinned_order FROM entities WHERE id='%1'").arg(linkedTask)).toInt(), 0);
+    QVERIFY(!execute(QStringLiteral("UPDATE entities SET pinned_order=-1 WHERE id='%1'").arg(linkedTask)));
     QCOMPARE(scalar(QStringLiteral("SELECT COUNT(*) FROM recurrence_series WHERE id='%1' AND rrule='FREQ=DAILY;INTERVAL=1'").arg(seriesId)).toInt(), 1);
     QCOMPARE(scalar(QStringLiteral("SELECT COUNT(*) FROM entities WHERE recurrence_series_id='%1'").arg(seriesId)).toInt(), 1);
     QCOMPARE(pragmaRowCount(QStringLiteral("PRAGMA foreign_key_check")), 0);
@@ -4592,7 +5282,7 @@ void TaskTests::migratesV7AndV8PreserveVersionedData()
     const auto verifyMigrated = [&](const QString &path, const QString &inboxId, bool fromV8) -> void {
         QString error;
         QVERIFY2(Database::instance().openAt(path, &error), qPrintable(error));
-        QCOMPARE(inspect(path, QStringLiteral("PRAGMA user_version")).toInt(), 9);
+        QCOMPARE(inspect(path, QStringLiteral("PRAGMA user_version")).toInt(), 11);
         QCOMPARE(columnMatchCount(tableInfoAt(path, QStringLiteral("lists")), QStringList() << QStringLiteral("pinned"), true), 1);
         QCOMPARE(columnMatchCount(tableInfoAt(path, QStringLiteral("entities")),
                                   QStringList() << QStringLiteral("continuous_reminder") << QStringLiteral("recurrence_cycle"), true), 2);
@@ -4705,7 +5395,7 @@ void TaskTests::migratesV7AndV8PreserveVersionedData()
         Database::instance().close();
 
         QVERIFY2(Database::instance().openAt(path, &error), qPrintable(error));
-        QCOMPARE(inspect(path, QStringLiteral("PRAGMA user_version")).toInt(), 9);
+        QCOMPARE(inspect(path, QStringLiteral("PRAGMA user_version")).toInt(), 11);
         QCOMPARE(inspect(path, QStringLiteral("SELECT COUNT(*) FROM entities")).toInt(), 7);
         QCOMPARE(inspect(path, QStringLiteral("SELECT COUNT(*) FROM recurrence_series")).toInt(), 2);
         QCOMPARE(inspect(path, QStringLiteral("SELECT COUNT(*) FROM reminder_deliveries")).toInt(), 2);
@@ -5007,7 +5697,7 @@ void TaskTests::forgettingCurveCycleRestartAndBackup()
 
     QVERIFY2(store.exportBackup(backupPath()), qPrintable(store.lastError()));
     const QJsonObject root = readMetadata(backupPath());
-    QCOMPARE(root.value(QStringLiteral("version")).toInt(), 5);
+    QCOMPARE(root.value(QStringLiteral("version")).toInt(), backupcodec::kVersion);
     bool foundBackupEntity = false;
     for (const QJsonValue &entry : root.value(QStringLiteral("entities")).toArray()) {
         const QJsonObject object = entry.toObject();
@@ -5679,8 +6369,16 @@ void TaskTests::cloneListAttachmentAtomicity()
     const QString file = m_directory->filePath(QStringLiteral("原子附件.bin"));
     const QByteArray bytes("atomic-clone-attachment");
     QVERIFY(writeBytes(file, bytes));
-    const Attachment attachment = store.importAttachment(task, file);
+    Attachment attachment = store.importAttachment(task, file);
     QVERIFY(isUuid(attachment.id));
+    QVERIFY(attachment.relativePath.endsWith(QStringLiteral(".bin")));
+    // 清单复制也要能读取旧 UUID_bin，并给新附件生成真正的 .bin 后缀。
+    const QString legacyRelativePath = attachment.id + QStringLiteral("_bin");
+    QVERIFY(QFile::rename(attachmentPath(attachment.relativePath), attachmentPath(legacyRelativePath)));
+    QVERIFY(execute(QStringLiteral("UPDATE attachments SET relative_path='%1' WHERE id='%2'")
+                        .arg(legacyRelativePath, attachment.id)));
+    attachment.relativePath = legacyRelativePath;
+    QVERIFY(store.load());
     Entity tagged = store.entity(task);
     tagged.tags = QStringList{QStringLiteral("原子标签")};
     QVERIFY(store.saveTask(tagged));
@@ -5722,6 +6420,7 @@ void TaskTests::cloneListAttachmentAtomicity()
     QCOMPARE(copied.size(), 1);
     QVERIFY(copied.first().id != attachment.id);
     QVERIFY(copied.first().relativePath != attachment.relativePath);
+    QVERIFY(copied.first().relativePath.endsWith(QStringLiteral(".bin")));
     QCOMPARE(readBytes(attachmentPath(copied.first().relativePath)), bytes);
     QCOMPARE(copied.first().revision, qint64(1));
     QCOMPARE(copied.first().serverRevision, qint64(0));

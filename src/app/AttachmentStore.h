@@ -35,6 +35,7 @@ public:
     bool writeFile(const QString &relativePath, const QByteArray &content, QString *error) const;
     bool readContent(const Attachment &attachment, QByteArray *out, QString *error) const;
     bool removeFile(const QString &relativePath, QString *error) const;
+    bool renameManagedFile(const QString &fromRelativePath, const QString &toRelativePath, QString *error) const;
     bool openWithDefaultProgram(const Attachment &attachment, QString *error) const;
     bool copyTo(const Attachment &attachment, const QString &destinationPath, QString *error) const;
     static QString sha256(const QByteArray &content)

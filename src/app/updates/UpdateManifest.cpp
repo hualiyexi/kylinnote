@@ -7,6 +7,7 @@
 #include <QRegularExpression>
 
 #include <algorithm>
+#include <cmath>
 
 namespace kl {
 namespace updates {
@@ -44,7 +45,10 @@ bool variantAllowed(const QString &platform, const QString &variant)
 const UpdateArtifact *UpdateManifest::findArtifact(const QString &platform, const QString &arch,
                                                    const QString &variant) const
 {
-    for (const UpdateArtifact &artifact : artifacts) {
+    // user-bundle 只从独立的 userBundles 池里选，artifacts 只放四种传统安装形式。
+    const QVector<UpdateArtifact> &pool =
+        variant == QStringLiteral("user-bundle") ? userBundles : artifacts;
+    for (const UpdateArtifact &artifact : pool) {
         if (artifact.platform == platform && artifact.arch == arch && artifact.variant == variant)
             return &artifact;
     }
@@ -118,49 +122,81 @@ UpdateManifest parseManifest(const QByteArray &json, QString *error)
     if (manifest.publishedAt.isEmpty())
         return fail(QStringLiteral("更新清单缺少发布时间"));
     manifest.notes = object.value(QStringLiteral("notes")).toString();
-    const QJsonValue artifactsValue = object.value(QStringLiteral("artifacts"));
-    if (!artifactsValue.isArray())
-        return fail(QStringLiteral("更新清单缺少 artifacts 数组"));
-    const QJsonArray artifacts = artifactsValue.toArray();
-    if (artifacts.isEmpty())
-        return fail(QStringLiteral("更新清单 artifacts 为空"));
-    QVector<QString> targets;
-    for (int i = 0; i < artifacts.size(); ++i) {
-        const QJsonValue value = artifacts.at(i);
-        if (!value.isObject())
-            return fail(QStringLiteral("artifacts[%1] 不是对象").arg(i));
-        const QJsonObject item = value.toObject();
-        UpdateArtifact artifact;
-        artifact.platform = item.value(QStringLiteral("platform")).toString().toLower();
-        artifact.arch = item.value(QStringLiteral("arch")).toString().toLower();
-        artifact.variant = item.value(QStringLiteral("variant")).toString().toLower();
-        artifact.packageVersion = item.value(QStringLiteral("packageVersion")).toString().trimmed();
-        artifact.path = item.value(QStringLiteral("path")).toString().trimmed();
-        const QString hash = item.value(QStringLiteral("sha256")).toString().toLower();
-        const qint64 size = item.value(QStringLiteral("size")).toDouble(-1);
-        if (artifact.platform != QStringLiteral("linux") && artifact.platform != QStringLiteral("windows"))
-            return fail(QStringLiteral("artifacts[%1] 平台 %2 不受支持").arg(i).arg(artifact.platform));
-        if (artifact.arch != QStringLiteral("arm64") && artifact.arch != QStringLiteral("amd64"))
-            return fail(QStringLiteral("artifacts[%1] 架构 %2 不受支持").arg(i).arg(artifact.arch));
-        if (!variantAllowed(artifact.platform, artifact.variant))
-            return fail(QStringLiteral("artifacts[%1] 安装形式 %2 不受支持").arg(i).arg(artifact.variant));
-        if (artifact.packageVersion != manifest.version)
-            return fail(QStringLiteral("artifacts[%1] 包版本 %2 与清单版本 %3 不一致")
-                            .arg(i).arg(artifact.packageVersion, manifest.version));
-        if (!isValidArtifactPath(artifact.path, manifest.version))
-            return fail(QStringLiteral("artifacts[%1] 文件路径 %2 不合法").arg(i).arg(artifact.path));
-        if (!isHex64(hash))
-            return fail(QStringLiteral("artifacts[%1] sha256 格式不正确").arg(i));
-        if (size < 0)
-            return fail(QStringLiteral("artifacts[%1] size 不正确").arg(i));
-        artifact.sha256 = hash;
-        artifact.size = size;
-        const QString target = artifact.platform + QLatin1Char('-') + artifact.arch
-            + QLatin1Char('-') + artifact.variant;
-        if (targets.contains(target))
-            return fail(QStringLiteral("artifacts[%1] 与其他条目重复：%2").arg(i).arg(target));
-        targets.append(target);
-        manifest.artifacts.append(artifact);
+    const auto parsePool = [](const QJsonValue &poolValue, bool required, bool userBundlePool,
+                              const QString &name, const QString &version,
+                              QVector<UpdateArtifact> *out, QString *outError) -> bool {
+        if (!poolValue.isArray()) {
+            if (!required && poolValue.isUndefined()) return true;
+            if (outError) *outError = QStringLiteral("更新清单 %1 不是数组").arg(name);
+            return false;
+        }
+        const QJsonArray items = poolValue.toArray();
+        if (required && items.isEmpty()) {
+            if (outError) *outError = QStringLiteral("更新清单 %1 为空").arg(name);
+            return false;
+        }
+        QVector<QString> targets;
+        for (int i = 0; i < items.size(); ++i) {
+            auto failItem = [outError, &name, i](const QString &detail) {
+                if (outError) *outError = QStringLiteral("%1[%2] %3").arg(name).arg(i).arg(detail);
+                return false;
+            };
+            const QJsonValue value = items.at(i);
+            if (!value.isObject()) return failItem(QStringLiteral("不是对象"));
+            const QJsonObject item = value.toObject();
+            UpdateArtifact artifact;
+            artifact.platform = item.value(QStringLiteral("platform")).toString().toLower();
+            artifact.arch = item.value(QStringLiteral("arch")).toString().toLower();
+            artifact.variant = item.value(QStringLiteral("variant")).toString().toLower();
+            artifact.packageVersion = item.value(QStringLiteral("packageVersion")).toString().trimmed();
+            artifact.path = item.value(QStringLiteral("path")).toString().trimmed();
+            const QString hash = item.value(QStringLiteral("sha256")).toString().toLower();
+            const QJsonValue sizeValue = item.value(QStringLiteral("size"));
+            const double sizeDouble = sizeValue.toDouble(-1);
+            if (artifact.platform != QStringLiteral("linux")
+                && artifact.platform != QStringLiteral("windows"))
+                return failItem(QStringLiteral("平台 %1 不受支持").arg(artifact.platform));
+            if (artifact.arch != QStringLiteral("arm64") && artifact.arch != QStringLiteral("amd64"))
+                return failItem(QStringLiteral("架构 %1 不受支持").arg(artifact.arch));
+            if (userBundlePool) {
+                // userBundles 只放 Linux 的 user-bundle；字段沿用 artifact。
+                if (artifact.platform != QStringLiteral("linux")
+                    || artifact.variant != QStringLiteral("user-bundle"))
+                    return failItem(QStringLiteral("只允许 platform=linux 且 variant=user-bundle"));
+            } else if (!variantAllowed(artifact.platform, artifact.variant)) {
+                return failItem(QStringLiteral("安装形式 %1 不受支持").arg(artifact.variant));
+            }
+            if (artifact.packageVersion != version)
+                return failItem(QStringLiteral("包版本 %1 与清单版本 %2 不一致")
+                                    .arg(artifact.packageVersion, version));
+            if (!isValidArtifactPath(artifact.path, version))
+                return failItem(QStringLiteral("文件路径 %1 不合法").arg(artifact.path));
+            if (!isHex64(hash)) return failItem(QStringLiteral("sha256 格式不正确"));
+            // 先限定在 double 可精确表示整数的安全范围内，避免超大数转 qint64 溢出。
+            if (!sizeValue.isDouble() || !(sizeDouble >= 0 && sizeDouble <= 9007199254740992.0)
+                || sizeDouble != std::floor(sizeDouble))
+                return failItem(QStringLiteral("size 不正确"));
+            artifact.sha256 = hash;
+            artifact.size = static_cast<qint64>(sizeDouble);
+            const QString target = artifact.platform + QLatin1Char('-') + artifact.arch
+                + QLatin1Char('-') + artifact.variant;
+            if (targets.contains(target))
+                return failItem(QStringLiteral("与其他条目重复：%1").arg(target));
+            targets.append(target);
+            out->append(artifact);
+        }
+        return true;
+    };
+    QString poolError;
+    if (!parsePool(object.value(QStringLiteral("artifacts")), true, false,
+                   QStringLiteral("artifacts"), manifest.version, &manifest.artifacts, &poolError))
+        return fail(poolError);
+    if (object.contains(QStringLiteral("userBundles"))) {
+        manifest.userBundles.clear();
+        if (!parsePool(object.value(QStringLiteral("userBundles")), false, true,
+                       QStringLiteral("userBundles"), manifest.version, &manifest.userBundles,
+                       &poolError))
+            return fail(poolError);
     }
     // 可选的 history 数组：每项严格含合法 version、非空 publishedAt、notes 字符串；
     // 版本重复即拒绝，结果按版本升序规范化（与数组书写顺序无关）。

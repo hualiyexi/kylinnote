@@ -181,14 +181,22 @@ void UpdateDialog::refresh()
                         && state != updates::UpdateService::State::Disabled);
     m_retry->setText(state == updates::UpdateService::State::Failed
                          ? QStringLiteral("重试") : QStringLiteral("检查更新"));
-    m_download->setText(QStringLiteral("立即更新"));
+    m_download->setText(QStringLiteral("下载更新"));
     m_download->setVisible(state == updates::UpdateService::State::UpdateAvailable);
     m_cancel->setVisible(state == updates::UpdateService::State::Downloading);
+    QString installLabel = QStringLiteral("安装并退出");
+    if (artifact && artifact->variant == QLatin1String("portable"))
+        installLabel = QStringLiteral("打开安装包位置");
+    else if (artifact && (artifact->variant == QLatin1String("system-qt")
+                         || artifact->variant == QLatin1String("bundled-qt")))
+        installLabel = QStringLiteral("打开系统安装器");
+    m_install->setText(installLabel);
     m_install->setVisible(state == updates::UpdateService::State::Ready);
     m_install->setEnabled(state == updates::UpdateService::State::Ready
                           && !m_service->verifiedFilePath().isEmpty());
-    m_postpone->setVisible(m_automaticPrompt
-                           && state == updates::UpdateService::State::UpdateAvailable);
+    m_postpone->setVisible(m_automaticPrompt && (state == updates::UpdateService::State::UpdateAvailable
+                                                || state == updates::UpdateService::State::Downloading
+                                                || state == updates::UpdateService::State::Ready));
     m_close->setVisible(!m_automaticPrompt
                         || state != updates::UpdateService::State::UpdateAvailable);
 }
@@ -241,7 +249,7 @@ void UpdateDialog::retryClicked()
 }
 
 UpdateSettingsDialog::UpdateSettingsDialog(const QString &baseUrl, bool autoCheckEnabled,
-                                           QWidget *parent)
+                                           bool autoDownloadEnabled, QWidget *parent)
     : QDialog(parent)
 {
     setObjectName(QStringLiteral("UpdateSettingsDialog"));
@@ -269,6 +277,12 @@ UpdateSettingsDialog::UpdateSettingsDialog(const QString &baseUrl, bool autoChec
     m_auto->setObjectName(QStringLiteral("UpdateAutoCheck"));
     m_auto->setChecked(autoCheckEnabled);
     layout->addWidget(m_auto);
+    m_autoDownload = new QCheckBox(QStringLiteral("在后台预下载更新（安装仍需确认）"), this);
+    m_autoDownload->setObjectName(QStringLiteral("UpdateAutoDownload"));
+    m_autoDownload->setChecked(autoDownloadEnabled);
+    m_autoDownload->setEnabled(autoCheckEnabled);
+    connect(m_auto, &QCheckBox::toggled, m_autoDownload, &QWidget::setEnabled);
+    layout->addWidget(m_autoDownload);
     m_error = new QLabel(this);
     m_error->setObjectName(QStringLiteral("UpdateSettingsError"));
     m_error->setWordWrap(true);
@@ -304,6 +318,11 @@ QString UpdateSettingsDialog::baseUrl() const
 bool UpdateSettingsDialog::autoCheckEnabled() const
 {
     return m_auto->isChecked();
+}
+
+bool UpdateSettingsDialog::autoDownloadEnabled() const
+{
+    return m_autoDownload->isChecked();
 }
 
 } // namespace kl

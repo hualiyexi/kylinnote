@@ -58,7 +58,27 @@ inline QString safeAttachmentExtension(const QString &suffix)
 }
 inline QString attachmentRelativePath(const QString &id, const QString &extension)
 {
-    return id + QLatin1Char('_') + safeAttachmentExtension(extension);
+    // 操作系统按真正的 .后缀 选择默认打开器，不能再保存成 UUID_txt。
+    return id + QLatin1Char('.') + safeAttachmentExtension(extension);
+}
+inline QString attachmentStoredExtension(const Attachment &attachment)
+{
+    const QString modernPrefix = attachment.id + QLatin1Char('.');
+    const QString legacyPrefix = attachment.id + QLatin1Char('_');
+    QString stored;
+    if (attachment.relativePath.startsWith(modernPrefix))
+        stored = attachment.relativePath.mid(modernPrefix.size());
+    else if (attachment.relativePath.startsWith(legacyPrefix))
+        stored = attachment.relativePath.mid(legacyPrefix.size());
+    else
+        return QString();
+    // 早期数据可能出现 UUID_old.txt；系统关联只取最后一段真实后缀。
+    const int dot = stored.lastIndexOf(QLatin1Char('.'));
+    return dot >= 0 ? stored.mid(dot + 1) : stored;
+}
+inline bool isLegacyAttachmentRelativePath(const Attachment &attachment)
+{
+    return attachment.relativePath.startsWith(attachment.id + QLatin1Char('_'));
 }
 inline bool isValidMimeType(const QString &mime)
 {
@@ -88,8 +108,11 @@ inline bool validateAttachment(const Attachment &attachment, QString *error)
     if (attachment.originalName.trimmed().isEmpty() || attachment.originalName.size() > kMaximumOriginalNameLength
         || attachment.originalName.contains(QLatin1Char('\0')))
         return entitycodec::fail(error, QStringLiteral("附件原始文件名不可读"));
-    if (!isSafeAttachmentRelativePath(attachment.relativePath)
-        || !attachment.relativePath.startsWith(attachment.id + QLatin1Char('_')))
+    const QString extension = attachmentStoredExtension(attachment);
+    const bool modernPath = attachment.relativePath.startsWith(attachment.id + QLatin1Char('.'));
+    const bool legacyPath = isLegacyAttachmentRelativePath(attachment);
+    if (!isSafeAttachmentRelativePath(attachment.relativePath) || (!modernPath && !legacyPath)
+        || extension.isEmpty() || extension != safeAttachmentExtension(extension))
         return entitycodec::fail(error, QStringLiteral("附件路径不安全或与 id 不匹配"));
     if (!isValidMimeType(attachment.mime) || !isSha256(attachment.sha256))
         return entitycodec::fail(error, QStringLiteral("附件 MIME 或 SHA256 非法"));

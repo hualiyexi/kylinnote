@@ -24,6 +24,18 @@ public:
     using UploadHandler = std::function<QJsonObject(const QString &path, const QByteArray &body,
                                                     const QByteArray &encodedFileName,
                                                     const QByteArray &revision, int *status)>;
+    // Dedicated raw/binary endpoints (exact /api/v1/profile/avatar only). Never routed
+    // through Handler/UploadHandler so they do not trigger JSON/upload note flush hooks.
+    // Returns payload bytes. Only status == 200 with *mime == "image/png" is sent raw as
+    // image/png; every other reply is sent as JSON (and passed through replyJson safety).
+    using BinaryHandler = std::function<QByteArray(const QByteArray &method,
+                                                   const QByteArray &contentType,
+                                                   const QByteArray &body,
+                                                   QByteArray *mime, int *status)>;
+    // Runs on the server thread after host/origin/session checks, immediately before
+    // /api/v1/ dispatch. Return true to allow, false to reject with 409. Unset = allow all.
+    // Freeze owners can return true for read-only GET and their save-handshake paths.
+    using WriteGate = std::function<bool(const QByteArray &method, const QString &path)>;
 
     explicit LocalWebServer(QObject *parent = nullptr);
     bool start(const QString &webRoot, QString *error = nullptr);
@@ -34,6 +46,8 @@ public:
     QUrl launchUrl(const QString &taskId = QString()) const;
     void setHandler(Handler handler);
     void setUploadHandler(UploadHandler handler);
+    void setBinaryHandler(BinaryHandler handler);
+    void setWriteGate(WriteGate gate);
 
 private:
     struct Request;
@@ -47,6 +61,8 @@ private:
     QByteArray m_token;
     Handler m_handler;
     UploadHandler m_uploadHandler;
+    BinaryHandler m_binaryHandler;
+    WriteGate m_writeGate;
 };
 
 } // namespace kl

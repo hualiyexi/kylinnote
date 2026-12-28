@@ -1,6 +1,7 @@
 #pragma once
 #include <QDate>
 #include <QDateTime>
+#include <QJsonObject>
 #include <QSettings>
 #include "../Common.h"
 namespace kl {
@@ -24,10 +25,25 @@ public:
     void setShowCompleted(bool show);
     bool showDetails() const;
     void setShowDetails(bool show);
+    // 桌面小组件（TodayWidget）设备级状态：仅本机设置，不进入数据库或备份。
+    bool desktopWidgetOpen() const;
+    void setDesktopWidgetOpen(bool open);
+    QString desktopWidgetScope() const;
+    void setDesktopWidgetScope(const QString& scope);
+    bool desktopWidgetShowCompleted() const;
+    void setDesktopWidgetShowCompleted(bool show);
+    QRect desktopWidgetGeometry() const;
+    void setDesktopWidgetGeometry(const QRect& geometry);
     bool sidebarHidden() const;
     void setSidebarHidden(bool hidden);
+    int sidebarWidth() const;
+    void setSidebarWidth(int width);
+    int detailWidth() const;
+    void setDetailWidth(int width);
     int calendarWeeks() const;
     void setCalendarWeeks(int weeks);
+    QJsonObject viewPreferences() const;
+    bool setViewPreferences(const QJsonObject& preferences);
 
     // 内网更新（纯 HTTP）：基础地址留空表示禁用检查。
     // 键不存在时（全新安装）返回 defaultUpdateBaseUrl()；
@@ -37,6 +53,8 @@ public:
     void setUpdateBaseUrl(const QString& url);
     bool updateAutoCheckEnabled() const;
     void setUpdateAutoCheckEnabled(bool enabled);
+    bool updateAutoDownloadEnabled() const;
+    void setUpdateAutoDownloadEnabled(bool enabled);
     QDateTime lastUpdateCheckAt() const;
     void setLastUpdateCheckAt(const QDateTime& at);
     // 自动弹窗的暂缓截止时刻（UTC，由 appNow() 产生）；无效/过期表示未暂缓。

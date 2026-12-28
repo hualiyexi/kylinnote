@@ -46,3 +46,148 @@ Qt is used under its applicable open-source licensing terms. Offline distributio
 - Copyright © 2011–2017 CSSlayer and contributors.
 - License: BSD-3-Clause per the headers of the `platforminputcontext` sources; upstream also ships GPL-2.0 for other components in `COPYING` and `COPYING.BSD`.
 - Purpose: fcitx input method support for early Kylin desktops in the legacy-compatible Qt bundle; loaded dynamically by Qt as a platform input-context plugin.
+
+## Offline Markdown editor and tag lookup dependencies
+
+- Purpose: Markdown parsing, serialization, rich-text editing, and local Chinese tag lookup in the offline WebUI. These packages are pinned in `web/package.json` and locked in `web/package-lock.json`; the versions and license texts below were verified against the installed `web/node_modules` trees.
+- Build and runtime model: all packages are bundled at build time by Vite/Rollup into the single offline ESM entry (`web/dist/assets/index-*.js`, loaded by `web/dist/index.html`). Target machines run neither `npm` nor Node.js, and do not install or resolve these packages at runtime.
+- Direct dependencies:
+  - `markdown-it` 15.2.2 — MIT — Copyright (c) 2014 Vitaly Puzrin, Alex Kocharin.
+  - `pinyin-pro` 3.27.0 — MIT — Copyright (c) 2022-present zh-lx. Used for offline pinyin and initials matching of local tag names.
+  - `prosemirror-commands` 1.7.3 — MIT — Copyright (C) 2015-2017 by Marijn Haverbeke <marijn@haverbeke.berlin> and others.
+  - `prosemirror-history` 1.5.3 — MIT — Copyright (C) 2015-2017 by Marijn Haverbeke <marijn@haverbeke.berlin> and others.
+  - `prosemirror-inputrules` 1.7.0 — MIT — Copyright (C) 2015-2017 by Marijn Haverbeke <marijn@haverbeke.berlin> and others.
+  - `prosemirror-keymap` 1.2.3 — MIT — Copyright (C) 2015-2017 by Marijn Haverbeke <marijn@haverbeke.berlin> and others.
+  - `prosemirror-markdown` 1.14.3 — MIT — Copyright (C) 2015-2017 by Marijn Haverbeke <marijn@haverbeke.berlin> and others.
+  - `prosemirror-model` 1.26.0 — MIT — Copyright (C) 2015-2017 by Marijn Haverbeke <marijn@haverbeke.berlin> and others.
+  - `prosemirror-schema-basic` 1.2.5 — MIT — Copyright (C) 2015-2017 by Marijn Haverbeke <marijn@haverbeke.berlin> and others.
+  - `prosemirror-schema-list` 1.6.1 — MIT — Copyright (C) 2015-2017 by Marijn Haverbeke <marijn@haverbeke.berlin> and others.
+  - `prosemirror-state` 1.4.4 — MIT — Copyright (C) 2015-2017 by Marijn Haverbeke <marijn@haverbeke.berlin> and others.
+  - `prosemirror-transform` 1.13.1 — MIT — Copyright (C) 2015-2017 by Marijn Haverbeke <marijn@haverbeke.berlin> and others.
+  - `prosemirror-view` 1.45.0 — MIT — Copyright (C) 2015-2017 by Marijn Haverbeke <marijn@haverbeke.berlin> and others.
+- Runtime transitive dependencies actually locked and bundled:
+  - `orderedmap` 2.1.1 — MIT — Copyright (C) 2016 by Marijn Haverbeke <marijn@haverbeke.berlin> and others.
+  - `argparse` 3.0.5 — PSF-2.0 — Copyright (c) 2001-2019 Python Software Foundation; All Rights Reserved.
+  - `entities` 8.1.0 (nested at `web/node_modules/markdown-it/node_modules/entities`, used by markdown-it) — BSD-2-Clause — Copyright (c) Felix Böhm. All rights reserved.
+  - `linkify-it` 6.1.2 — MIT — Copyright (c) 2015 Vitaly Puzrin.
+  - `mdurl` 2.1.0 — MIT — Copyright (c) 2015 Vitaly Puzrin, Alex Kocharin; `.parse()` is based on Joyent's node.js `url` code, Copyright Joyent, Inc. and other Node contributors.
+  - `punycode.js` 2.3.1 — MIT — Copyright Mathias Bynens <https://mathiasbynens.be/>.
+  - `rope-sequence` 1.3.4 — MIT — Copyright (C) 2016 by Marijn Haverbeke <marijn@haverbeke.berlin>.
+  - `uc.micro` 3.0.0 — MIT — Copyright Mathias Bynens <https://mathiasbynens.be/>.
+  - `w3c-keyname` 2.2.8 — MIT — Copyright (C) 2016 by Marijn Haverbeke <marijn@haverbeke.berlin> and others.
+- Note: the top-level `entities` 7.0.1 entry in `web/package-lock.json` is required only by build-time Vue compiler/type-checking tooling (`@vue/compiler-core`, `@vue/language-core`), not by the runtime Markdown editor; the runtime copy is `entities` 8.1.0 nested under `markdown-it`.
+
+### MIT License (grouped text)
+
+Applies to the MIT-licensed packages listed above.
+
+```
+Permission is hereby granted, free of charge, to any person obtaining a copy
+of this software and associated documentation files (the "Software"), to deal
+in the Software without restriction, including without limitation the rights
+to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
+copies of the Software, and to permit persons to whom the Software is
+furnished to do so, subject to the following conditions:
+
+The above copyright notice and this permission notice shall be included in all
+copies or substantial portions of the Software.
+
+THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
+OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
+SOFTWARE.
+```
+
+`mdurl` additionally includes the following MIT-licensed notice for its `.parse()` implementation based on Joyent's node.js `url` code:
+
+```
+Copyright Joyent, Inc. and other Node contributors. All rights reserved.
+Permission is hereby granted, free of charge, to any person obtaining a copy
+of this software and associated documentation files (the "Software"), to
+deal in the Software without restriction, including without limitation the
+rights to use, copy, modify, merge, publish, distribute, sublicense, and/or
+sell copies of the Software, and to permit persons to whom the Software is
+furnished to do so, subject to the following conditions:
+
+The above copyright notice and this permission notice shall be included in
+all copies or substantial portions of the Software.
+
+THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING
+FROM, OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS
+IN THE SOFTWARE.
+```
+
+### BSD 2-Clause License (entities 8.1.0)
+
+```
+Copyright (c) Felix Böhm
+All rights reserved.
+
+Redistribution and use in source and binary forms, with or without modification, are permitted provided that the following conditions are met:
+
+Redistributions of source code must retain the above copyright notice, this list of conditions and the following disclaimer.
+
+Redistributions in binary form must reproduce the above copyright notice, this list of conditions and the following disclaimer in the documentation and/or other materials provided with the distribution.
+
+THIS IS PROVIDED BY THE COPYRIGHT HOLDERS AND CONTRIBUTORS "AS IS" AND ANY EXPRESS OR IMPLIED WARRANTIES, INCLUDING, BUT NOT LIMITED TO, THE IMPLIED WARRANTIES OF MERCHANTABILITY AND FITNESS FOR A PARTICULAR PURPOSE ARE DISCLAIMED. IN NO EVENT SHALL THE COPYRIGHT HOLDER OR CONTRIBUTORS BE LIABLE FOR ANY DIRECT, INDIRECT, INCIDENTAL, SPECIAL, EXEMPLARY, OR CONSEQUENTIAL DAMAGES (INCLUDING, BUT NOT LIMITED TO, PROCUREMENT OF SUBSTITUTE GOODS OR SERVICES; LOSS OF USE, DATA, OR PROFITS; OR BUSINESS INTERRUPTION) HOWEVER CAUSED AND ON ANY THEORY OF LIABILITY, WHETHER IN CONTRACT, STRICT LIABILITY, OR TORT (INCLUDING NEGLIGENCE OR OTHERWISE) ARISING IN ANY WAY OUT OF THE USE OF THIS,
+EVEN IF ADVISED OF THE POSSIBILITY OF SUCH DAMAGE.
+```
+
+### Python Software Foundation License Version 2 (argparse 3.0.5)
+
+```
+PYTHON SOFTWARE FOUNDATION LICENSE VERSION 2
+
+1. This LICENSE AGREEMENT is between the Python Software Foundation
+("PSF"), and the Individual or Organization ("Licensee") accessing and
+otherwise using this software ("Python") in source or binary form and
+its associated documentation.
+
+2. Subject to the terms and conditions of this License Agreement, PSF hereby
+grants Licensee a nonexclusive, royalty-free, world-wide license to reproduce,
+analyze, test, perform and/or display publicly, prepare derivative works,
+distribute, and otherwise use Python alone or in any derivative version,
+provided, however, that PSF's License Agreement and PSF's notice of copyright,
+i.e., "Copyright (c) 2001, 2002, 2003, 2004, 2005, 2006, 2007, 2008, 2009, 2010,
+2011, 2012, 2013, 2014, 2015, 2016, 2017, 2018, 2019 Python Software Foundation;
+All Rights Reserved" are retained in Python alone or in any derivative version
+prepared by Licensee.
+
+3. In the event Licensee prepares a derivative work that is based on
+or incorporates Python or any part thereof, and wants to make
+the derivative work available to others as provided herein, then
+Licensee hereby agrees to include in any such work a brief summary of
+the changes made to Python.
+
+4. PSF is making Python available to Licensee on an "AS IS"
+basis.  PSF MAKES NO REPRESENTATIONS OR WARRANTIES, EXPRESS OR
+IMPLIED.  BY WAY OF EXAMPLE, BUT NOT LIMITATION, PSF MAKES NO AND
+DISCLAIMS ANY REPRESENTATION OR WARRANTY OF MERCHANTABILITY OR FITNESS
+FOR ANY PARTICULAR PURPOSE OR THAT THE USE OF PYTHON WILL NOT
+INFRINGE ANY THIRD PARTY RIGHTS.
+
+5. PSF SHALL NOT BE LIABLE TO LICENSEE OR ANY OTHER USERS OF PYTHON
+FOR ANY INCIDENTAL, SPECIAL, OR CONSEQUENTIAL DAMAGES OR LOSS AS
+A RESULT OF MODIFYING, DISTRIBUTING, OR OTHERWISE USING PYTHON,
+OR ANY DERIVATIVE THEREOF, EVEN IF ADVISED OF THE POSSIBILITY THEREOF.
+
+6. This License Agreement will automatically terminate upon a material
+breach of its terms and conditions.
+
+7. Nothing in this License Agreement shall be deemed to create any
+relationship of agency, partnership, or joint venture between PSF and
+Licensee.  This License Agreement does not grant permission to use PSF
+trademarks or trade name in a trademark sense to endorse or promote
+products or services of Licensee, or any third party.
+
+8. By copying, installing or otherwise using Python, Licensee
+agrees to be bound by the terms and conditions of this License
+Agreement.
+```

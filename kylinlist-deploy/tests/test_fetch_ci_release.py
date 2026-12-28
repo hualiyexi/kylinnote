@@ -11,6 +11,7 @@ verification, safe zip extraction, output handling and cleanup.
 """
 
 import contextlib
+import hashlib
 import importlib.util
 import io
 import json
@@ -46,7 +47,8 @@ ALL_TARGETS = list(ci_release.EXPECTED_TARGETS)
 def make_release_tree(parent, *, version=VERSION, run_id=RUN_ID, head_sha=HEAD_SHA,
                       git_sha=None, partial=False, targets=None, artifacts=None,
                       manifest_version=None, ci_extra=None,
-                      drop_release_info=False, drop_manifest=False):
+                      drop_release_info=False, drop_manifest=False,
+                      user_bundles=False):
     """Write a synthetic release directory with the given properties."""
     if targets is None:
         targets = ALL_TARGETS
@@ -59,6 +61,15 @@ def make_release_tree(parent, *, version=VERSION, run_id=RUN_ID, head_sha=HEAD_S
              "sha256": "0" * 64,
              "size": 1}
             for target in targets]
+        if user_bundles:
+            for arch in ("arm64", "amd64"):
+                target = "linux-{0}-user-bundle".format(arch)
+                artifacts.append({
+                    "target": target,
+                    "file": "kylinlist_{0}_{1}_user-bundle.tar.gz".format(version, arch),
+                    "sha256": "0" * 64,
+                    "size": 1,
+                })
     info = {
         "version": version,
         "gitSha": git_sha if git_sha is not None else head_sha,
@@ -90,6 +101,25 @@ def make_release_tree(parent, *, version=VERSION, run_id=RUN_ID, head_sha=HEAD_S
             "notes": "KylinList {0}。".format(version),
             "artifacts": [],
         }
+        if user_bundles:
+            manifest["userBundles"] = []
+            for arch in ("arm64", "amd64"):
+                target = "linux-{0}-user-bundle".format(arch)
+                filename = "kylinlist_{0}_{1}_user-bundle.tar.gz".format(version, arch)
+                rel = "files/{0}/{1}/{2}".format(version, target, filename)
+                data = ("user-bundle-{0}-{1}".format(version, arch)).encode("utf-8")
+                directory = release / "updates" / "files" / version / target
+                directory.mkdir(parents=True, exist_ok=True)
+                (directory / filename).write_bytes(data)
+                manifest["userBundles"].append({
+                    "platform": "linux",
+                    "arch": arch,
+                    "variant": "user-bundle",
+                    "packageVersion": version,
+                    "path": rel,
+                    "size": len(data),
+                    "sha256": hashlib.sha256(data).hexdigest(),
+                })
         manifest_path = release / "updates" / "v1" / "stable" / "manifest.json"
         manifest_path.parent.mkdir(parents=True, exist_ok=True)
         manifest_path.write_text(json.dumps(manifest), encoding="utf-8")
@@ -278,6 +308,82 @@ class ValidateCiReleaseTest(unittest.TestCase):
         with self.assertRaises(ValueError):
             ci_release.validate_ci_release(self.make(manifest_version="9.9.9"))
 
+    def test_valid_release_with_user_bundles_accepted(self):
+        release = self.make(user_bundles=True)
+        version, info = ci_release.validate_ci_release(release)
+        self.assertEqual(version, VERSION)
+        self.assertEqual(len(info["artifacts"]), 8)
+
+    def test_manifest_user_bundles_validation(self):
+        release = self.make(user_bundles=True)
+        manifest_path = release / "updates" / "v1" / "stable" / "manifest.json"
+        original = json.loads(manifest_path.read_text(encoding="utf-8"))
+
+        def assert_manifest_rejected(mutate):
+            manifest = json.loads(json.dumps(original))
+            mutate(manifest)
+            manifest_path.write_text(json.dumps(manifest), encoding="utf-8")
+            with self.assertRaises(ValueError):
+                ci_release.validate_ci_release(release)
+
+        assert_manifest_rejected(lambda m: m.update(userBundles={}))
+        assert_manifest_rejected(lambda m: m["userBundles"].__setitem__(0, "x"))
+        assert_manifest_rejected(lambda m: m["userBundles"].pop())
+        assert_manifest_rejected(lambda m: m["userBundles"].append(
+            dict(m["userBundles"][0])))
+        assert_manifest_rejected(lambda m: m["userBundles"][0].update(platform="windows"))
+        assert_manifest_rejected(lambda m: m["userBundles"][0].update(arch="riscv64"))
+        assert_manifest_rejected(lambda m: m["userBundles"][0].update(variant="system-qt"))
+        assert_manifest_rejected(lambda m: m["userBundles"][0].update(packageVersion="9.9.9"))
+        assert_manifest_rejected(lambda m: m["userBundles"][0].update(
+            path="files/{0}/linux-arm64-user-bundle/../evil".format(VERSION)))
+        assert_manifest_rejected(lambda m: m["userBundles"][0].update(
+            path="files/{0}/linux-amd64-user-bundle/x.tar.gz".format(VERSION)))
+        assert_manifest_rejected(lambda m: m["userBundles"][0].update(size=-1))
+        assert_manifest_rejected(lambda m: m["userBundles"][0].update(size=True))
+        assert_manifest_rejected(lambda m: m["userBundles"][0].update(sha256="A" * 64))
+        assert_manifest_rejected(lambda m: m["userBundles"][0].update(sha256="a" * 63))
+
+    def test_empty_manifest_user_bundles_array_accepted(self):
+        release = self.make(user_bundles=True)
+        manifest_path = release / "updates" / "v1" / "stable" / "manifest.json"
+        manifest = json.loads(manifest_path.read_text(encoding="utf-8"))
+        manifest["userBundles"] = []
+        manifest_path.write_text(json.dumps(manifest), encoding="utf-8")
+        info_path = release / "RELEASE-INFO.json"
+        info = json.loads(info_path.read_text(encoding="utf-8"))
+        info["artifacts"] = [
+            art for art in info["artifacts"]
+            if not str(art.get("target", "")).endswith("-user-bundle")]
+        info_path.write_text(json.dumps(info), encoding="utf-8")
+        version, _ = ci_release.validate_ci_release(release)
+        self.assertEqual(version, VERSION)
+
+    def test_release_info_without_user_bundle_targets_rejected(self):
+        release = self.make(user_bundles=True)
+        info_path = release / "RELEASE-INFO.json"
+        info = json.loads(info_path.read_text(encoding="utf-8"))
+        info["artifacts"] = [
+            art for art in info["artifacts"]
+            if not str(art.get("target", "")).endswith("-user-bundle")]
+        info_path.write_text(json.dumps(info), encoding="utf-8")
+        with self.assertRaises(ValueError):
+            ci_release.validate_ci_release(release)
+
+    def test_release_info_extra_user_bundle_targets_rejected(self):
+        release = self.make()
+        info_path = release / "RELEASE-INFO.json"
+        info = json.loads(info_path.read_text(encoding="utf-8"))
+        info["artifacts"].append({
+            "target": "linux-arm64-user-bundle",
+            "file": "kylinlist-{0}_arm64_user-bundle.tar.gz".format(VERSION),
+            "sha256": "0" * 64,
+            "size": 1,
+        })
+        info_path.write_text(json.dumps(info), encoding="utf-8")
+        with self.assertRaises(ValueError):
+            ci_release.validate_ci_release(release)
+
 
 class FetchCiReleaseTest(unittest.TestCase):
     def setUp(self):
@@ -342,6 +448,19 @@ class FetchCiReleaseTest(unittest.TestCase):
         self.assertEqual(version, VERSION)
         self.assertEqual(info["ci"]["runId"], RUN_ID)
         self.assertEqual(info["ci"]["headSha"], HEAD_SHA)
+
+    def test_success_with_user_bundles_downloads_and_validates(self):
+        zip_path = self.make_bundle(user_bundles=True)
+        code, output = self.run_fetch(self.success_state(zip_path))
+        self.assertEqual(code, 0)
+        version, info = ci_release.validate_ci_release(output)
+        self.assertEqual(version, VERSION)
+        self.assertEqual(len(info["artifacts"]), 8)
+        manifest_path = output / "updates" / "v1" / "stable" / "manifest.json"
+        manifest = json.loads(manifest_path.read_text(encoding="utf-8"))
+        self.assertEqual(
+            [entry["arch"] for entry in manifest["userBundles"]],
+            ["arm64", "amd64"])
 
     def test_success_creates_missing_output_parents(self):
         zip_path = self.make_bundle()

@@ -36,6 +36,7 @@ signals:
     void taskOpenRequested(QString id);
 public slots:
     void handleSave(NoteWidget* note);
+    void handleDesktopSave(NoteWidget* note);
 
 private:
     void syncTask(QString id);

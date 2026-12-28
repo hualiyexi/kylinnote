@@ -7,10 +7,11 @@ import { installTooltip } from './tooltip.ts'
 import './style.css'
 import './workspace.css'
 import './detail.css'
+import './tags.css'
 
 const { token, taskId, quick } = readLaunch(window)
 const pinia = createPinia()
-const app = createApp(App, { quick }).use(pinia)
+const app = createApp(App, { quick, taskId }).use(pinia)
 installTooltip(app)
 // Tab and the navigation keys enter keyboard mode; any pointer press leaves it, so a
 // mouse click never shows the focus ring (Chrome 78 has no :focus-visible).

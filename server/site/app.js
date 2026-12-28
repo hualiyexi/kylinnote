@@ -24,6 +24,11 @@
     { platform: "windows", arch: "amd64", variant: "portable", name: "Windows x64 便携版", detail: "便携 ZIP 压缩包" }
   ];
 
+  var userBundleTargets = [
+    { platform: "linux", arch: "arm64", variant: "user-bundle", name: "ARM64 用户级离线安装包", detail: "银河麒麟 · 飞腾 · 解压后运行“安装麒麟清单”" },
+    { platform: "linux", arch: "amd64", variant: "user-bundle", name: "x86_64 用户级离线安装包", detail: "银河麒麟 · Intel / AMD · 解压后运行“安装麒麟清单”" }
+  ];
+
   function clearElement(element) {
     while (element.firstChild) element.removeChild(element.firstChild);
   }
@@ -40,8 +45,7 @@
     return /^\d{4}-\d{2}-\d{2}/.test(text) ? text.slice(0, 10) : "";
   }
 
-  function findArtifact(target) {
-    var artifacts = manifest && manifest.artifacts;
+  function findArtifactIn(artifacts, target) {
     if (!Array.isArray(artifacts)) return null;
     for (var i = 0; i < artifacts.length; i += 1) {
       var artifact = artifacts[i];
@@ -52,6 +56,18 @@
       }
     }
     return null;
+  }
+
+  function findArtifact(target) {
+    return findArtifactIn(manifest && manifest.artifacts, target);
+  }
+
+  function findUserBundle(target) {
+    return findArtifactIn(manifest && manifest.userBundles, target);
+  }
+
+  function findDownload(target) {
+    return target.variant === "user-bundle" ? findUserBundle(target) : findArtifact(target);
   }
 
   function closeDownloadMenu() {
@@ -78,15 +94,16 @@
   function renderDownloads() {
     clearElement(primaryElement);
     closeDownloadMenu();
+    var allTargets = targets.concat(userBundleTargets);
     var defaultIndex = 0;
-    var defaultArtifact = findArtifact(targets[defaultIndex]);
+    var defaultArtifact = findDownload(allTargets[defaultIndex]);
     if (!defaultArtifact) {
       defaultIndex = 3;  // 系统 Qt 包缺失时仍以 ARM64 自包含包为默认。
-      defaultArtifact = findArtifact(targets[defaultIndex]);
+      defaultArtifact = findDownload(allTargets[defaultIndex]);
     }
     if (!defaultArtifact) {
-      for (var i = 1; i < targets.length; i += 1) {
-        defaultArtifact = findArtifact(targets[i]);
+      for (var i = 1; i < allTargets.length; i += 1) {
+        defaultArtifact = findDownload(allTargets[i]);
         if (defaultArtifact) { defaultIndex = i; break; }
       }
     }
@@ -96,7 +113,7 @@
       return;
     }
 
-    var target = targets[defaultIndex];
+    var target = allTargets[defaultIndex];
     var split = document.createElement("div");
     split.className = "download-split";
     var main = document.createElement("a");
@@ -131,11 +148,11 @@
     downloadMenu.setAttribute("role", "menu");
     downloadMenu.hidden = true;
     var optionCount = 0;
-    for (var j = 0; j < targets.length; j += 1) {
+    for (var j = 0; j < allTargets.length; j += 1) {
       if (j === defaultIndex) continue;
-      var artifact = findArtifact(targets[j]);
+      var artifact = findDownload(allTargets[j]);
       if (!artifact) continue;
-      downloadMenu.appendChild(menuDownloadItem(targets[j], artifact));
+      downloadMenu.appendChild(menuDownloadItem(allTargets[j], artifact));
       optionCount += 1;
     }
     downloadToggle.disabled = optionCount === 0;

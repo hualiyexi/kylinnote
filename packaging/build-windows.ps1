@@ -147,6 +147,9 @@ try {
     }
     Invoke-Checked $CMake @('--install', $BuildDir, '--config', $Configuration, '--prefix', $StageDir)
     $App = Join-Path $StageDir 'kylinlist.exe'
+    if (-not (Test-Path -LiteralPath (Join-Path $StageDir 'kylinlist-updater.exe') -PathType Leaf)) {
+        throw 'Windows deployment is missing the standalone update helper'
+    }
     $WebRoot = Join-Path $StageDir 'web'
     if (-not (Test-Path -LiteralPath (Join-Path $WebRoot 'index.html') -PathType Leaf)) {
         throw 'Portable deployment is missing web/index.html'
@@ -175,7 +178,7 @@ try {
         '--dir', $StageDir, $App)
     # Explicitly require the features that windeployqt's dependency scan can miss.
     foreach ($Plugin in @('platforms/qwindows.dll', 'platforms/qoffscreen.dll', 'sqldrivers/qsqlite.dll',
-            'imageformats/qsvg.dll', 'iconengines/qsvgicon.dll')) {
+            'imageformats/qsvg.dll', 'imageformats/qjpeg.dll', 'iconengines/qsvgicon.dll')) {
         $PluginPath = $Plugin
         if ($Configuration -eq 'Debug') { $PluginPath = $Plugin -replace '\.dll$', 'd.dll' }
         $Destination = Join-Path $StageDir $PluginPath

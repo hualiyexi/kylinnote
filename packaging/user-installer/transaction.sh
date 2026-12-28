@@ -71,7 +71,10 @@ exec_arg() {
     printf '"%s"' "${value//\\/\\\\}"
 }
 entry="$(exec_arg "$root/current/bin/kylinlist")"
-write_menu() {
+# Legacy template (pre-rename brand 麒麟清单): kept verbatim for exact-match detection
+# so upgrades from an older managed install refresh it, while hand-edited menus are
+# never mistaken for managed files. Both templates hard-code the current $entry/$icon.
+write_menu_legacy() {
     local icon="$root/current/share/icons/hicolor/scalable/apps/kylinlist.svg"
     printf '%s\n' '[Desktop Entry]' 'Type=Application' 'Version=1.0' 'Name=KylinList (User)' \
         'Name[zh_CN]=麒麟清单（用户版）' 'X-KylinList-Managed=user-bundle' "Exec=$entry" \
@@ -79,8 +82,19 @@ write_menu() {
         'Actions=Uninstall;' '' '[Desktop Action Uninstall]' 'Name=Uninstall KylinList (User)' \
         'Name[zh_CN]=卸载麒麟清单（用户版）' "Exec=$(exec_arg "$root/current/安装麒麟清单") --uninstall"
 }
+write_menu() {
+    local icon="$root/current/share/icons/hicolor/scalable/apps/kylinlist.svg"
+    printf '%s\n' '[Desktop Entry]' 'Type=Application' 'Version=1.0' 'Name=KylinList (User)' \
+        'Name[zh_CN]=麒麟备忘录（用户版）' 'X-KylinList-Managed=user-bundle' "Exec=$entry" \
+        "Icon=${icon//\\/\\\\}" 'Terminal=false' 'Categories=Utility;Office;' 'StartupNotify=false' \
+        'Actions=Uninstall;' '' '[Desktop Action Uninstall]' 'Name=Uninstall KylinList (User)' \
+        'Name[zh_CN]=卸载麒麟备忘录（用户版）' "Exec=$(exec_arg "$root/current/安装麒麟清单") --uninstall"
+}
 owned_file() { [[ -f $1 && -O $1 && ! -L $1 && $(stat -c %h -- "$1") == 1 ]]; }
-managed_menu() { owned_file "$menu" && write_menu | cmp -s - "$menu"; }
+managed_menu() {
+    owned_file "$menu" || return 1
+    write_menu | cmp -s - "$menu" || write_menu_legacy | cmp -s - "$menu"
+}
 managed_autostart() {
     local line group='' marker='' exec_line=''
     owned_file "$autostart" || return 1
@@ -107,7 +121,7 @@ check_stopped() {
     local process target
     for process in /proc/[0-9]*/exe; do
         if [[ $process -ef /usr/bin/kylinlist || $process -ef /usr/lib/kylinlist/kylinlist ]]; then
-            fail '麒麟清单仍在运行。请先保存工作并从托盘退出，再重试。'
+            fail '麒麟备忘录仍在运行。请先保存工作并从托盘退出，再重试。'
         fi
         # /proc resolves current to its versioned inode. Check every managed
         # release so an old process cannot disappear from the check after an
@@ -116,7 +130,7 @@ check_stopped() {
         target="${target% (deleted)}"
         case $target in
             "$root"/versions/*/lib/kylinlist/kylinlist)
-                fail '麒麟清单仍在运行。请先保存工作并从托盘退出，再重试。';;
+                fail '麒麟备忘录仍在运行。请先保存工作并从托盘退出，再重试。';;
         esac
     done
 }
@@ -246,11 +260,20 @@ else
     mv -T -- "$stage" "$work/first/$target"
     mv -T -- "$work/current" "$work/first/current"
 fi
-if [[ ! -e $menu ]]; then
+if [[ ! -e $menu && ! -L $menu ]]; then
     mkdir -p -- "$apps"
     menu_tmp="$(mktemp "$apps/.kylinlist-menu.XXXXXXXX")"
     write_menu > "$menu_tmp"
     ln -T -- "$menu_tmp" "$menu" || fail '无法创建用户应用菜单。'
+elif ! write_menu | cmp -s - "$menu"; then
+    # 已确认命中旧模板（managed_menu 精确匹配过）：原子刷新为新品牌模板；
+    # mv -Tf 替换目录项而非写入符号链接，手工改过的菜单在上面已被拒绝。
+    managed_menu || fail '同名应用菜单不属于此安装，已保留原文件。'
+    [[ -w $apps ]] || fail '应用菜单目录不可写。'
+    menu_tmp="$(mktemp "$apps/.kylinlist-menu.XXXXXXXX")"
+    write_menu > "$menu_tmp"
+    mv -Tf -- "$menu_tmp" "$menu" || fail '无法更新用户应用菜单。'
+    menu_tmp=''
 fi
 if [[ -n $previous ]]; then
     mv -Tf -- "$work/current" "$root/current"

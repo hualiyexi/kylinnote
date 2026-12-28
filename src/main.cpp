@@ -80,6 +80,11 @@ int main(int argc, char* argv[]) {
         QSettings::setPath(
             QSettings::IniFormat, QSettings::UserScope, kl::dataDirPath() + QStringLiteral("/settings"));
     }
+    // --data-dir / --smoke-test 在 parser.process() 之后才确定 KYLINLIST_DATA_DIR；
+    // 在此重读一次品牌，保证 <dataDir>/branding 配置先于窗口图标与 KylinListApp 生效。
+    // Branding::load() 幂等且会先恢复默认再套用当前配置。
+    kl::Branding::load();
+    QApplication::setApplicationDisplayName(kl::Branding::displayName());
     // --smoke-test / --data-dir / KYLINLIST_DATA_DIR 都是隔离运行：
     // 不写真实开机自启，也不自动上报测试统计。
     const bool isolatedRun = parser.isSet(QStringLiteral("smoke-test"))

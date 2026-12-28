@@ -84,6 +84,14 @@ class NamingTest(unittest.TestCase):
             generator.linux_deb_filename("1.2.0", "amd64", "_bundle"),
             "kylinlist_1.2.0_amd64_bundle.deb")
 
+    def test_user_bundle_filenames(self):
+        self.assertEqual(
+            generator.user_bundle_filename("1.2.0", "arm64"),
+            "kylinlist_1.2.0_arm64_user-bundle.tar.gz")
+        self.assertEqual(
+            generator.user_bundle_filename("1.2.0", "amd64"),
+            "kylinlist_1.2.0_amd64_user-bundle.tar.gz")
+
     def test_windows_expected_files(self):
         self.assertEqual(
             generator.windows_expected_files("1.2.0"),
@@ -106,9 +114,12 @@ class NamingTest(unittest.TestCase):
 
     def test_expected_dist_names_full_and_partial(self):
         full = generator.expected_dist_names("1.2.0", True)
-        self.assertEqual(len(full), 7)
+        self.assertEqual(len(full), 9)
         self.assertIn(generator.WINDOWS_SIDECAR_NAME, full)
         self.assertIn("KylinList-1.2.0-Windows-x64-Setup.exe", full)
+        for arch in ("arm64", "amd64"):
+            name = generator.user_bundle_filename("1.2.0", arch)
+            self.assertIn(name, full)
         partial = generator.expected_dist_names("1.2.0", False)
         self.assertEqual(len(partial), 4)
         self.assertTrue(all(name.endswith(".deb") for name in partial))
@@ -177,6 +188,34 @@ class TimestampAndManifestTest(unittest.TestCase):
             "artifacts": [dict(entry)],
         }
         self.assertEqual(manifest, expected)
+
+    def test_build_manifest_with_optional_user_bundles(self):
+        entry = {
+            "platform": "linux", "arch": "arm64", "variant": "system-qt",
+            "packageVersion": "1.2.0",
+            "path": "files/1.2.0/linux-arm64-system-qt/kylinlist_1.2.0_arm64.deb",
+            "size": 591548, "sha256": "a" * 64,
+        }
+        bundle = {
+            "platform": "linux", "arch": "arm64", "variant": "user-bundle",
+            "packageVersion": "1.2.0",
+            "path": "files/1.2.0/linux-arm64-user-bundle/"
+                    "kylinlist_1.2.0_arm64_user-bundle.tar.gz",
+            "size": 4096, "sha256": "b" * 64,
+        }
+        manifest = generator.build_manifest(
+            "1.2.0", "n", "2026-11-13T08:05:02Z", [entry], [bundle])
+        self.assertEqual(list(manifest), [
+            "schemaVersion", "channel", "version", "publishedAt", "notes",
+            "artifacts", "userBundles"])
+        self.assertEqual(manifest["artifacts"], [entry])
+        self.assertEqual(manifest["userBundles"], [bundle])
+        self.assertEqual(list(manifest["userBundles"][0]), [
+            "platform", "arch", "variant", "packageVersion", "path", "size", "sha256"])
+        # Empty user bundle list is equivalent to omitting the optional field.
+        no_bundles = generator.build_manifest(
+            "1.2.0", "n", "2026-11-13T08:05:02Z", [entry], [])
+        self.assertNotIn("userBundles", no_bundles)
 
     def test_default_notes(self):
         self.assertEqual(generator.load_notes(None, "1.2.0"), "KylinList 1.2.0。")
@@ -428,6 +467,55 @@ class WriteReleaseTest(unittest.TestCase):
             self.assertEqual(
                 list(info), ["version", "gitSha", "generatedAt", "partial", "artifacts"])
 
+    def test_layout_includes_optional_user_bundles(self):
+        with tempfile.TemporaryDirectory() as raw:
+            base = Path(raw)
+            dist = base / "dist"
+            dist.mkdir()
+            payload = b"deb-bytes"
+            bundle_payload = b"tar-gz-bytes"
+            artifact = {
+                "platform": "linux", "arch": "arm64", "variant": "system-qt",
+                "packageVersion": "1.2.0", "filename": "kylinlist_1.2.0_arm64.deb",
+                "sha256": hashlib.sha256(payload).hexdigest(), "size": len(payload),
+            }
+            bundle = {
+                "platform": "linux", "arch": "arm64", "variant": "user-bundle",
+                "packageVersion": "1.2.0",
+                "filename": "kylinlist_1.2.0_arm64_user-bundle.tar.gz",
+                "sha256": hashlib.sha256(bundle_payload).hexdigest(),
+                "size": len(bundle_payload),
+            }
+            (dist / artifact["filename"]).write_bytes(payload)
+            (dist / bundle["filename"]).write_bytes(bundle_payload)
+            output = base / "release"
+            manifest, _ = generator.write_release(
+                dist, output, "1.2.0", "b" * 40, "n", [artifact], False, None, [bundle])
+            self.assertEqual(list(manifest["artifacts"][0]), [
+                "platform", "arch", "variant", "packageVersion", "path", "size", "sha256"])
+            self.assertEqual(manifest["artifacts"][0]["path"],
+                             "files/1.2.0/linux-arm64-system-qt/kylinlist_1.2.0_arm64.deb")
+            self.assertEqual(manifest["userBundles"], [{
+                "platform": "linux", "arch": "arm64", "variant": "user-bundle",
+                "packageVersion": "1.2.0",
+                "path": "files/1.2.0/linux-arm64-user-bundle/"
+                        "kylinlist_1.2.0_arm64_user-bundle.tar.gz",
+                "size": len(bundle_payload),
+                "sha256": hashlib.sha256(bundle_payload).hexdigest(),
+            }])
+            copied = (output / "updates" / manifest["userBundles"][0]["path"])
+            self.assertEqual(copied.read_bytes(), bundle_payload)
+            info = json.loads((output / "RELEASE-INFO.json").read_text(encoding="utf-8"))
+            self.assertEqual(
+                [entry["target"] for entry in info["artifacts"]],
+                ["linux-arm64-system-qt", "linux-arm64-user-bundle"])
+            self.assertEqual(info["artifacts"][1], {
+                "target": "linux-arm64-user-bundle",
+                "file": bundle["filename"],
+                "sha256": bundle["sha256"],
+                "size": len(bundle_payload),
+            })
+
 
 class InstallInfoValidationTest(unittest.TestCase):
     def test_valid_info_passes(self):
@@ -465,7 +553,7 @@ class DebInspectionTest(unittest.TestCase):
 
     def build_deb(self, filename, *, version="1.2.0", arch="arm64",
                   info_variant="system-qt", package="kylinlist"):
-        pkg = self.base / filename + ".pkg"
+        pkg = self.base / (filename + ".pkg")
         debian = pkg / "DEBIAN"
         debian.mkdir(parents=True)
         (debian / "control").write_text(
@@ -604,6 +692,88 @@ class WindowsSidecarTest(unittest.TestCase):
                 encoding="utf-8")
             with self.assertRaises(generator.UpdateError):
                 generator.inspect_windows(dist, "1.2.0")
+
+
+class UserBundleInspectionTest(unittest.TestCase):
+    def make_dist(self, raw, *, arm64=b"user-arm64", amd64=b"user-amd64"):
+        dist = Path(raw) / "dist"
+        dist.mkdir()
+        payloads = {"arm64": arm64, "amd64": amd64}
+        for arch, data in payloads.items():
+            filename = generator.user_bundle_filename("1.2.0", arch)
+            (dist / filename).write_bytes(data)
+            digest = hashlib.sha256(data).hexdigest()
+            (dist / (filename + ".sha256")).write_text(
+                "%s  %s\n" % (digest, filename), encoding="utf-8")
+        return dist
+
+    def test_accepts_matching_bundles_and_checksums(self):
+        with tempfile.TemporaryDirectory() as raw:
+            dist = self.make_dist(raw)
+            entries = generator.inspect_user_bundles(dist, "1.2.0")
+            self.assertEqual([entry["arch"] for entry in entries], ["arm64", "amd64"])
+            for entry, data in zip(entries, (b"user-arm64", b"user-amd64")):
+                self.assertEqual(entry["platform"], "linux")
+                self.assertEqual(entry["variant"], "user-bundle")
+                self.assertEqual(entry["packageVersion"], "1.2.0")
+                self.assertEqual(entry["filename"],
+                                 generator.user_bundle_filename("1.2.0", entry["arch"]))
+                self.assertEqual(entry["size"], len(data))
+                self.assertEqual(entry["sha256"], hashlib.sha256(data).hexdigest())
+
+    def test_accepts_binary_mode_marker(self):
+        with tempfile.TemporaryDirectory() as raw:
+            dist = self.make_dist(raw)
+            filename = generator.user_bundle_filename("1.2.0", "arm64")
+            digest = hashlib.sha256(b"user-arm64").hexdigest()
+            (dist / (filename + ".sha256")).write_text(
+                "%s *%s\n" % (digest, filename), encoding="utf-8")
+            entries = generator.inspect_user_bundles(dist, "1.2.0")
+            self.assertEqual(len(entries), 2)
+
+    def test_rejects_wrong_checksum(self):
+        with tempfile.TemporaryDirectory() as raw:
+            dist = self.make_dist(raw)
+            filename = generator.user_bundle_filename("1.2.0", "amd64")
+            (dist / (filename + ".sha256")).write_text(
+                "%s  %s\n" % ("0" * 64, filename), encoding="utf-8")
+            with self.assertRaises(generator.UpdateError):
+                generator.inspect_user_bundles(dist, "1.2.0")
+
+    def test_rejects_wrong_filename_in_sidecar(self):
+        with tempfile.TemporaryDirectory() as raw:
+            dist = self.make_dist(raw)
+            filename = generator.user_bundle_filename("1.2.0", "amd64")
+            digest = hashlib.sha256(b"user-amd64").hexdigest()
+            (dist / (filename + ".sha256")).write_text(
+                "%s  other.tar.gz\n" % digest, encoding="utf-8")
+            with self.assertRaises(generator.UpdateError):
+                generator.inspect_user_bundles(dist, "1.2.0")
+
+    def test_rejects_missing_sidecar_malformed_sidecar(self):
+        with tempfile.TemporaryDirectory() as raw:
+            dist = self.make_dist(raw)
+            filename = generator.user_bundle_filename("1.2.0", "arm64")
+            sidecar = dist / (filename + ".sha256")
+            # Optional sidecar may be omitted; archive bytes are hashed directly.
+            sidecar.unlink()
+            entries = generator.inspect_user_bundles(dist, "1.2.0")
+            self.assertEqual(entries[0]["sha256"],
+                             hashlib.sha256(b"user-arm64").hexdigest())
+            sidecar.write_text("", encoding="utf-8")
+            with self.assertRaises(generator.UpdateError):
+                generator.inspect_user_bundles(dist, "1.2.0")
+            sidecar.write_text("garbage\n", encoding="utf-8")
+            with self.assertRaises(generator.UpdateError):
+                generator.inspect_user_bundles(dist, "1.2.0")
+            sidecar.unlink()
+
+    def test_rejects_missing_archive(self):
+        with tempfile.TemporaryDirectory() as raw:
+            dist = self.make_dist(raw)
+            (dist / generator.user_bundle_filename("1.2.0", "arm64")).unlink()
+            with self.assertRaises(generator.UpdateError):
+                generator.inspect_user_bundles(dist, "1.2.0")
 
 
 if __name__ == "__main__":

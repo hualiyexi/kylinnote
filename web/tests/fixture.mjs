@@ -1,4 +1,5 @@
 // In-memory fixture for Node tests. Never imported by the app.
+import { applyDropIntent, applyViewPreference, makeDropClock } from './task-view-fixture.mjs'
 export function fixture() {
   const lists = [
     { id: 'inbox', name: '收集箱' }, { id: 'work', name: '工作安排' },
@@ -24,7 +25,9 @@ export function fixture() {
   const presentTask = task => task.kind === 'note' ? {
     ...task, recurrence: 'none', recurrenceCycle: 0, continuousReminder: false, reminders: [],
   } : task
-  const presentSnapshot = () => ({ ...snapshot, tasks: tasks.map(presentTask) })
+  const dropVersion = makeDropClock()
+  const preferences = Object.create(null)
+  const presentSnapshot = () => ({ ...snapshot, tasks: tasks.map(presentTask), dropVersion: dropVersion(snapshot) })
   const settings = { autostart: false, autostartWritable: true, showCompleted: false, showDetails: false, sidebarHidden: false, calendarWeeks: 5 }
   const calls = []
   const respond = (value, status = 200) => new Response(JSON.stringify(value), {
@@ -38,6 +41,8 @@ export function fixture() {
     if (headers.get('Authorization') !== 'Bearer fixture-only') return respond({ error: '会话失效' }, 401)
     const [type, id, operation, subId, action] = path.slice('/api/v1/'.length).split('/').map(decodeURIComponent)
     if (method === 'GET' && path === '/api/v1/tasks') return respond(presentSnapshot())
+    if (type === 'view-preferences' && method === 'GET') return respond({ preferences })
+    if (type === 'view-preferences' && method === 'PUT') return respond({ preference: applyViewPreference(preferences, body) })
     if (path === '/api/v1/settings') {
       if (method === 'GET') return respond({ settings: { ...settings } })
       if (method === 'PUT') {
@@ -220,21 +225,10 @@ export function fixture() {
       return respond({ task: presentTask(task) })
     }
     if (operation === 'drop') {
-      if (body.targetParentId) {
-        const parent = tasks.find(item => item.id === body.targetParentId)
-        if (!parent || parent.listId !== task.listId || parent.kind === 'note' || parent.completed || parent.deleted)
-          return respond({ error: '主任务无效' }, 409)
-        if (!body.orderedIds.includes(parent.id)) return respond({ error: '目标段必须包含父任务' }, 409)
-        task.parentId = parent.id
-        task.revision = String(BigInt(task.revision) + 1n)
-        parent.revision = String(BigInt(parent.revision) + 1n)
-      }
-      for (const [index, id] of body.orderedIds.entries()) {
-        const item = tasks.find(row => row.id === id)
-        item.sortOrder = index
+      const changed = applyDropIntent(snapshot, task, body, dropVersion(snapshot), item => {
         item.revision = String(BigInt(item.revision) + 1n)
-      }
-      return respond(presentSnapshot())
+      })
+      return changed ? respond(presentSnapshot()) : respond({ error: '拖放目标已变化。' }, 409)
     }
     if (operation === 'checklist') {
       if (body.revision !== task.revision) return respond({ error: '任务已被修改' }, 409)

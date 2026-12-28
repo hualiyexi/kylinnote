@@ -79,8 +79,8 @@ const QString kDefaultSourceDesktop = QStringLiteral(
     "[Desktop Entry]\n"
     "Type=Application\n"
     "Version=1.0\n"
-    "Name=KylinList\n"
-    "Name[zh_CN]=麒麟清单\n"
+    "Name=麒麟备忘录\n"
+    "Name[zh_CN]=麒麟备忘录\n"
     "GenericName=Task List\n"
     "GenericName[zh_CN]=任务清单\n"
     "Comment=Manage local tasks, checklists, schedules and reminders\n"
@@ -207,7 +207,7 @@ void BrandingTest::cleanup()
 void BrandingTest::noConfigUsesDefaults()
 {
     Branding::load();
-    QCOMPARE(Branding::displayName(), QStringLiteral("麒麟清单"));
+    QCOMPARE(Branding::displayName(), QStringLiteral("麒麟备忘录"));
     QVERIFY(Branding::appIcon().isNull());
     QVERIFY(Branding::appIcon().isNull());  // 结果稳定，不因重复调用变化
     QVERIFY(Branding::configDirectory().isEmpty());
@@ -245,7 +245,7 @@ void BrandingTest::logoOnly()
     QVERIFY(writePngLogo(nested + QStringLiteral("/mark.png")));
     QVERIFY(writeManifest(envBrandingDir(), QStringLiteral("{\"logo\":\"assets/icons/mark.png\"}")));
     Branding::load();
-    QCOMPARE(Branding::displayName(), QStringLiteral("麒麟清单"));
+    QCOMPARE(Branding::displayName(), QStringLiteral("麒麟备忘录"));
     QVERIFY(!Branding::appIcon().isNull());
     QCOMPARE(Branding::configDirectory(), QDir(envBrandingDir()).absolutePath());
 }
@@ -266,7 +266,7 @@ void BrandingTest::brokenJsonFallsBack()
 {
     QVERIFY(writeManifest(envBrandingDir(), QStringLiteral("{ 这不是合法JSON ")));
     Branding::load();
-    QCOMPARE(Branding::displayName(), QStringLiteral("麒麟清单"));
+    QCOMPARE(Branding::displayName(), QStringLiteral("麒麟备忘录"));
     QVERIFY(Branding::appIcon().isNull());
     // 已命中目录但内容损坏：目录仍记录，值全部回退默认。
     QCOMPARE(Branding::configDirectory(), QDir(envBrandingDir()).absolutePath());
@@ -276,7 +276,7 @@ void BrandingTest::notAnObjectFallsBack()
 {
     QVERIFY(writeManifest(envBrandingDir(), QStringLiteral("[1,2,3]")));
     Branding::load();
-    QCOMPARE(Branding::displayName(), QStringLiteral("麒麟清单"));
+    QCOMPARE(Branding::displayName(), QStringLiteral("麒麟备忘录"));
     QVERIFY(Branding::appIcon().isNull());
     QCOMPARE(Branding::configDirectory(), QDir(envBrandingDir()).absolutePath());
 }
@@ -285,7 +285,7 @@ void BrandingTest::emptyObjectKeepsDefaults()
 {
     QVERIFY(writeManifest(envBrandingDir(), QStringLiteral("{}")));
     Branding::load();
-    QCOMPARE(Branding::displayName(), QStringLiteral("麒麟清单"));
+    QCOMPARE(Branding::displayName(), QStringLiteral("麒麟备忘录"));
     QVERIFY(Branding::appIcon().isNull());
     QCOMPARE(Branding::configDirectory(), QDir(envBrandingDir()).absolutePath());
 }
@@ -305,7 +305,7 @@ void BrandingTest::missingLogoFileFallsBack()
 {
     QVERIFY(writeManifest(envBrandingDir(), QStringLiteral("{\"logo\":\"no-such-file.png\"}")));
     Branding::load();
-    QCOMPARE(Branding::displayName(), QStringLiteral("麒麟清单"));
+    QCOMPARE(Branding::displayName(), QStringLiteral("麒麟备忘录"));
     QVERIFY(Branding::appIcon().isNull());
 }
 
@@ -314,16 +314,16 @@ void BrandingTest::invalidValuesFallBack()
     // displayName: 空白 / 超长 / 非字符串，均保持默认。
     QVERIFY(writeManifest(envBrandingDir(), QStringLiteral("{\"displayName\":\"   \"}")));
     Branding::load();
-    QCOMPARE(Branding::displayName(), QStringLiteral("麒麟清单"));
+    QCOMPARE(Branding::displayName(), QStringLiteral("麒麟备忘录"));
 
     QVERIFY(writeManifest(envBrandingDir(),
                           QStringLiteral("{\"displayName\":\"%1\"}").arg(QStringLiteral("长").repeated(81))));
     Branding::load();
-    QCOMPARE(Branding::displayName(), QStringLiteral("麒麟清单"));
+    QCOMPARE(Branding::displayName(), QStringLiteral("麒麟备忘录"));
 
     QVERIFY(writeManifest(envBrandingDir(), QStringLiteral("{\"displayName\":42}")));
     Branding::load();
-    QCOMPARE(Branding::displayName(), QStringLiteral("麒麟清单"));
+    QCOMPARE(Branding::displayName(), QStringLiteral("麒麟备忘录"));
 
     // 恰好 80 个字符应当接受。
     QVERIFY(writeManifest(envBrandingDir(),
@@ -371,7 +371,7 @@ void BrandingTest::repeatedLoadRefreshesState()
     // 配置消失后回到默认，图标缓存一并失效。
     QVERIFY(QFile::remove(QDir(envBrandingDir()).filePath(kManifestName)));
     Branding::load();
-    QCOMPARE(Branding::displayName(), QStringLiteral("麒麟清单"));
+    QCOMPARE(Branding::displayName(), QStringLiteral("麒麟备忘录"));
     QVERIFY(Branding::appIcon().isNull());
     QVERIFY(Branding::configDirectory().isEmpty());
 }
@@ -534,8 +534,8 @@ void BrandingTest::desktopRefreshLogoOnlyKeepsName()
 
     QString content;
     QVERIFY2(readTargetDesktop(&content), "目标 desktop 未生成");
-    QCOMPARE(desktopValue(content, QStringLiteral("Name")), QStringLiteral("KylinList"));
-    QCOMPARE(desktopValue(content, QStringLiteral("Name[zh_CN]")), QStringLiteral("麒麟清单"));
+    QCOMPARE(desktopValue(content, QStringLiteral("Name")), QStringLiteral("麒麟备忘录"));
+    QCOMPARE(desktopValue(content, QStringLiteral("Name[zh_CN]")), QStringLiteral("麒麟备忘录"));
     QCOMPARE(desktopValue(content, QStringLiteral("Icon")), activeIconPath(QStringLiteral("png")));
     QCOMPARE(desktopValue(content, QStringLiteral("X-KylinList-Managed-Branding")),
              QStringLiteral("true"));

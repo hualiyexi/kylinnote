@@ -36,9 +36,12 @@ function childButtons() {
 function close(restore = false) {
   visible.value = false
   submenuId.value = ''
-  if (restore && anchor) window.setTimeout(() => {
-    if (!document.querySelector('dialog[open]')) anchor?.focus()
-  }, 0)
+  const target = anchor
+  if (restore && target) void nextTick(() => {
+    if (!visible.value && target.isConnected && !document.querySelector('dialog[open]')) {
+      target.focus({ preventScroll: true })
+    }
+  })
 }
 
 function closeSubmenu(restore = false) {
@@ -51,7 +54,7 @@ async function open(event: MouseEvent | KeyboardEvent) {
   event.preventDefault()
   event.stopPropagation()
   const target = event.currentTarget as HTMLElement
-  anchor = target.querySelector<HTMLElement>('.task-title') || target
+  anchor = target.querySelector<HTMLElement>('.task-title, .board-card-open') || target
   const rect = target.getBoundingClientRect()
   x = event instanceof MouseEvent ? event.clientX : rect.left + 24
   y = event instanceof MouseEvent ? event.clientY : rect.bottom

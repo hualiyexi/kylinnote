@@ -194,6 +194,10 @@ struct Entity {
     bool completed = false;          // UI 门面，始终对应 status == Completed
     bool deleted = false;            // 回收站门面；与业务状态完全分离
     QDateTime pinnedAt;
+    // 置顶区内的独立手工顺序：0 = 从未手工排；>0 = 已手工排序（升序，1 在最前）。
+    // 置顶排序：pinnedOrder==0 组（pinnedAt 降序，再 id）在前，pinnedOrder>0 组按 pinnedOrder 升序在后；
+    // 不复用 sortOrder/pinnedAt。
+    qint64 pinnedOrder = 0;
     QDateTime deletedAt;
     QDateTime startAt;               // 绝对时刻，数据库为 UTC ms
     QDateTime dueAt;

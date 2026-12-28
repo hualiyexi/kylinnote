@@ -16,8 +16,11 @@ inline QString productName() { return QStringLiteral("KylinList"); }
 inline QString productEnvironmentPrefix() { return QStringLiteral("KYLINLIST"); }
 inline QString defaultTimeZone() { return QStringLiteral("Asia/Shanghai"); }
 
-enum class NoteColor { Yellow = 0, Blue = 1, Green = 2, Pink = 3, Purple = 4, White = 5 };
-enum { ColorCount = 6 };
+enum class NoteColor {
+    Yellow = 0, Blue = 1, Green = 2, Pink = 3, Purple = 4, White = 5,
+    Peach = 6, Periwinkle = 7, LightGray = 8, DarkGray = 9, Navy = 10, Black = 11
+};
+enum { ColorCount = 12 };
 
 inline NoteColor colorFromInt(int value)
 {
@@ -41,15 +44,15 @@ QString layerLabel(NoteLayer layer);
 enum {
     SaveDebounceMs = 300,
     SaveRetryMs = 5000,
-    MinWidth = 280,
-    MinHeight = 240,
-    DefaultWidth = 340,
-    DefaultHeight = 360,
+    MinWidth = 200,
+    MinHeight = 160,
+    DefaultWidth = 240,
+    DefaultHeight = 215,
     MinFontSize = 8,
     MaxFontSize = 72,
     DefaultFontPt = 10,
-    TitleBarHeight = 36,
-    GripSize = 16,
+    TitleBarHeight = 26,
+    GripSize = 14,
     WindowReadyRetryMs = 500,
     WindowReadyMaxRetry = 5
 };

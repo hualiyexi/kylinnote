@@ -17,9 +17,8 @@ namespace kl {
 namespace DesktopBranding {
 namespace {
 
-// 与 app/Branding.cpp 的默认显示名保持一致：displayName 等于默认名时
+// 默认显示名统一取 Branding::defaultDisplayName()：displayName 等于默认名时
 // 视为未定制，不改写 desktop 的 Name 键（避免生成无意义的覆盖）。
-const QString kDefaultDisplayName = QStringLiteral("麒麟清单");
 // 输出根与源 desktop 的默认值；测试用环境变量整体重定向到临时目录。
 const QString kDefaultRoot = QStringLiteral("/usr/local");
 const QString kDefaultSourceDesktop = QStringLiteral("/usr/share/applications/KylinList.desktop");
@@ -300,7 +299,7 @@ bool refreshSystem(QString *error)
     const Paths paths = resolvePaths();
 
     const QString displayName = Branding::displayName();
-    const bool customName = displayName != kDefaultDisplayName;  // 等于默认名视为未定制
+    const bool customName = displayName != Branding::defaultDisplayName();  // 等于默认名视为未定制
     const LogoMaterial logo = resolveLogo(paths.brandingDir, Branding::logoPath());
 
     // 仅在“自定义显示名”或“可解码自定义图标”任一存在时才生成覆盖；

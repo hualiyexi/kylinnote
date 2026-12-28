@@ -1,8 +1,13 @@
 <script setup lang="ts">
 import { computed, nextTick, ref, watch } from 'vue'
 import { useTasks } from './tasks.ts'
-import type { CreateSchedule, Section, Task } from './api.ts'
-import { dateLabel, hasSearchCriteria, localTime, scopeDate, searchReason, shiftDay, shortDate, taskDay, type Scope } from './views.ts'
+import type { CreateSchedule, Section, Task, ViewMode } from './api.ts'
+import {
+  canDragTreeTask, dateLabel, dropZone, flattenTree, groupLabels, hasSearchCriteria, localTime,
+  lockedProjectionIds, projectTree, scopeDate, searchReason, sectionDropIntent, sectionIdForGroupKey, shiftDay, shortDate,
+  supportedGroups, taskDay, treeDropIntent, withDropVersion,
+  type DropPlacement, type Scope, type TreeDropPlan, type TreeNode,
+} from './views.ts'
 import ScheduleDialog from './ScheduleDialog.vue'
 import SearchFilters from './SearchFilters.vue'
 import ContextMenu, { type ContextItem } from './ContextMenu.vue'
@@ -12,17 +17,37 @@ import { copyText } from './clipboard.ts'
 import { rescheduleTaskToDay } from './calendar.ts'
 import Icon from './Icon.vue'
 import TaskCheck from './TaskCheck.vue'
+import RowTags from './RowTags.vue'
 import Popup from './Popup.vue'
+import BoardView from './BoardView.vue'
 
-const props = defineProps<{ navOpen: boolean }>()
+const props = defineProps<{ navOpen: boolean; backgroundTaskId?: string; boardDetailId?: string }>()
+const selectedId = computed(() => props.backgroundTaskId || store.draft?.base.id)
 const quickTitle = defineModel<string>('quickTitle', { required: true })
-const emit = defineEmits<{ toggleNav: []; navigate: [scope: Scope]; renameList: []; editSection: [listId: string, section?: Section]; editTags: [task: Task] }>()
+const emit = defineEmits<{
+  toggleNav: []; navigate: [scope: Scope]; renameList: []; editSection: [listId: string, section?: Section]; editTags: [task: Task]
+  openBoardTask: [id: string, card: HTMLElement]; switchView: [mode: ViewMode]
+}>()
 const store = useTasks()
 const orders = [
   ['default', '默认排序', 'defaultOrder'], ['date', '按日期', 'dateOrder'],
   ['priority', '按优先级', 'priorityOrder'], ['created', '按创建时间', 'createdOrder'], ['title', '按标题', 'titleOrder'],
 ] as const
+const viewModes = [
+  { mode: 'list', label: '列表', title: '列表视图', icon: 'viewList' },
+  { mode: 'board', label: '看板', title: '看板视图', icon: 'viewBoard' },
+] as const
+const groupOptions = computed(() => supportedGroups(store.scope).map(key => [key, groupLabels[key]] as const))
+
+function switchView(mode: ViewMode) {
+  if (mode === store.viewMode) return
+  resetDrag()
+  emit('switchView', mode)
+}
 const listArea = ref<HTMLElement>()
+const boardView = ref<InstanceType<typeof BoardView>>()
+const hasBoardQuickDraft = computed(() => boardView.value?.hasQuickDraft ?? false)
+defineExpose({ hasBoardQuickDraft })
 const quick = ref<HTMLInputElement>()
 const schedule = ref<InstanceType<typeof ScheduleDialog>>()
 const pickedSchedule = ref<CreateSchedule>()
@@ -67,6 +92,7 @@ async function openQuickSchedule() {
   await schedule.value?.open(undefined, quickDay.value, '日期', pickedSchedule.value)
 }
 const folded = ref(new Set<string>())
+const childrenCollapsed = ref(new Set<string>())
 const target = computed(() => store.creationList)
 const adding = computed(() => !store.creationList?.archived && (!store.folder || !!store.creationList) &&
   !['search', 'completed', 'abandoned', 'trash', 'desktop', 'starred'].includes(store.scope))
@@ -87,9 +113,11 @@ watch(() => store.scope, () => {
   pickedSchedule.value = undefined
   pickedSection.value = ''
   folded.value.clear()
+  childrenCollapsed.value.clear()
+  // Keep an in-flight drag session (and its captured dropVersion) alive across scope/view re-renders.
   if (listArea.value) listArea.value.scrollTop = 0
 })
-watch(() => store.draft?.base.id, async () => {
+watch(selectedId, async () => {
   await nextTick()
   listArea.value?.querySelector('.selected')?.scrollIntoView({ block: 'nearest' })
 })
@@ -98,6 +126,30 @@ function fold(key: string) {
   if (folded.value.has(key)) folded.value.delete(key)
   else folded.value.add(key)
 }
+
+function toggleSubtree(id: string) {
+  if (childrenCollapsed.value.has(id)) childrenCollapsed.value.delete(id)
+  else childrenCollapsed.value.add(id)
+}
+
+function openBoardTask(id: string, card: HTMLElement) {
+  emit('openBoardTask', id, card)
+}
+
+function collectTasks(roots: TreeNode[]): Task[] {
+  return flattenTree(roots).filter(row => !row.context).map(row => row.task)
+}
+
+// Tree projection & shared fold state -------------------------------------------------
+const collapsedKeys = computed(() => Array.from(folded.value))
+const childrenCollapsedIds = computed(() => Array.from(childrenCollapsed.value))
+const viewGroups = computed(() => projectTree(store.visible, store.scope, store.lists, store.today,
+  store.order, store.sections, store.data.tasks, store.group).map(group => ({
+    ...group,
+    rows: flattenTree(group.roots, childrenCollapsed.value),
+  })))
+const lockedSet = computed(() => new Set(lockedProjectionIds(viewGroups.value)))
+const lockedIds = computed(() => Array.from(lockedSet.value))
 
 async function add() {
   const title = quickTitle.value
@@ -108,6 +160,8 @@ async function add() {
     pickedSchedule.value = undefined
     if (quickTitle.value === title) quickTitle.value = ''
     folded.value.delete(`list:${added.listId}`)
+    folded.value.delete('section:')
+    if (added.sectionId) folded.value.delete(`section:${added.sectionId}`)
     await nextTick()
     quick.value?.focus()
   }
@@ -152,7 +206,8 @@ function titleKey(task: Task, event: KeyboardEvent) {
 const contextMenu = ref<InstanceType<typeof ContextMenu>>()
 const parentPicker = ref<InstanceType<typeof ParentPickerDialog>>()
 const childDialog = ref<InstanceType<typeof ChildTaskDialog>>()
-const contextTask = ref<Task>()
+const contextTaskId = ref('')
+const contextTask = computed(() => store.tasks.get(contextTaskId.value))
 const contextBusy = computed(() => {
   const task = contextTask.value
   return !task || !!store.writing || store.expired || store.conflict || !!store.lists.get(task.listId)?.archived
@@ -170,6 +225,7 @@ const contextItems = computed<ContextItem[]>(() => {
   if (store.isActive(task)) result.push(
     { id: 'subtask', label: '添加子任务', icon: 'addSubtask', disabled },
     { id: 'parent', label: '关联主任务', icon: 'linkParent', disabled },
+    { id: 'desktop', label: task.desktopOpen ? '从桌面移除便签' : '贴到桌面', icon: 'desktop', disabled },
   )
   result.push({ id: 'star', label: task.starred ? '取消置顶' : '置顶', icon: task.starred ? 'unpin' : 'star', disabled })
   if (task.kind !== 'note' && !task.completed) result.push({
@@ -196,7 +252,7 @@ const contextItems = computed<ContextItem[]>(() => {
 })
 
 function openContext(task: Task, event: MouseEvent | KeyboardEvent) {
-  contextTask.value = task
+  contextTaskId.value = task.id
   contextMenu.value?.open(event)
 }
 
@@ -214,6 +270,10 @@ async function runContext(id: string) {
     return
   }
   if (id === 'star') return void await store.change(task, { starred: !task.starred })
+  if (id === 'desktop') {
+    if (!contextBusy.value && store.isActive(task)) await store.change(task, { desktopOpen: !task.desktopOpen })
+    return
+  }
   if (id === 'abandon') return void await store.change(task, { abandoned: task.status !== 'abandoned' })
   if (id === 'subtask') return void await childDialog.value?.open(task)
   if (id === 'parent') return void await parentPicker.value?.open(task)
@@ -241,42 +301,161 @@ async function runContext(id: string) {
 }
 
 const dragged = ref('')
-const sortable = computed(() => store.order === 'default' && (store.scope === 'all' || store.scope.startsWith('list:')))
+const draggedGroupKey = ref('')
+const draggedVersion = ref('')
+const dropHint = ref<{ id: string; placement: DropPlacement } | null>(null)
+const sectionHint = ref('')
 
-function canDrag(task: Task) {
-  return sortable.value && !store.writing && !store.conflict && !store.expired && !task.deleted && !task.completed &&
-    task.status !== 'abandoned' && !store.lists.get(task.listId)?.archived
+// Whole-branch highlight while dragging so it is clear the subtree moves together.
+const draggedBranch = computed(() => {
+  const branch = new Set<string>()
+  const rootId = dragged.value
+  if (!rootId) return branch
+  branch.add(rootId)
+  const childrenOf = new Map<string, string[]>()
+  for (const item of store.data.tasks) {
+    if (!item.parentId || item.deleted) continue
+    const list = childrenOf.get(item.parentId)
+    if (list) list.push(item.id)
+    else childrenOf.set(item.parentId, [item.id])
+  }
+  const queue = [rootId]
+  for (let i = 0; i < queue.length; i++) {
+    for (const childId of childrenOf.get(queue[i]) || []) {
+      if (!branch.has(childId)) { branch.add(childId); queue.push(childId) }
+    }
+  }
+  return branch
+})
+
+function resetDrag() {
+  dragged.value = ''
+  draggedGroupKey.value = ''
+  draggedVersion.value = ''
+  dropHint.value = null
+  sectionHint.value = ''
 }
 
-function dragStart(task: Task, event: DragEvent) {
-  if (!canDrag(task)) return event.preventDefault()
+function canDrag(task: Task, groupKey: string) {
+  return !store.writing && !store.conflict && !store.expired && !lockedSet.value.has(task.id) &&
+    canDragTreeTask(task, store.lists, groupKey, store.scope)
+}
+
+function rowZone(event: DragEvent) {
+  const row = event.currentTarget as HTMLElement
+  const rect = row.getBoundingClientRect()
+  const titleX = row.querySelector('.task-copy')?.getBoundingClientRect().left ?? rect.left
+  const indent = parseFloat(getComputedStyle(row).getPropertyValue('--nest-step'))
+  // Preserve a reachable nesting area even in a narrow, deeply indented row.
+  const insideX = Math.min(titleX + indent, rect.right - 12)
+  return dropZone(event.clientX, event.clientY - rect.top, insideX, rect.height)
+}
+
+function planForRow(targetTask: Task, groupKey: string, event: DragEvent): TreeDropPlan | null {
+  const source = store.tasks.get(dragged.value)
+  if (!source) return null
+  const zone = rowZone(event)
+  return treeDropIntent(source, targetTask, zone, {
+    allTasks: store.data.tasks, lists: store.lists, order: store.order, group: store.group,
+    groupKey, sourceGroupKey: draggedGroupKey.value || undefined, scope: store.scope, lockedIds: lockedIds.value,
+  })
+}
+
+function dragStart(task: Task, groupKey: string, event: DragEvent) {
+  if (!canDrag(task, groupKey) || !store.dropVersion) return event.preventDefault()
+  resetDrag()
   dragged.value = task.id
+  draggedGroupKey.value = groupKey
+  // Pin CAS version at dragstart: never silently apply a late drop to a newer snapshot.
+  draggedVersion.value = store.dropVersion
   if (event.dataTransfer) {
     event.dataTransfer.effectAllowed = 'move'
     event.dataTransfer.setData('text/plain', task.id)
   }
 }
 
-function dragOver(task: Task, event: DragEvent) {
-  const source = store.tasks.get(dragged.value)
-  if (!source || source.listId !== task.listId || !canDrag(task)) return
+function rowDragOver(rowId: string, groupKey: string, event: DragEvent) {
+  // Never let row drags bubble into group-section drop zones or App.vue's file drop.
+  event.stopPropagation()
+  if (!dragged.value || dragged.value === rowId) { dropHint.value = null; return }
+  const targetTask = store.tasks.get(rowId)
+  const plan = targetTask ? planForRow(targetTask, groupKey, event) : null
+  sectionHint.value = ''
+  if (!plan) {
+    dropHint.value = null
+    if (event.dataTransfer) event.dataTransfer.dropEffect = 'none'
+    return
+  }
   event.preventDefault()
   if (event.dataTransfer) event.dataTransfer.dropEffect = 'move'
+  if (dropHint.value?.id !== rowId || dropHint.value.placement !== plan.placement) {
+    dropHint.value = { id: rowId, placement: plan.placement }
+  }
 }
 
-async function drop(target: Task, group: Task[], event: DragEvent) {
-  const source = store.tasks.get(dragged.value)
-  dragged.value = ''
-  if (!source || source.listId !== target.listId) return
+async function rowDrop(rowId: string, groupKey: string, event: DragEvent) {
   event.preventDefault()
-  if (source.id === target.id) return
-  const ordered = group.map(task => task.id).filter(id => id !== source.id)
-  let index = ordered.indexOf(target.id)
-  const row = event.currentTarget as HTMLElement
-  if (event.clientY > row.getBoundingClientRect().top + row.offsetHeight / 2) ++index
-  ordered.splice(index, 0, source.id)
-  if (ordered.every((id, position) => id === group[position]?.id)) return
-  await store.moveTask(source.id, ordered, `list:${source.listId}`)
+  event.stopPropagation()
+  if (!dragged.value || dragged.value === rowId) { resetDrag(); return }
+  const sourceId = dragged.value
+  const sourceGroup = draggedGroupKey.value
+  const version = draggedVersion.value
+  const source = store.tasks.get(sourceId)
+  const targetTask = store.tasks.get(rowId)
+  const zone = rowZone(event)
+  resetDrag()
+  if (!source || !targetTask || !canDrag(source, sourceGroup || groupKey)) return
+  const plan = treeDropIntent(source, targetTask, zone, {
+    allTasks: store.data.tasks, lists: store.lists, order: store.order, group: store.group,
+    groupKey, sourceGroupKey: sourceGroup || groupKey, scope: store.scope, lockedIds: lockedIds.value,
+  })
+  if (!plan || !version) return
+  const saved = await store.dropTaskIntent(sourceId, withDropVersion(plan, version))
+  if (saved && plan.placement === 'inside' && plan.targetId) childrenCollapsed.value.delete(plan.targetId)
+}
+
+function planForSection(groupKey: string): TreeDropPlan | null {
+  const sectionId = sectionIdForGroupKey(store.scope, groupKey)
+  if (sectionId === null || !dragged.value || store.order !== 'default') return null
+  const source = store.tasks.get(dragged.value)
+  if (source?.parentId) return null
+  return sectionDropIntent(source, store.scope.slice(5), sectionId, {
+    lists: store.lists, sections: store.sections, allTasks: store.data.tasks, scope: store.scope,
+    lockedIds: lockedIds.value,
+  })
+}
+
+function groupDragOver(groupKey: string, event: DragEvent) {
+  // Row handlers stopPropagation, so reaching here means the group header or blank area.
+  if (!dragged.value) return
+  const plan = planForSection(groupKey)
+  if (!plan) {
+    if (sectionHint.value === groupKey) sectionHint.value = ''
+    return
+  }
+  event.preventDefault()
+  dropHint.value = null
+  if (event.dataTransfer) event.dataTransfer.dropEffect = 'move'
+  sectionHint.value = groupKey
+}
+
+function groupDragLeave(groupKey: string, event: DragEvent) {
+  const current = event.currentTarget as HTMLElement
+  if (event.relatedTarget instanceof Node && current.contains(event.relatedTarget)) return
+  if (sectionHint.value === groupKey) sectionHint.value = ''
+}
+
+async function groupDrop(groupKey: string, event: DragEvent) {
+  if (event.defaultPrevented) return
+  event.preventDefault()
+  event.stopPropagation()
+  const sourceId = dragged.value
+  const version = draggedVersion.value
+  const plan = planForSection(groupKey)
+  resetDrag()
+  if (!sourceId || !plan || !version) return
+  folded.value.delete(groupKey)
+  await store.dropTaskIntent(sourceId, withDropVersion(plan, version))
 }
 </script>
 
@@ -287,13 +466,32 @@ async function drop(target: Task, group: Task[], event: DragEvent) {
               :aria-label="props.navOpen ? '收起清单' : '展开清单'" v-tooltip="props.navOpen ? '收起清单' : '展开清单'"
               @click="emit('toggleNav')"><Icon :name="props.navOpen ? 'panel' : 'expandPanel'" /></button>
       <h1 id="view-name" class="ellipsis" v-tooltip="store.heading">{{ store.heading }}</h1>
-      <Popup icon="sort" label="任务排序">
-        <button v-for="[key, label, icon] in orders" :key="key" :aria-pressed="store.order === key" @click="store.order = key">
+      <Popup icon="sort" label="排序与分组" :viewport="store.viewMode === 'board'">
+        <button v-for="[key, label, icon] in orders" :key="key" :aria-pressed="store.order === key" @click="store.setOrder(key)">
           <Icon :name="icon" :size="18" />{{ label }}<span class="spacer"></span>
           <Icon v-if="store.order === key" name="check" :size="16" class="accent" />
         </button>
+        <template v-if="groupOptions.length > 1">
+          <div class="context-separator" role="separator"></div>
+          <div class="context-section-label">分组方式</div>
+          <button v-for="[key, label] in groupOptions" :key="key" :aria-pressed="store.group === key" @click="store.setGroup(key)">
+            <span class="group-menu-label">{{ label }}</span><span class="spacer"></span>
+            <Icon v-if="store.group === key" name="check" :size="16" class="accent" />
+          </button>
+        </template>
       </Popup>
-      <Popup icon="titleMore" label="清单选项">
+      <Popup icon="titleMore" label="清单选项" :viewport="store.viewMode === 'board'">
+          <template v-if="store.scope !== 'search'">
+            <div class="context-section-label">视图</div>
+            <div class="context-quick-row view-quick-row" role="group" aria-label="视图">
+              <button v-for="item in viewModes" :key="item.mode" type="button"
+                      :aria-pressed="store.viewMode === item.mode" :aria-label="item.title"
+                      v-tooltip="item.title" @click="switchView(item.mode)">
+                <Icon :name="item.icon" :size="20" />
+              </button>
+            </div>
+            <div class="context-separator" role="separator"></div>
+          </template>
           <button v-if="canEditList" @click="emit('renameList')"><Icon name="edit" :size="18" />编辑清单</button>
           <button v-if="canAddSection" @click="emit('editSection', store.list!.id)"><Icon name="plus" :size="18" />新建分区</button>
           <button v-if="canEditList" @click="archive"><Icon name="archive" :size="18" />{{ store.list?.archived ? '取消归档' : '归档清单' }}</button>
@@ -334,7 +532,7 @@ async function drop(target: Task, group: Task[], event: DragEvent) {
         </select>
       </form>
 
-      <div ref="listArea" class="task-scroll" @keydown.up="step" @keydown.down="step">
+      <div v-if="store.viewMode === 'list'" ref="listArea" class="task-scroll" @keydown.up="step" @keydown.down="step">
         <div v-if="!store.visible.length" class="empty" role="status">
           <template v-if="store.scope === 'search'">{{ searchActive ? '没有找到匹配的任务或笔记' : '输入关键词或选择筛选条件' }}</template>
           <template v-else-if="store.scope === 'trash'">回收站为空</template>
@@ -342,52 +540,69 @@ async function drop(target: Task, group: Task[], event: DragEvent) {
           <template v-else-if="store.list">暂无任务或笔记</template>
           <template v-else>暂无任务</template>
         </div>
-        <section v-for="[key, group] in store.groups" :key="key" class="task-group">
-          <button v-if="group.name" class="group-title" :aria-expanded="!folded.has(key)" @click="fold(key)">
-            <Icon name="down" :class="{ collapsed: folded.has(key) }" :size="12" />
-            <Icon v-if="key === 'starred'" name="pinned" :size="16" />
-            <span class="ellipsis">{{ group.name }}</span><small>{{ group.tasks.length }}</small>
+        <section v-for="group in viewGroups" :key="group.key" class="task-group"
+                 :class="{ 'section-drop': sectionHint === group.key }"
+                 @dragover="groupDragOver(group.key, $event)" @drop="groupDrop(group.key, $event)"
+                 @dragleave="groupDragLeave(group.key, $event)">
+          <button v-if="group.name" class="group-title" :aria-expanded="!folded.has(group.key)" @click="fold(group.key)">
+            <Icon name="down" :class="{ collapsed: folded.has(group.key) }" :size="12" />
+            <Icon v-if="group.key === 'starred'" name="pinned" :size="16" />
+            <span class="ellipsis">{{ group.name }}</span><small>{{ group.count }}</small>
           </button>
-          <button v-if="key === '0'" class="text-action postpone" :disabled="!!store.writing || store.expired"
-                  @click="postpone(group.tasks)">顺延</button>
-          <button v-if="key.startsWith('section:')" class="icon-button section-edit" v-tooltip="'编辑分区'" aria-label="编辑分区"
-                  @click="editSection(key)"><Icon name="edit" :size="14" /></button>
-          <ul v-if="!folded.has(key)">
-            <li v-for="task in group.tasks" :key="task.id" class="task-row" :class="{
-                selected: store.draft?.base.id === task.id, completed: task.completed, child: task.parentId,
-                'has-body': store.showBody && task.body, dragging: dragged === task.id,
-              }" :draggable="canDrag(task)" :style="{ '--task-list-color': store.lists.get(task.listId)?.color || 'transparent' }"
-                 @dragstart="dragStart(task, $event)" @dragend="dragged = ''"
-                 @contextmenu="openContext(task, $event)" @keydown.shift.f10="openContext(task, $event)"
-                 @dragover="dragOver(task, $event)" @drop="drop(task, group.tasks, $event)">
-              <TaskCheck :task="task" />
-              <button class="task-title" :aria-current="store.draft?.base.id === task.id" @click="store.select(task.id)" @keydown="titleKey(task, $event)">
+          <button v-if="group.key === 'date:overdue'" class="text-action postpone" :disabled="!!store.writing || store.expired"
+                  @click="postpone(collectTasks(group.roots))">顺延</button>
+          <button v-if="group.key.startsWith('section:') && group.key !== 'section:'" class="icon-button section-edit" v-tooltip="'编辑分区'" aria-label="编辑分区"
+                  @click="editSection(group.key)"><Icon name="edit" :size="14" /></button>
+          <ul v-if="!folded.has(group.key)">
+            <li v-for="row in group.rows" :key="row.task.id" class="task-row" :class="{
+                selected: selectedId === row.task.id, completed: row.task.completed, child: !!row.task.parentId,
+                'has-body': store.showBody && row.task.body, dragging: dragged === row.task.id,
+                'branch-dragging': dragged && dragged !== row.task.id && draggedBranch.has(row.task.id),
+                'drop-inside': dropHint?.id === row.task.id && dropHint.placement === 'inside',
+                'context-row': row.context,
+              }" :draggable="canDrag(row.task, group.key)"
+                 :style="{ '--depth': String(row.depth), '--task-list-color': store.lists.get(row.task.listId)?.color || 'transparent' }"
+                 @dragstart="dragStart(row.task, group.key, $event)" @dragend="resetDrag"
+                 @contextmenu="openContext(row.task, $event)" @keydown.shift.f10="openContext(row.task, $event)"
+                 @dragover="rowDragOver(row.task.id, group.key, $event)" @drop="rowDrop(row.task.id, group.key, $event)">
+              <span v-if="dropHint?.id === row.task.id && (dropHint.placement === 'before' || dropHint.placement === 'after')"
+                    class="drop-line" :class="dropHint.placement" aria-hidden="true"></span>
+              <button v-if="row.hasChildren" type="button" class="tree-toggle"
+                      :aria-expanded="!row.collapsed" :aria-label="`${row.collapsed ? '展开' : '折叠'}子任务：${row.task.title}`"
+                      v-tooltip="`${row.childCount} 个子任务 · ${row.collapsed ? '展开' : '折叠'}`"
+                      @click.stop="toggleSubtree(row.task.id)">
+                <Icon name="down" :class="{ collapsed: row.collapsed }" :size="12" />
+              </button>
+              <span v-else class="tree-toggle-slot" aria-hidden="true"></span>
+              <TaskCheck :task="row.task" />
+              <button class="task-title" :aria-current="selectedId === row.task.id" @click="store.select(row.task.id)" @keydown="titleKey(row.task, $event)">
                 <span class="task-copy">
-                  <span class="ellipsis" v-tooltip="task.title">{{ task.title }}</span>
-                  <small v-if="store.scope === 'search' && (!store.showBody || !task.body) && searchReason(task, store.query)" class="search-reason">命中：{{ searchReason(task, store.query) }}</small>
-                  <small v-if="store.showBody && task.body" class="ellipsis">{{ task.body }}</small>
+                  <span class="ellipsis" v-tooltip="row.task.title">{{ row.task.title }}</span>
+                  <small v-if="store.scope === 'search' && (!store.showBody || !row.task.body) && searchReason(row.task, store.query)" class="search-reason">命中：{{ searchReason(row.task, store.query) }}</small>
+                  <small v-if="store.showBody && row.task.body" class="ellipsis">{{ row.task.body }}</small>
                 </span>
-                <Icon v-if="task.body && !store.showBody" name="text" :size="14" />
-                <Icon v-if="task.recurrence && task.recurrence !== 'none'" name="repeat" :size="14" />
-                <Icon v-if="task.reminders?.some(item => !item.delivered)" name="bell" :size="14" />
-                <Icon v-if="task.desktopOpen" name="desktop" :size="15" class="accent" />
+                <Icon v-if="row.task.body && !store.showBody" name="text" :size="14" />
+                <Icon v-if="row.task.recurrence && row.task.recurrence !== 'none'" name="repeat" :size="14" />
+                <Icon v-if="row.task.reminders?.some(item => !item.delivered)" name="bell" :size="14" />
+                <Icon v-if="row.task.desktopOpen" name="desktop" :size="14" class="accent" />
               </button>
-              <button v-if="!store.list && !task.deleted && store.lists.has(task.listId)" class="row-list"
-                      v-tooltip="store.lists.get(task.listId)?.name" @click="emit('navigate', `list:${task.listId}`)">
-                <Icon :name="store.data.inboxId === task.listId ? 'inbox' : task.kind === 'note' ? 'note' : 'list'" :size="15" />
-                <span class="ellipsis">{{ store.lists.get(task.listId)?.name }}</span>
+              <RowTags v-if="row.task.tags?.length" :tags="row.task.tags" />
+              <button v-if="!store.list && !row.task.deleted && store.lists.has(row.task.listId)" class="row-list"
+                      v-tooltip="store.lists.get(row.task.listId)?.name" @click="emit('navigate', `list:${row.task.listId}`)">
+                <Icon :name="store.data.inboxId === row.task.listId ? 'inbox' : row.task.kind === 'note' ? 'note' : 'list'" :size="14" />
+                <span class="ellipsis">{{ store.lists.get(row.task.listId)?.name }}</span>
               </button>
-              <button v-if="taskDay(task) && !task.deleted" class="row-date" :class="{ overdue: store.isActive(task) && taskDay(task) < store.today }"
-                      :disabled="store.lists.get(task.listId)?.archived || store.conflict || store.expired" @click="schedule?.open(task)">
-                {{ dateLabel(task, store.today) }}
+              <button v-if="taskDay(row.task) && !row.task.deleted" class="row-date" :class="{ overdue: store.isActive(row.task) && taskDay(row.task) < store.today }"
+                      :disabled="store.lists.get(row.task.listId)?.archived || store.conflict || store.expired" @click="schedule?.open(row.task)">
+                {{ dateLabel(row.task, store.today) }}
               </button>
-              <button v-if="!task.deleted && !store.lists.get(task.listId)?.archived" class="star icon-button" :aria-pressed="task.starred" :disabled="!!store.writing || store.expired || store.conflict"
-                      :aria-label="task.starred ? '取消置顶' : '置顶'" v-tooltip="task.starred ? '取消置顶' : '置顶'"
-                      @click="store.change(task, { starred: !task.starred })"><Icon name="star" :size="17" :filled="task.starred" /></button>
             </li>
           </ul>
         </section>
       </div>
+      <BoardView v-else-if="store.viewMode === 'board'" ref="boardView" :groups="store.groups" :collapsed="collapsedKeys"
+                 :children-collapsed="childrenCollapsedIds" :selected-task-id="props.boardDetailId || ''"
+                 @toggle="fold" @toggle-subtree="toggleSubtree" @open="openBoardTask" @navigate="emit('navigate', $event)" />
       <ContextMenu ref="contextMenu" :items="contextItems" :show-header="!!contextTask && !contextTask.deleted && contextTask.kind !== 'note'" @select="runContext">
         <template #header>
           <div class="context-section-label">日期</div>

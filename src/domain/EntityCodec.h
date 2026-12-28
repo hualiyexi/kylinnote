@@ -85,6 +85,7 @@ inline bool validate(const Entity &task, QString *error)
         if (!id.isEmpty() && !isUuid(id)) return fail(error, QStringLiteral("任务引用 id 必须为 UUID"));
     if (task.title.trimmed().isEmpty()) return fail(error, QStringLiteral("任务标题不能为空"));
     if (task.sortOrder < 0) return fail(error, QStringLiteral("实体排序必须为非负整数"));
+    if (task.pinnedOrder < 0) return fail(error, QStringLiteral("置顶排序必须为非负整数"));
     if (task.priority < 0 || task.priority > 3) return fail(error, QStringLiteral("优先级必须为 0 到 3"));
     if (task.recurrenceCycle < 0 || task.recurrenceCycle > 999999999)
         return fail(error, QStringLiteral("重复周期必须为非负整数"));
@@ -175,6 +176,7 @@ inline QJsonObject toJson(const Entity &task)
     object.insert(QStringLiteral("priority"), task.priority);
     object.insert(QStringLiteral("status"), taskStatusName(task.status));
     object.insert(QStringLiteral("pinnedAtUtcMs"), dateJson(task.pinnedAt));
+    object.insert(QStringLiteral("pinnedOrder"), static_cast<double>(task.pinnedOrder));
     object.insert(QStringLiteral("deletedAtUtcMs"), dateJson(task.deletedAt));
     object.insert(QStringLiteral("startAtUtcMs"), dateJson(task.startAt));
     object.insert(QStringLiteral("dueAtUtcMs"), dateJson(task.dueAt));
@@ -307,6 +309,14 @@ inline bool fromJson(const QJsonObject &object, Entity *out, QString *error)
         if (!readInteger(cycle, 0, 999999999, &value))
             return fail(error, QStringLiteral("recurrenceCycle 必须为非负整数"));
         task.recurrenceCycle = static_cast<int>(value);
+    }
+    // pinnedOrder 是后加字段：旧备份缺键时按 0（从未手工排）处理。
+    const QJsonValue pinnedOrder = object.value(QStringLiteral("pinnedOrder"));
+    if (!pinnedOrder.isUndefined()) {
+        qint64 value = 0;
+        if (!readInteger(pinnedOrder, 0, std::numeric_limits<qint64>::max(), &value))
+            return fail(error, QStringLiteral("pinnedOrder 必须为非负整数"));
+        task.pinnedOrder = value;
     }
     const QJsonValue tags = object.value(QStringLiteral("tags"));
     const QJsonValue checklist = object.value(QStringLiteral("checklist"));

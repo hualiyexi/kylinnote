@@ -123,6 +123,19 @@ bool AttachmentStore::removeFile(const QString &relativePath, QString *error) co
     if (!QFile::remove(path)) return fail(QStringLiteral("附件清理失败，保留为孤儿文件: ") + relativePath, error);
     if (error) error->clear(); return true;
 }
+bool AttachmentStore::renameManagedFile(const QString &fromRelativePath, const QString &toRelativePath, QString *error) const
+{
+    if (m_root.isEmpty()) return fail(QStringLiteral("附件数据目录未配置"), error);
+    if (!attachmentcodec::isSafeAttachmentRelativePath(fromRelativePath)
+        || !attachmentcodec::isSafeAttachmentRelativePath(toRelativePath))
+        return fail(QStringLiteral("附件存储路径不安全"), error);
+    if (fromRelativePath == toRelativePath) { if (error) error->clear(); return true; }
+    const QString source = absolutePath(fromRelativePath), target = absolutePath(toRelativePath);
+    if (!QFileInfo(source).isFile()) return fail(QStringLiteral("附件源文件缺失或不可读"), error);
+    if (QFile::exists(target)) return fail(QStringLiteral("附件目标文件已存在，未覆盖"), error);
+    if (!QFile::rename(source, target)) return fail(QStringLiteral("无法修正附件文件名后缀"), error);
+    if (error) error->clear(); return true;
+}
 bool AttachmentStore::openWithDefaultProgram(const Attachment &attachment, QString *error) const
 {
     QByteArray content;

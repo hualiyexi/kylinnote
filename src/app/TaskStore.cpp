@@ -237,7 +237,7 @@ bool TaskStore::load(QString *error)
     if (!m_attachmentStore) m_attachmentStore.reset(new AttachmentStore(dataDirPath()));
     EntitySnapshot snapshot; QString failure;
     if (!m_repository.load(&snapshot, &failure)) return fail(failure, error);
-    m_snapshot = snapshot; m_loaded = true; m_lastError.clear();
+    m_snapshot = snapshot; m_loaded = true; ++m_snapshotVersion; m_lastError.clear();
     if (error) error->clear();
     emit groupsChanged(); emit tasksReset(); return true;
 }
@@ -416,7 +416,7 @@ bool TaskStore::commit(EntityChanges *changes, bool reset)
     for (const QString &id : changes->sectionRemovals)
         for (const StoredEntity &row : m_snapshot.entities) if (row.entity.sectionId == id) changedIds.insert(row.entity.id);
     if (!m_repository.apply(changes, &snapshot, &failure)) return fail(failure);
-    m_snapshot = snapshot; m_lastError.clear();
+    m_snapshot = snapshot; ++m_snapshotVersion; m_lastError.clear();
     const bool groupChanges = !changes->groupSaves.isEmpty() || !changes->groupRemovals.isEmpty()
         || !changes->folderSaves.isEmpty() || !changes->folderRemovals.isEmpty()
         || !changes->sectionSaves.isEmpty() || !changes->sectionRemovals.isEmpty()
@@ -483,6 +483,10 @@ bool TaskStore::prepareSave(Entity value, EntityChanges *changes)
     }
     if (value.deleted && !value.deletedAt.isValid()) value.deletedAt = now;
     if (!value.deleted) value.deletedAt = QDateTime();
+
+    // 置顶手排号独立：未置顶恒为 0；置顶时刻变化（新置顶/重排置顶时间/取消置顶）回到未手排 0。
+    if (!value.pinnedAt.isValid() || (previous && value.pinnedAt != previous->entity.pinnedAt))
+        value.pinnedOrder = 0;
 
     QString rule;
     if (previous) {
@@ -792,6 +796,7 @@ void TaskStore::recordSaveEvents(const StoredEntity *previous, const Entity &val
     scalar(QStringLiteral("parent"), idValue(old.parentId), idValue(value.parentId));
     scalar(QStringLiteral("timeZone"), old.timeZone, value.timeZone);
     scalar(QStringLiteral("sortOrder"), QString::number(old.sortOrder), QString::number(value.sortOrder));
+    scalar(QStringLiteral("pinnedOrder"), QString::number(old.pinnedOrder), QString::number(value.pinnedOrder));
     const auto normalizedTags = [](const QStringList &tags) {
         QStringList result; for (const QString &tag : tags) if (!tag.trimmed().isEmpty()) result.append(tag.trimmed().toLower());
         result.sort(); return result;
@@ -896,7 +901,7 @@ bool TaskStore::convertKind(const QString &id, EntityKind kind)
     if (!find(id)) return fail(QStringLiteral("实体不存在"));
     EntitySnapshot after; QString failure;
     if (!m_repository.convertKind(id, kind, &after, &failure)) return fail(failure);
-    m_snapshot = after; m_lastError.clear();
+    m_snapshot = after; ++m_snapshotVersion; m_lastError.clear();
     emit taskChanged(id); emit tasksReset();
     return true;
 }
@@ -912,6 +917,7 @@ QString TaskStore::cloneTask(const QString &id)
     value.abandonedAt = QDateTime(); value.deletedAt = QDateTime();
     value.recurrenceSeriesId.clear(); value.occurrenceKey.clear(); value.rrule.clear(); value.recurrence = QStringLiteral("none");
     value.recurrenceCycle = 0; value.continuousReminder = false;
+    value.pinnedOrder = 0;
     value.reminders.clear(); value.reminderAt = QDateTime(); value.notifiedAt = QDateTime();
     value.color = NoteColor::Yellow; value.geometry = QRect(); value.zOrder = 0; value.layer = NoteLayer::Normal;
     for (ChecklistItem &item : value.checklist) {
@@ -932,7 +938,7 @@ bool TaskStore::setStatus(const QString &id, TaskStatus status)
 {
     if (!ensureLoaded()) return false; Entity value = entity(id);
     if (value.id.isEmpty()) return fail(QStringLiteral("任务不存在"));
-    if (value.status == status) return true; value.status = status; return saveTask(value);
+    if (value.status == status) { m_lastError.clear(); return true; } value.status = status; return saveTask(value);
 }
 bool TaskStore::abandonTask(const QString &id) { return setStatus(id, TaskStatus::Abandoned); }
 bool TaskStore::setPinnedAt(const QString &id, const QDateTime &pinnedAt)
@@ -943,7 +949,7 @@ bool TaskStore::setPinnedAt(const QString &id, const QDateTime &pinnedAt)
     const QDateTime normalized = pinnedAt.isValid() ? pinnedAt.toUTC() : QDateTime();
     if (!entitycodec::validDate(normalized)) return fail(QStringLiteral("置顶时间超出有效范围"));
     if (stored->entity.pinnedAt == normalized) { m_lastError.clear(); return true; }
-    StoredEntity updated = *stored; updated.entity.pinnedAt = normalized; updated.entity.updatedAt = utcNow();
+    StoredEntity updated = *stored; updated.entity.pinnedAt = normalized; updated.entity.pinnedOrder = 0; updated.entity.updatedAt = utcNow();
     EntityChanges changes; changes.saves.append(updated);
     addEvent(&changes, updated.entity, QStringLiteral("changed"), QStringLiteral("pinned"),
              msValue(stored->entity.pinnedAt), msValue(normalized), updated.entity.updatedAt);
@@ -1457,6 +1463,7 @@ QString TaskStore::cloneList(const QString &id, const QString &mode)
         }
         dst.deleted = false; dst.deletedAt = QDateTime();
         dst.pinnedAt = src.pinnedAt;
+        dst.pinnedOrder = 0;
         dst.startAt = src.startAt; dst.dueAt = src.dueAt;
         dst.allDayDate = src.allDayDate; dst.allDayEndDate = src.allDayEndDate;
         dst.timeZone = src.timeZone;
@@ -1548,9 +1555,8 @@ QString TaskStore::cloneList(const QString &id, const QString &mode)
         for (const Attachment &srcAttachment : m_snapshot.attachments) {
             if (srcAttachment.entityId != src.id) continue;
             Attachment attachment = srcAttachment;
-            QString extension = QStringLiteral("bin");
-            const int separator = srcAttachment.relativePath.indexOf(QLatin1Char('_'));
-            if (separator >= 0) extension = srcAttachment.relativePath.mid(separator + 1);
+            QString extension = attachmentcodec::attachmentStoredExtension(srcAttachment);
+            if (extension.isEmpty()) extension = QStringLiteral("bin");
             QString relativePath;
             for (int attempt = 0; attempt < 8; ++attempt) {
                 attachment.id = newUuid();
@@ -1878,6 +1884,7 @@ bool TaskStore::moveEntityForDrop(const QString &sourceId, const QStringList &or
             if (adjustPinned) {
                 if (pinned && !value.pinnedAt.isValid()) value.pinnedAt = now;   // 新置顶取当前时刻
                 else if (!pinned && value.pinnedAt.isValid()) value.pinnedAt = QDateTime();   // 离开置顶分区
+                if (value.pinnedAt != stored->entity.pinnedAt) value.pinnedOrder = 0;
             }
             if (detachParent && !value.parentId.isEmpty()) value.parentId.clear();
             if (!targetParentId.isEmpty()) value.parentId = targetParentId;
@@ -1900,6 +1907,7 @@ bool TaskStore::moveEntityForDrop(const QString &sourceId, const QStringList &or
                 if (value.startAt.isValid()) value.startAt = shiftDate(value.startAt);
             }
             rowChanged = rowChanged || value.pinnedAt != stored->entity.pinnedAt
+                || value.pinnedOrder != stored->entity.pinnedOrder
                 || value.parentId != stored->entity.parentId || value.allDayDate != stored->entity.allDayDate
                 || value.allDayEndDate != stored->entity.allDayEndDate
                 || value.startAt != stored->entity.startAt || value.dueAt != stored->entity.dueAt;
@@ -1911,6 +1919,297 @@ bool TaskStore::moveEntityForDrop(const QString &sourceId, const QStringList &or
     }
     if (!changed) { m_lastError.clear(); return true; }          // 幂等：无实际变化零写入
     return commit(&changes);
+}
+bool TaskStore::moveEntityForTreeDrop(const QString &sourceId, const QString &targetId,
+                                      const QString &placement, const QString &mode,
+                                      const QString &listId, const QString &sectionId,
+                                      const QString &expectedDropVersion)
+{
+    if (!ensureLoaded()) return false;
+    // 快照版本检查先于一切业务判定：陈旧请求一律 409 语义（零写入）。
+    if (!expectedDropVersion.isNull() && expectedDropVersion != dropVersion())
+        return fail(QStringLiteral("拖放快照已变化，请刷新后重试。"));
+    if (mode != QStringLiteral("manual") && mode != QStringLiteral("siblings") && mode != QStringLiteral("pinned"))
+        return fail(QStringLiteral("拖放模式无效"));
+    if (placement != QStringLiteral("before") && placement != QStringLiteral("after")
+        && placement != QStringLiteral("inside") && placement != QStringLiteral("section"))
+        return fail(QStringLiteral("拖放落点无效"));
+
+    const StoredEntity *sourceStored = find(sourceId);
+    if (!sourceStored) return fail(QStringLiteral("源任务不存在"));
+    const Entity &source = sourceStored->entity;
+    const auto listUsable = [this](const QString &id) {
+        const TaskList *list = findList(id);
+        return list && list->archivedAtUtcMs == 0;
+    };
+    if (source.deleted || !listUsable(source.listId))
+        return fail(QStringLiteral("回收站或已归档清单中的内容不能拖放"));
+
+    const bool after = placement == QStringLiteral("after");
+    const QDateTime now = utcNow();
+    QHash<QString, Entity> drafts;
+    const auto draft = [this, &drafts](const QString &id) -> Entity & {
+        auto it = drafts.find(id);
+        if (it == drafts.end()) it = drafts.insert(id, find(id)->entity);
+        return it.value();
+    };
+    // 普通兄弟域：非根按 (parentId, listId)，根按 (parentId 空, listId, sectionId)。
+    const auto sameDomain = [](const Entity &a, const Entity &b) {
+        if (a.parentId != b.parentId || a.listId != b.listId) return false;
+        return !a.parentId.isEmpty() || a.sectionId == b.sectionId;
+    };
+    const auto inDomain = [](const Entity &candidate, const Entity &domain) {
+        if (candidate.deleted || candidate.parentId != domain.parentId
+            || candidate.listId != domain.listId) return false;
+        return !domain.parentId.isEmpty() || candidate.sectionId == domain.sectionId;
+    };
+    // 与 Web 默认手动序一致：sortOrder 升序，createdAt 降序，id 升序打破并列。
+    const auto domainLess = [](const Entity &a, const Entity &b) {
+        if (a.sortOrder != b.sortOrder) return a.sortOrder < b.sortOrder;
+        if (a.createdAt != b.createdAt) return a.createdAt > b.createdAt;
+        return a.id < b.id;
+    };
+    const auto domainIds = [this, &inDomain, &domainLess](const Entity &domainEntity) {
+        QVector<const Entity *> rows;
+        for (const StoredEntity &row : m_snapshot.entities)
+            if (inDomain(row.entity, domainEntity)) rows.append(&row.entity);
+        std::sort(rows.begin(), rows.end(), [&domainLess](const Entity *a, const Entity *b) {
+            return domainLess(*a, *b);
+        });
+        QStringList ids;
+        for (const Entity *row : rows) ids.append(row->id);
+        return ids;
+    };
+    const auto placeRelative = [](QStringList *ids, const QString &src, const QString &tgt, bool placeAfter) {
+        ids->removeAll(src);
+        const int at = ids->indexOf(tgt);
+        if (at < 0) return false;
+        ids->insert(placeAfter ? at + 1 : at, src);
+        return true;
+    };
+
+    // 收集 source 整棵分支（含 source）；用 visited 防异常旧数据死循环。
+    QHash<QString, QStringList> childrenByParent;
+    for (const StoredEntity &row : m_snapshot.entities)
+        if (!row.entity.parentId.isEmpty()) childrenByParent[row.entity.parentId].append(row.entity.id);
+    QStringList branch;
+    {
+        QSet<QString> seenIds;
+        QStringList pending; pending.append(sourceId); seenIds.insert(sourceId);
+        while (!pending.isEmpty()) {
+            const QString id = pending.takeLast();
+            branch.append(id);
+            for (const QString &child : childrenByParent.value(id)) {
+                if (seenIds.contains(child)) continue;
+                seenIds.insert(child);
+                pending.append(child);
+            }
+        }
+    }
+    // 整棵分支同步到目标分区的 sectionId：跳过回收站成员及跨清单异常成员，绝不动 sortOrder/parentId。
+    const auto syncBranchSection = [this, &draft, &branch, &sourceId](const QString &targetListId,
+                                                                      const QString &targetSectionId) {
+        for (const QString &id : branch) {
+            const Entity &member = find(id)->entity;
+            if (member.listId == targetListId && (id == sourceId || !member.deleted))
+                draft(id).sectionId = targetSectionId;
+        }
+    };
+
+    if (mode == QStringLiteral("pinned")) {
+        if (placement != QStringLiteral("before") && placement != QStringLiteral("after"))
+            return fail(QStringLiteral("置顶模式仅支持前后排序"));
+        const auto pinnedLess = [](const Entity &a, const Entity &b) {
+            const int ag = a.pinnedOrder == 0 ? 0 : 1, bg = b.pinnedOrder == 0 ? 0 : 1;
+            if (ag != bg) return ag < bg;
+            if (ag == 0) {
+                if (a.pinnedAt != b.pinnedAt) return a.pinnedAt > b.pinnedAt;
+                return a.id < b.id;
+            }
+            if (a.pinnedOrder != b.pinnedOrder) return a.pinnedOrder < b.pinnedOrder;
+            if (a.pinnedAt != b.pinnedAt) return a.pinnedAt > b.pinnedAt;
+            return a.id < b.id;
+        };
+        QVector<const Entity *> closure;
+        for (const StoredEntity &row : m_snapshot.entities) {
+            const Entity &e = row.entity;
+            if (!e.pinnedAt.isValid() || !e.parentId.isEmpty() || e.status != TaskStatus::Active
+                || e.deleted || !listUsable(e.listId)) continue;
+            closure.append(&e);
+        }
+        std::sort(closure.begin(), closure.end(), [&pinnedLess](const Entity *a, const Entity *b) {
+            return pinnedLess(*a, *b);
+        });
+        QSet<QString> members;
+        QStringList ids;
+        for (const Entity *row : closure) { members.insert(row->id); ids.append(row->id); }
+        if (!members.contains(sourceId) || !members.contains(targetId))
+            return fail(QStringLiteral("只能排序活动中未归档的置顶根任务，归档、回收或已完成项不可排"));
+        if (sourceId == targetId) { m_lastError.clear(); return true; }
+        if (!placeRelative(&ids, sourceId, targetId, after))
+            return fail(QStringLiteral("置顶目标顺序已变化，请刷新后重试"));
+        for (int i = 0; i < ids.size(); ++i)
+            draft(ids.at(i)).pinnedOrder = i + 1;   // 手排正数 1..n；只提交 pinnedOrder 变化行
+    } else if (mode == QStringLiteral("siblings")) {
+        if (placement != QStringLiteral("before") && placement != QStringLiteral("after"))
+            return fail(QStringLiteral("同级模式仅支持前后排序"));
+        const StoredEntity *targetStored = find(targetId);
+        if (!targetStored || targetStored->entity.deleted || !listUsable(targetStored->entity.listId))
+            return fail(QStringLiteral("目标不存在或不可排序"));
+        const Entity &target = targetStored->entity;
+        if (!sameDomain(source, target))
+            return fail(QStringLiteral("只能在同一真实兄弟范围内排序"));
+        if (sourceId == targetId) { m_lastError.clear(); return true; }
+        QStringList ids = domainIds(target);
+        if (!placeRelative(&ids, sourceId, targetId, after))
+            return fail(QStringLiteral("目标兄弟顺序已变化，请刷新后重试"));
+        for (int i = 0; i < ids.size(); ++i)
+            draft(ids.at(i)).sortOrder = i;
+    } else {
+        // mode == manual
+        if (placement == QStringLiteral("before") || placement == QStringLiteral("after")) {
+            const StoredEntity *targetStored = find(targetId);
+            if (!targetStored || targetStored->entity.deleted || !listUsable(targetStored->entity.listId))
+                return fail(QStringLiteral("目标不存在或不可排序"));
+            const Entity &target = targetStored->entity;
+            if (source.listId != target.listId)
+                return fail(QStringLiteral("拖放不支持跨普通清单移动"));
+            if (!target.parentId.isEmpty()) {
+                // 子目标：严格真实同父兄弟，绝不隐式右移设父或改分区。
+                if (source.parentId != target.parentId)
+                    return fail(QStringLiteral("前后落点只能调整真实同父兄弟顺序，移动父子关系请使用移入或移到分区"));
+            } else {
+                // 根目标：source 也必须为根（不隐式脱离父）；允许同清单看板跨分区并同步整棵分支 sectionId。
+                if (!source.parentId.isEmpty())
+                    return fail(QStringLiteral("不能以排到根任务旁边的方式脱离父任务，请使用移到分区落点"));
+            }
+            if (sourceId == targetId) { m_lastError.clear(); return true; }
+            if (target.parentId.isEmpty()) syncBranchSection(target.listId, target.sectionId);
+            Entity domainContext = target;
+            if (!domainContext.parentId.isEmpty()) domainContext.sectionId.clear();   // 子域按 (parentId, listId)
+            QStringList ids = domainIds(domainContext);
+            if (!placeRelative(&ids, sourceId, targetId, after))
+                return fail(QStringLiteral("目标兄弟顺序已变化，请刷新后重试"));
+            for (int i = 0; i < ids.size(); ++i)
+                draft(ids.at(i)).sortOrder = i;
+        } else if (placement == QStringLiteral("section")) {
+            // 看板真实分区落点：忽略 targetId，追加为目标容器末尾的根。
+            const QString targetListId = listId;
+            const QString targetSectionId = sectionId;
+            if (targetListId.isEmpty() || targetListId != source.listId)
+                return fail(QStringLiteral("拖放不支持跨普通清单移动"));
+            if (!listUsable(targetListId))
+                return fail(QStringLiteral("目标清单不存在或已归档"));
+            if (!targetSectionId.isEmpty()) {
+                bool sectionFound = false;
+                for (const Section &section : m_snapshot.sections) {
+                    if (section.id == targetSectionId && section.listId == targetListId) {
+                        sectionFound = true; break;
+                    }
+                }
+                if (!sectionFound) return fail(QStringLiteral("目标分区不存在或不属于目标清单"));
+            }
+            // 先改归属，再以排除 source 的目标根域末尾追加 source，避免把 source 原位重复插入。
+            Entity sourceDomain = source;
+            sourceDomain.parentId.clear(); sourceDomain.sectionId = targetSectionId;
+            QStringList ids = domainIds(sourceDomain);
+            ids.removeAll(sourceId);
+            ids.append(sourceId);
+            syncBranchSection(targetListId, targetSectionId);
+            draft(sourceId).parentId.clear();
+            draft(sourceId).listId = targetListId;
+            for (int i = 0; i < ids.size(); ++i)
+                draft(ids.at(i)).sortOrder = i;
+        } else {
+            // placement == inside：同清单整树设父，先沿完整祖先链防环。
+            const StoredEntity *targetStored = find(targetId);
+            if (!targetStored || targetStored->entity.deleted || !listUsable(targetStored->entity.listId))
+                return fail(QStringLiteral("目标父项不存在或不可用"));
+            const Entity &target = targetStored->entity;
+            if (source.listId != target.listId)
+                return fail(QStringLiteral("移入父子只能在同一清单内进行"));
+            if (source.kind != EntityKind::Task || target.kind != EntityKind::Task)
+                return fail(QStringLiteral("笔记不能作为子任务或父任务"));
+            if (source.status != TaskStatus::Active || target.status != TaskStatus::Active)
+                return fail(QStringLiteral("只能在未删除的进行中任务之间建立父子关系"));
+            QSet<QString> ancestors;
+            QString ancestorId = targetId;
+            while (!ancestorId.isEmpty()) {
+                if (ancestorId == sourceId)
+                    return fail(QStringLiteral("不能把任务移动到自身或其后代下"));
+                if (ancestors.contains(ancestorId))
+                    return fail(QStringLiteral("父任务层级存在循环"));
+                ancestors.insert(ancestorId);
+                const StoredEntity *ancestor = find(ancestorId);
+                if (!ancestor) return fail(QStringLiteral("父任务层级不完整"));
+                ancestorId = ancestor->entity.parentId;
+            }
+
+            Entity domainContext = target;
+            domainContext.parentId = target.id;   // 目标直接子项域：(parentId=target.id, listId)
+            QStringList ids = domainIds(domainContext);
+            ids.removeAll(sourceId);
+            ids.append(sourceId);               // 追加到目标直接子项末尾
+            syncBranchSection(target.listId, target.sectionId);
+            draft(sourceId).parentId = target.id;
+            draft(sourceId).listId = target.listId;
+            for (int i = 0; i < ids.size(); ++i)
+                draft(ids.at(i)).sortOrder = i;
+        }
+    }
+
+    // 汇总字段级 diff：只有归属/排序字段真实变化的行才保存，避免重复行与多余 revision 推进。
+    EntityChanges changes;
+    QStringList draftIds;
+    for (auto it = drafts.constBegin(); it != drafts.constEnd(); ++it) draftIds.append(it.key());
+    std::sort(draftIds.begin(), draftIds.end());
+    for (const QString &id : draftIds) {
+        const StoredEntity *original = find(id);
+        const Entity before = original->entity;
+        const Entity afterValue = drafts.value(id);
+        const bool sortChanged = before.sortOrder != afterValue.sortOrder;
+        const bool pinOrderChanged = before.pinnedOrder != afterValue.pinnedOrder;
+        const bool parentChanged = before.parentId != afterValue.parentId;
+        const bool sectionChanged = before.sectionId != afterValue.sectionId;
+        const bool listChanged = before.listId != afterValue.listId;
+        if (!sortChanged && !pinOrderChanged && !parentChanged && !sectionChanged && !listChanged) continue;
+
+        QString validationError;
+        if (!entitycodec::validate(afterValue, &validationError)) return fail(validationError);
+        if (!afterValue.sectionId.isEmpty()) {
+            bool sectionOk = false;
+            for (const Section &section : m_snapshot.sections)
+                if (section.id == afterValue.sectionId && section.listId == afterValue.listId) sectionOk = true;
+            if (!sectionOk) return fail(QStringLiteral("section 必须属于任务所在清单"));
+        }
+        if (!afterValue.parentId.isEmpty()) {
+            const StoredEntity *parent = find(afterValue.parentId);
+            if (!parent || afterValue.parentId == afterValue.id || parent->entity.listId != afterValue.listId)
+                return fail(QStringLiteral("父任务不存在或跨清单"));
+        }
+
+        StoredEntity row = *original;
+        row.entity = afterValue; row.entity.updatedAt = now;
+        changes.saves.append(row);
+        if (sortChanged) addEvent(&changes, row.entity, QStringLiteral("changed"), QStringLiteral("sortOrder"),
+                                  QString::number(before.sortOrder), QString::number(afterValue.sortOrder), now);
+        if (pinOrderChanged) addEvent(&changes, row.entity, QStringLiteral("changed"), QStringLiteral("pinnedOrder"),
+                                      QString::number(before.pinnedOrder), QString::number(afterValue.pinnedOrder), now);
+        if (parentChanged) addEvent(&changes, row.entity, QStringLiteral("changed"), QStringLiteral("parent"),
+                                    idValue(before.parentId), idValue(afterValue.parentId), now);
+        if (sectionChanged) addEvent(&changes, row.entity, QStringLiteral("changed"), QStringLiteral("section"),
+                                     idValue(before.sectionId), idValue(afterValue.sectionId), now);
+        if (listChanged) addEvent(&changes, row.entity, QStringLiteral("changed"), QStringLiteral("list"),
+                                  idValue(before.listId), idValue(afterValue.listId), now);
+    }
+    if (changes.saves.isEmpty()) { m_lastError.clear(); return true; }
+    if (!commit(&changes)) {
+        // 保留仓库 CAS 冲突文案供 Web 映射 409；其余底层错误归一为安全文案，避免 SQL/路径外泄。
+        if (!m_lastError.endsWith(QStringLiteral("已被其他操作修改，请重新加载")))
+            m_lastError = QStringLiteral("拖放保存失败，请重试。");
+        return false;
+    }
+    return true;
 }
 QString TaskStore::createSection(const QString &listId, const QString &name)
 {
@@ -2145,8 +2444,36 @@ bool TaskStore::refreshAttachmentState(const QString &attachmentId)
 }
 bool TaskStore::openAttachment(const QString &attachmentId)
 {
-    const Attachment *row = findAttachment(attachmentId); if (!row || !m_attachmentStore) return fail(QStringLiteral("附件不存在"));
-    QString failure; if (!m_attachmentStore->openWithDefaultProgram(*row, &failure)) { refreshAttachmentState(attachmentId); return fail(failure); }
+    const Attachment *found = findAttachment(attachmentId);
+    if (!found || !m_attachmentStore) return fail(QStringLiteral("附件不存在"));
+    Attachment row = *found;
+    QString failure;
+    // 1.3.0 初版曾把受管文件写成 UUID_txt。首次打开旧附件时，在同一目录
+    // 原子改名为 UUID.txt 并更新元数据；失败则恢复旧文件名，不覆盖任何现有文件。
+    if (attachmentcodec::isLegacyAttachmentRelativePath(row)) {
+        QByteArray verifiedContent;
+        if (!m_attachmentStore->readContent(row, &verifiedContent, &failure)) {
+            refreshAttachmentState(attachmentId);
+            return fail(failure);
+        }
+        const QString legacyPath = row.relativePath;
+        row.relativePath = attachmentcodec::attachmentRelativePath(
+            row.id, attachmentcodec::attachmentStoredExtension(row));
+        if (!m_attachmentStore->renameManagedFile(legacyPath, row.relativePath, &failure))
+            return fail(failure);
+        EntityChanges changes; changes.attachmentSaves.append(row);
+        if (!commit(&changes)) {
+            const QString commitFailure = m_lastError;
+            QString rollbackFailure;
+            if (!m_attachmentStore->renameManagedFile(row.relativePath, legacyPath, &rollbackFailure))
+                return fail(commitFailure + QStringLiteral("；附件文件名回滚失败：") + rollbackFailure);
+            return fail(commitFailure);
+        }
+    }
+    if (!m_attachmentStore->openWithDefaultProgram(row, &failure)) {
+        refreshAttachmentState(attachmentId);
+        return fail(failure);
+    }
     m_lastError.clear(); return true;
 }
 bool TaskStore::copyAttachmentTo(const QString &attachmentId, const QString &destinationPath)
@@ -2434,7 +2761,7 @@ bool TaskStore::importBackup(const QString &path)
         if (!rollbackError.isEmpty()) failure += QStringLiteral("；") + rollbackError;
         return fail(failure);
     }
-    m_snapshot = replaced;
+    m_snapshot = replaced; ++m_snapshotVersion;
     if (!restore.cleanup(&failure)) emit errorOccurred(failure);
     m_lastError.clear(); emit groupsChanged(); emit tasksReset(); return true;
 }

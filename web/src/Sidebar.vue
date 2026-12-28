@@ -171,7 +171,7 @@ async function runContext(id: string) {
         <Icon :name="icon" /><span>{{ viewNames[scope] }}</span><small>{{ store.counts.get(scope) }}</small>
       </button>
     </div>
-    <MiniCalendar :today="store.today" :selected="props.selectedDay" :tasks="store.calendarTasks"
+    <MiniCalendar class="list-mini-calendar" :today="store.today" :selected="props.selectedDay" :tasks="store.calendarTasks"
                   @select="day => emit('navigate', `day:${day}`)" />
     <ContextMenu ref="contextMenu" label="清单导航操作" :items="contextItems" @select="runContext" />
   </nav>

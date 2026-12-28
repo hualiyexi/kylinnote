@@ -1,8 +1,8 @@
 [Desktop Entry]
 Type=Application
 Version=1.0
-Name=KylinList
-Name[zh_CN]=麒麟清单
+Name=麒麟备忘录
+Name[zh_CN]=麒麟备忘录
 GenericName=Task List
 GenericName[zh_CN]=任务清单
 Comment=Manage local tasks, checklists, schedules and reminders

@@ -31,6 +31,17 @@ payload_manifest() (
     find . -type f ! -path './.kylinlist-files' -print0 | sort -z | xargs -0 -r sha256sum
 )
 
+# Old/new compatibility contract (build.sh, transaction.sh and test.sh rely on this):
+# - check_payload proves the exact file set via .kylinlist-files: payload_manifest
+#   hashes every regular file present and cmp -s compares the complete sorted list,
+#   so adding or removing any file (including lib/kylinlist/kylinlist-updater) fails.
+# - The fixed required lists below intentionally do NOT name kylinlist-updater:
+#   pre-updater releases already installed on disk (under versions/*) must still pass
+#   check_payload during later upgrades and uninstalls (transaction.sh checks every
+#   retained release). New archives built by build.sh must ship
+#   lib/kylinlist/kylinlist-updater (build-time and test.sh archive assertions), and
+#   StandaloneUpdater additionally requires it in the incoming update payload before
+#   invoking kylinlist-setup.sh. Thus old-installed -> new and new -> newer both work.
 check_payload() {
     local dir="$1" item ext found
     regular_tree "$dir" || return 1

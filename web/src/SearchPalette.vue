@@ -152,10 +152,10 @@ onUnmounted(() => {
 
 <template>
   <Teleport to="body">
-    <dialog ref="dialog" class="search-palette" :class="{ 'has-detail': detailOpen }" aria-label="搜索"
+    <dialog ref="dialog" class="search-palette" :class="{ 'has-detail': detailOpen, 'detail-host': detailOpen }" aria-label="搜索"
             @cancel.prevent="close" @close="emit('close')" @mousedown.self="pressedOutside = outside($event)"
             @click.self="backdropClick" @keydown="keydown" @keydown.enter="enter">
-      <DetailPane v-if="detailOpen" embedded @back="backToResults" @edit-tags="task => emit('editTags', task)" />
+      <DetailPane v-if="detailOpen" embedded @back="backToResults" @navigate="openTask" @open-subtask="openTask" @edit-tags="task => emit('editTags', task)" />
       <template v-else>
         <div class="palette-input-wrap">
           <Icon name="search" :size="19" />

@@ -1,0 +1,35 @@
+.tag-chip {
+  --tag-ink: #252525;
+  display: inline-flex;
+  flex: none;
+  align-items: center;
+  max-width: 100%;
+  height: 22px;
+  padding: 0 8px;
+  border-radius: 5px;
+  background: var(--tag-bg, var(--tint));
+  color: var(--tag-ink);
+  font-size: 12px;
+  line-height: 18px;
+  vertical-align: middle;
+}
+.tag-chip[data-tone='0'] { --tag-bg: #fff3d9; }
+.tag-chip[data-tone='1'] { --tag-bg: #f0e9fa; }
+.tag-chip[data-tone='2'] { --tag-bg: #e7efff; }
+.tag-chip[data-tone='3'] { --tag-bg: #e7f4e8; }
+.tag-chip[data-tone='4'] { --tag-bg: #fae9ee; }
+.tag-chip[data-tone='5'] { --tag-bg: #e3f2f1; }
+.tag-chip[data-tone='6'] { --tag-bg: #faebdf; }
+.tag-chip-text { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.tag-chip-remove {
+  display: inline-flex;
+  flex: none;
+  align-items: center;
+  justify-content: center;
+  width: 16px;
+  height: 16px;
+  margin: 0 -4px 0 3px;
+  border-radius: 4px;
+  font-size: 14px;
+}
+.tag-chip-remove:hover:not(:disabled), .keyboard-nav .tag-chip-remove:focus { background: var(--selected); }

@@ -29,6 +29,30 @@
 .mini-handle .icon { transition: transform .15s ease; }
 .mini-handle .icon.is-open { transform: rotate(180deg); }
 
+/* List sidebar only: the handle hangs 1px under the separator, stays hidden until
+   the calendar is hovered or focused, and shows permanently where hover is unavailable. */
+.mini-calendar.list-mini-calendar { --list-mini-handle-bg: rgba(25, 25, 25, .2); }
+.mini-calendar.list-mini-calendar .mini-handle {
+  width: 36px;
+  height: 12px;
+  margin: 0 auto;
+  border-radius: 0 0 4px 4px;
+  color: var(--surface);
+  background: var(--list-mini-handle-bg);
+  opacity: 0;
+}
+.mini-calendar.list-mini-calendar .mini-handle:hover {
+  color: var(--surface);
+  background: var(--list-mini-handle-bg);
+}
+.mini-calendar.list-mini-calendar:hover .mini-handle,
+.mini-calendar.list-mini-calendar:focus-within .mini-handle { opacity: 1; }
+.mini-calendar.list-mini-calendar .mini-handle[aria-expanded='false'] .icon { transform: rotate(180deg); }
+.mini-calendar.list-mini-calendar .mini-handle[aria-expanded='true'] .icon { transform: none; }
+@media (hover: none) {
+  .mini-calendar.list-mini-calendar .mini-handle { opacity: 1; }
+}
+
 /* 12px handle + 226px body: 26px month header, 18px weekdays, 182px grid. */
 .mini-body { display: flex; flex-direction: column; flex: 1; min-height: 0; padding: 0 10px; }
 
