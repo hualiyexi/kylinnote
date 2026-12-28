@@ -17,6 +17,10 @@
 #include <QTimer>
 #include <QLockFile>
 #include <QProcess>
+#ifdef Q_OS_LINUX
+#include <QScopeGuard>
+#include <QTextCodec>
+#endif
 
 #include "Common.h"
 #include "app/Settings.h"
@@ -1889,15 +1893,22 @@ void UpdatesTest::tarListingValidationRules()
         (withoutManifest.join(QLatin1Char('\n')) + QLatin1Char('\n')).toUtf8(), version, arch));
 
 #ifdef Q_OS_LINUX
-    const QString srcRoot = m_dir->path() + QStringLiteral("/tar-src");
-    const QString srcTop = srcRoot + QLatin1Char('/') + top;
-    for (const QString &f : files) {
-        const QByteArray content = QByteArray("data-for-") + f.toUtf8();
-        QVERIFY(!writeFileBytes(srcTop + QLatin1Char('/') + f, content).isEmpty());
-    }
     const QString archivePath = m_dir->path() + QStringLiteral("/pkg.tar.gz");
-    QVERIFY(QProcess::execute(QStringLiteral("tar"),
-                              {QStringLiteral("-czf"), archivePath, QStringLiteral("-C"), srcRoot, top}) == 0);
+    {
+        // 旧版容器的 Qt 可能按 ASCII 写文件名；夹具必须先生成真正的 UTF-8 成员。
+        auto *previousCodec = QTextCodec::codecForLocale();
+        QTextCodec::setCodecForLocale(QTextCodec::codecForName("UTF-8"));
+        const auto restoreCodec = qScopeGuard([previousCodec]() { QTextCodec::setCodecForLocale(previousCodec); });
+        const QTemporaryDir srcRoot(m_dir->filePath(QStringLiteral("tar-src-XXXXXX")));
+        QVERIFY(srcRoot.isValid());
+        const QString srcTop = srcRoot.filePath(top);
+        for (const QString &f : files) {
+            const QByteArray content = QByteArray("data-for-") + f.toUtf8();
+            QVERIFY(!writeFileBytes(srcTop + QLatin1Char('/') + f, content).isEmpty());
+        }
+        QVERIFY(QProcess::execute(QStringLiteral("tar"),
+                                 {QStringLiteral("-czf"), archivePath, QStringLiteral("-C"), srcRoot.path(), top}) == 0);
+    }
     // 模拟没有 UTF-8 locale 的父进程；归档校验应仍能精确读取中文成员名。
     const QByteArray previousLocale = qgetenv("LC_ALL");
     QVERIFY(qputenv("LC_ALL", QByteArrayLiteral("C")));
