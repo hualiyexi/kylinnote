@@ -254,7 +254,8 @@ private:
         return true;
     }
 
-    bool publish(const QDir &parent, const QString &stageName, const QString &targetName)
+    // QDir::rename is non-const on Qt 5.5.
+    bool publish(QDir &parent, const QString &stageName, const QString &targetName)
     {
 #ifdef Q_OS_WIN
         const QString target = parent.filePath(targetName);
