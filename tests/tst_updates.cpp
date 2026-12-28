@@ -1415,13 +1415,19 @@ updates::UpdateJob makeTestJob(const QString &dataDir, const QString &kind,
     return job;
 }
 
-QString createFakeInstallerScript(const QString &dir, int exitCode, bool writeMarker, bool sleepFirst = false)
+QString createFakeInstallerScript(const QString &dir, int exitCode, bool writeMarker, bool waitForRelease = false)
 {
 #ifdef Q_OS_WIN
     const QString path = QDir(dir).filePath(QStringLiteral("fake-helper-test.bat"));
     QByteArray script = "@echo off\r\n";
-    if (sleepFirst)
-        script += "ping -n 3 127.0.0.1 > \"%~dp0ping-output.log\"\r\n";
+    if (waitForRelease)
+        script += "(echo ready)> \"%~dp0fake-ready.txt\" || exit /b 8\r\n"
+                  "for /l %%I in (1,1,12) do (\r\n"
+                  "  if exist \"%~dp0fake-release.txt\" goto released\r\n"
+                  "  ping -n 2 127.0.0.1 > nul\r\n"
+                  ")\r\n"
+                  "exit /b 8\r\n"
+                  ":released\r\n";
     if (writeMarker)
         script += "(echo ran)> \"%~dp0fake-marker.txt\"\r\n";
     script += "exit /b " + QByteArray::number(exitCode) + "\r\n";
@@ -1429,7 +1435,15 @@ QString createFakeInstallerScript(const QString &dir, int exitCode, bool writeMa
 #else
     const QString path = QDir(dir).filePath(QStringLiteral("fake-helper-test.sh"));
     QByteArray script = "#!/bin/sh\n";
-    if (sleepFirst) script += "sleep 1\n";
+    if (waitForRelease)
+        script += "dir=$(dirname \"$0\")\n"
+                  "printf 'ready' > \"$dir/fake-ready.txt\" || exit 8\n"
+                  "attempt=0\n"
+                  "while [ ! -f \"$dir/fake-release.txt\" ]; do\n"
+                  "  [ \"$attempt\" -lt 240 ] || exit 8\n"
+                  "  attempt=$((attempt + 1))\n"
+                  "  sleep 0.05\n"
+                  "done\n";
     if (writeMarker) script += "printf 'ran' > \"$(dirname \"$0\")/fake-marker.txt\"\n";
     script += "exit " + QByteArray::number(exitCode) + "\n";
     writeFileBytes(path, script);
@@ -1884,7 +1898,15 @@ void UpdatesTest::tarListingValidationRules()
     const QString archivePath = m_dir->path() + QStringLiteral("/pkg.tar.gz");
     QVERIFY(QProcess::execute(QStringLiteral("tar"),
                               {QStringLiteral("-czf"), archivePath, QStringLiteral("-C"), srcRoot, top}) == 0);
-    QVERIFY2(updates::checkUserBundleTarArchive(archivePath, version, arch, 20000, &error), qPrintable(error));
+    // 模拟没有 UTF-8 locale 的父进程；归档校验应仍能精确读取中文成员名。
+    const QByteArray previousLocale = qgetenv("LC_ALL");
+    QVERIFY(qputenv("LC_ALL", QByteArrayLiteral("C")));
+    QByteArray listing;
+    const bool valid = updates::checkUserBundleTarArchive(archivePath, version, arch, 20000, &error, &listing);
+    if (previousLocale.isNull()) qunsetenv("LC_ALL");
+    else qputenv("LC_ALL", previousLocale);
+    QVERIFY2(valid, qPrintable(error));
+    QVERIFY(listing.split('\n').contains((top + QLatin1Char('/') + files.last()).toUtf8()));
     QVERIFY(!updates::checkUserBundleTarArchive(archivePath, QStringLiteral("1.4.1"), arch, 20000, &error));
     QFile corrupt(archivePath);
     QVERIFY(corrupt.open(QIODevice::ReadOnly));
@@ -2835,32 +2857,51 @@ void UpdatesTest::realHelperHoldsSingleInstanceLockDuringInstall()
     QVERIFY(waitFor(5000, [&]() { return !updates::isProcessAlive(deadPid); }));
 
     updates::UpdateJob job = makeTestJob(dataDir, QStringLiteral("setup"), pkgFileName, pkg, deadPid);
-    const QString script = createFakeInstallerScript(m_dir->path(), 0, true, true);  // 先 sleep 再写 marker
+    const QString script = createFakeInstallerScript(m_dir->path(), 0, true, true);
+    QVERIFY(QFileInfo(script).isFile());
     const QString marker = fakeMarkerPath(script);
+    const QDir fixtureDir(QFileInfo(script).absolutePath());
+    const QString readyPath = fixtureDir.filePath(QStringLiteral("fake-ready.txt"));
+    const QString releasePath = fixtureDir.filePath(QStringLiteral("fake-release.txt"));
     qputenv("KYLINLIST_UPDATE_FAKE_INSTALLER", script.toUtf8());
 
     QString jobFile, error;
-    QVERIFY(updates::writeUpdateJobFiles(job, &jobFile, &error));
-    QVERIFY(updates::launchStandaloneHelper(job, jobFile, &error));
+    QVERIFY2(updates::writeUpdateJobFiles(job, &jobFile, &error), qPrintable(error));
+    QVERIFY2(updates::launchStandaloneHelper(job, jobFile, &error), qPrintable(error));
 
-    // 在假安装器 sleep 期间（marker 尚未写出），助手必须已经持有单实例锁，使新应用无法抢入启动。
-    QElapsedTimer clock;
-    clock.start();
-    bool sawLockHeld = false;
-    while (clock.elapsed() < 6000 && !QFileInfo::exists(marker)) {
-        QLockFile probe(job.lockFilePath);
-        probe.setStaleLockTime(30000);
-        if (!probe.tryLock(0) && probe.error() == QLockFile::LockFailedError)
-            sawLockHeld = true;
-        if (sawLockHeld && clock.elapsed() > 1500) break;
-        QTest::qWait(30);
+    // 先等脚本进入安装阶段，期间测试不能抢锁；脚本会等 release 才退出。
+    waitFor(10000, [&]() {
+        bool done = false;
+        return QFileInfo::exists(readyPath)
+            || (updates::readHelperResultForJob(job.helperWorkDir, job.jobId, &done, nullptr, nullptr, nullptr)
+                && done);
+    });
+    if (!QFileInfo::exists(readyPath)) {
+        QFile result(QDir(job.helperWorkDir).filePath(QStringLiteral("result.json")));
+        const QByteArray details = result.open(QIODevice::ReadOnly) ? result.readAll() : QByteArray();
+        QFAIL(qPrintable(QStringLiteral("假安装器未进入安装阶段：%1").arg(QString::fromUtf8(details))));
     }
-    QVERIFY(sawLockHeld);
+
+    const bool installerRunning = !QFileInfo::exists(marker);
+    QLockFile probe(job.lockFilePath);
+    probe.setStaleLockTime(30000);
+    const bool acquired = probe.tryLock(0);
+    const auto lockError = probe.error();
+    if (acquired) probe.unlock();
+    // 即使探测失败也先放行，避免留下等待中的假安装器。
+    QVERIFY(!writeFileBytes(releasePath, QByteArrayLiteral("release")).isEmpty());
+    QVERIFY(installerRunning);
+    QVERIFY(!acquired);
+    QCOMPARE(lockError, QLockFile::LockFailedError);
+
+    bool ok = false;
+    QString message;
     QVERIFY(waitFor(15000, [&]() {
-        bool d = false, ok = false;
-        return updates::readHelperResultForJob(job.helperWorkDir, job.jobId, &d, &ok, nullptr, nullptr)
-            && d && ok;
+        bool done = false;
+        return updates::readHelperResultForJob(job.helperWorkDir, job.jobId, &done, &ok, nullptr, &message)
+            && done;
     }));
+    QVERIFY2(ok, qPrintable(message));
     QVERIFY(QFileInfo::exists(marker));
     QVERIFY(waitFor(8000, [&]() {
         QLockFile probe(job.lockFilePath);

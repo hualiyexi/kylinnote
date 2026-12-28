@@ -333,9 +333,17 @@ inline bool checkUserBundleTarArchive(const QString &archivePath, const QString 
     };
     QProcess tar;
     tar.setProcessChannelMode(QProcess::SeparateChannels);
-    tar.setProcessEnvironment(cleanUpdaterProcessEnvironment(QProcessEnvironment::systemEnvironment()));
+    QProcessEnvironment env = cleanUpdaterProcessEnvironment(QProcessEnvironment::systemEnvironment());
+    QStringList args;
+#ifdef Q_OS_LINUX
+    // C locale 会把合法中文文件名转义成八进制；仍须转义控制字符，不能破坏逐行校验。
+    env.insert(QStringLiteral("LC_ALL"), QStringLiteral("C.UTF-8"));
+    args << QStringLiteral("--quoting-style=escape");
+#endif
+    args << QStringLiteral("-tzf") << archivePath;
+    tar.setProcessEnvironment(env);
     tar.setProgram(systemTarPath());
-    tar.setArguments({QStringLiteral("-tzf"), archivePath});
+    tar.setArguments(args);
     tar.start(QIODevice::ReadOnly);
     if (!tar.waitForStarted(5000))
         return fail(QStringLiteral("无法启动系统 tar 校验安装包"));
