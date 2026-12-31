@@ -35,6 +35,13 @@ KylinMemo 可信内网生产部署
 - 路由：客户端默认服务器主机与端口不变。若同一主机端口同时承载两栈，宿主 nginx
   需按路径把 /updates/v2/ 指向新栈、/updates/v1/ 指向旧栈；旧包所在的
   /updates/files/ 归属也要在切换时明确。具体切分在生产切换时决定并授权。
+- 现场实况（2026-12-28 旧栈补记）：旧栈对外端口已由 11924 改为 8180（当时 11924
+  从内网打不开，疑防火墙/策略未放行，根因未确认），回环仍为 127.0.0.1:18080。
+  因此本包默认按“不同端口、不做路径切分”交付：新栈回环 18081，宿主 nginx
+  kylinmemo.conf 双监听 11924（1.3.1 客户端编译默认地址）与 8181（与 8180 同段的
+  备用入口），与 kylinlist.conf 并存、互不修改；按现场防火墙放行结果删去其一即可。
+  若 11924 最终仍不通，新客户端需在「设置→更新服务器」改为 :8181，后续版本应把
+  编译默认地址改为实际端口。
 - GitHub：更名前各 v* 标签的 Release 资产保留旧名 kylinlist_*，不替换、不删除。
 
 ----------------------------------------
@@ -86,8 +93,8 @@ KylinMemo 可信内网生产部署
 
    cd /opt/kylinmemo
    docker compose --env-file .env.prod -f docker-compose-prod.yml logs -f publisher
-   curl http://127.0.0.1:18080/updates/v2/stable/manifest.json
-   curl -o /dev/null -s -w '%{http_code}\n' http://127.0.0.1:18080/updates/v1/stable/manifest.json   # 预期 404
+   curl http://127.0.0.1:18081/updates/v2/stable/manifest.json
+   curl -o /dev/null -s -w '%{http_code}\n' http://127.0.0.1:18081/updates/v1/stable/manifest.json   # 预期 404
 
    每个输入目录写 .publish-state.json。succeeded/failed/skipped 不会每轮重复处理；
    修复失败输入时，先移走该 failed incoming，再重新投递一个完整的新目录。
@@ -136,12 +143,13 @@ KylinMemo 可信内网生产部署
 4) 配置并启动：
 
    cp -n .env.example .env.prod
-   编辑 .env.prod：KYLINMEMO_IMAGE_VERSION=<镜像版本>、HTTP_PORT=<新栈端口>，
+   编辑 .env.prod：KYLINMEMO_IMAGE_VERSION=<镜像版本>、HTTP_PORT=<新栈端口，默认 18081>，
    以及必填的 KYLINMEMO_CI_REPOSITORY=<owner>/<repo>（实际 GitHub 仓库；publisher
    容器内无法探测 git 远端。未设置或留空时 docker compose 在解析阶段就报错，
    整个服务栈都不会启动，而不是启动后才拒绝发布；格式非法时 publisher 拒绝发布）。
    新栈不得与旧栈共用端口或数据目录；若修改回源端口，也同步修改 host_nginx.conf
-   的 proxy_pass，并按第零节的路径切分决定宿主 nginx 如何同时承载两栈。
+   的 proxy_pass，并按第零节决定宿主 nginx 如何同时承载两栈（本包默认双监听
+   11924/8181、无路径切分）。
    docker compose --env-file .env.prod -f docker-compose-prod.yml up -d
    curl http://127.0.0.1:<新栈端口>/healthz
    curl http://127.0.0.1:<新栈端口>/api/v1/stats/healthz
@@ -151,12 +159,15 @@ KylinMemo 可信内网生产部署
 
 5) 接入宿主 nginx（真实客户端 IP 由此写入）：
 
+   安装前确认监听端口未被其他服务占用：ss -ltn | grep -E ':(11924|8181|18081)\b'
    sudo cp host_nginx.conf /etc/nginx/conf.d/kylinmemo.conf
    sudo nginx -t && sudo systemctl reload nginx
    curl http://127.0.0.1:11924/healthz
+   curl http://127.0.0.1:8181/healthz
 
-   生产防火墙只允许可信内网访问 TCP 11924。
+   生产防火墙只允许可信内网访问 TCP 11924 与 8181（按最终保留的监听）。
    以上命令只是模板：切换宿主 nginx 会影响正在服务的旧栈，必须在单独授权后执行。
+   reload 后从一台内网机器实测两个入口端口；两者都不通先查防火墙，不要改回 18080。
 
 服务端镜像升级：只复制新 images 和本次变更的 Compose/nginx 配置，
 保留生产 data/public、data/stats、data/branding、data/logs 与 .env.prod；
