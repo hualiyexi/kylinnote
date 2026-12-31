@@ -159,7 +159,42 @@ KylinMemo 可信内网生产部署
    publisher 随 Compose 常驻；首次启动时自动消费已就绪的 incoming。
    生产容器只绑定 127.0.0.1，不对外直接开放。
 
-5) 切换宿主 nginx 到 8180（须先通过第 4 步回环验证，并经用户授权）：\n\n   旧栈此时仍在跑并监听 8180，回环 18081 已就绪。一个端口只能由一个 server 监听，\n   因此先把旧 kylinlist.conf 移出 conf.d（不是删，先移到 conf.d 之外留作回滚），\n   再装入本包的 kylinmemo.conf（listen 8180 -> 127.0.0.1:18081）：\n\n   sudo mkdir -p /etc/nginx/retired-kylinlist\n   sudo mv /etc/nginx/conf.d/kylinlist.conf /etc/nginx/retired-kylinlist/kylinlist.conf\n   sudo cp host_nginx.conf /etc/nginx/conf.d/kylinmemo.conf\n   sudo nginx -t && sudo systemctl reload nginx\n   curl http://127.0.0.1:8180/healthz\n   curl http://127.0.0.1:8180/updates/v2/stable/manifest.json\n   curl -o /dev/null -s -w '%{http_code}\n' http://127.0.0.1:8180/updates/v1/stable/manifest.json   # 预期 404\n\n   防火墙 8180 此前已对内网放行（2026-12-28 现场验证可达），仍应从一台内网机器实测\n   http://<服务器>:8180/ 与 v2 清单可访问。\n   若 8180 切后异常且旧栈尚未删除，立即回切：删掉 conf.d/kylinmemo.conf，把\n   /etc/nginx/retired-kylinlist/kylinlist.conf 移回 conf.d/，再 nginx -t + reload，\n   旧栈（仍在回环 18080 运行）即恢复对外服务。\n\n6) 新栈部署成功后：停止并清理旧 kylinlist（不可逆，须在用户确认新栈成功后执行）：\n\n   前提：新栈在 8180 的回环与内网机器访问均验证通过。\n   a) 停止旧栈三容器并删除其网络（在旧数据根目录内执行，不动 kylinmemo）：\n        cd /opt/kylinlist\n        docker compose --env-file .env.prod -f docker-compose-prod.yml down\n        docker ps -a --filter 'name=kylinlist' --format '{{.Names}} {{.Status}}'   # 期望无运行中旧容器\n   b) 删除旧部署/数据目录与服务器本地旧部署目录（删除后不可恢复；如需服务器本地再留一份\n      压缩包，先打包到 /opt/kylinlist-retired-YYYYMMDD.tar.gz 并确认 G 盘备份仍在）：\n        sudo rm -rf /opt/kylinlist\n        rm -rf ~/Documents/GitHub/kylinlist-deploy\n   c) G 盘上的 kylinlist-deploy/、两个 kylinlist-deploy-backup-* 目录与 8180 切换前\n      移出的 /etc/nginx/retired-kylinlist/kylinlist.conf 备份是否保留由用户决定；\n      建议至少保留到 KylinMemo 真机验收完成后。\n\n服务端镜像升级：只复制新 images 和本次变更的 Compose/nginx 配置，
+5) 切换宿主 nginx 到 8180（须先通过第 4 步回环验证，并经用户授权）：
+
+   旧栈此时仍在跑并监听 8180，回环 18081 已就绪。一个端口只能由一个 server 监听，
+   因此先把旧 kylinlist.conf 移出 conf.d（不是删，先移到 conf.d 之外留作回滚），
+   再装入本包的 kylinmemo.conf（listen 8180 -> 127.0.0.1:18081）：
+
+   sudo mkdir -p /etc/nginx/retired-kylinlist
+   sudo mv /etc/nginx/conf.d/kylinlist.conf /etc/nginx/retired-kylinlist/kylinlist.conf
+   sudo cp host_nginx.conf /etc/nginx/conf.d/kylinmemo.conf
+   sudo nginx -t && sudo systemctl reload nginx
+   curl http://127.0.0.1:8180/healthz
+   curl http://127.0.0.1:8180/updates/v2/stable/manifest.json
+   curl -o /dev/null -s -w '%{http_code}\n' http://127.0.0.1:8180/updates/v1/stable/manifest.json   # 预期 404
+
+   防火墙 8180 此前已对内网放行（2026-12-28 现场验证可达），仍应从一台内网机器实测
+   http://<服务器>:8180/ 与 v2 清单可访问。
+   若 8180 切后异常且旧栈尚未删除，立即回切：删掉 conf.d/kylinmemo.conf，把
+   /etc/nginx/retired-kylinlist/kylinlist.conf 移回 conf.d/，再 nginx -t + reload，
+   旧栈（仍在回环 18080 运行）即恢复对外服务。
+
+6) 新栈部署成功后：停止并清理旧 kylinlist（不可逆，须在用户确认新栈成功后执行）：
+
+   前提：新栈在 8180 的回环与内网机器访问均验证通过。
+   a) 停止旧栈三容器并删除其网络（在旧数据根目录内执行，不动 kylinmemo）：
+        cd /opt/kylinlist
+        docker compose --env-file .env.prod -f docker-compose-prod.yml down
+        docker ps -a --filter 'name=kylinlist' --format '{{.Names}} {{.Status}}'   # 期望无运行中旧容器
+   b) 删除旧部署/数据目录与服务器本地旧部署目录（删除后不可恢复；如需服务器本地再留一份
+      压缩包，先打包到 /opt/kylinlist-retired-YYYYMMDD.tar.gz 并确认 G 盘备份仍在）：
+        sudo rm -rf /opt/kylinlist
+        rm -rf ~/Documents/GitHub/kylinlist-deploy
+   c) G 盘上的 kylinlist-deploy/、两个 kylinlist-deploy-backup-* 目录与 8180 切换前
+      移出的 /etc/nginx/retired-kylinlist/kylinlist.conf 备份是否保留由用户决定；
+      建议至少保留到 KylinMemo 真机验收完成后。
+
+服务端镜像升级：只复制新 images 和本次变更的 Compose/nginx 配置，
 保留生产 data/public、data/stats、data/branding、data/logs 与 .env.prod；
 导入新 tar，修改 .env.prod 的镜像版本后 up -d。不需要重新投递客户端安装包。
 
