@@ -27,21 +27,24 @@ KylinMemo 可信内网生产部署
   新栈的 nginx 对 /updates/v1 直接返回 404，老客户端在这里只会得到明确错误，
   绝不会看到或装到新包。
 - 数据根：新栈的数据目录（incoming/public/archive/stats/branding/logs）必须
-  与旧栈完全分开。下面以 /opt/kylinmemo/ 为例，更名前的 /opt/kylinlist/ 不动。
+  与旧栈完全分开。下面以 /opt/kylinmemo/ 为例，更名前的 /opt/kylinlist/ 在新栈部署并验证
+  成功之前一律不动；验证成功后再按第二节第 6 步停止旧栈并删除旧部署目录。
 - 服务端镜像：已随生产部署的旧 publisher 镜像只认旧的六目标 release，不能处理
   当前四目标 + userBundles 的发布目录。新栈上线前必须用当前源码重新打包镜像
   （见第二节），并在新根上验证。这是后续单独授权的生产操作，不是本次更名的
   一部分；在此之前不对现有生产做任何变更。
-- 路由：客户端默认服务器主机与端口不变。若同一主机端口同时承载两栈，宿主 nginx
-  需按路径把 /updates/v2/ 指向新栈、/updates/v1/ 指向旧栈；旧包所在的
-  /updates/files/ 归属也要在切换时明确。具体切分在生产切换时决定并授权。
-- 现场实况（2026-12-28 旧栈补记）：旧栈对外端口已由 11924 改为 8180（当时 11924
-  从内网打不开，疑防火墙/策略未放行，根因未确认），回环仍为 127.0.0.1:18080。
-  因此本包默认按“不同端口、不做路径切分”交付：新栈回环 18081，宿主 nginx
-  kylinmemo.conf 双监听 11924（1.3.1 客户端编译默认地址）与 8181（与 8180 同段的
-  备用入口），与 kylinlist.conf 并存、互不修改；按现场防火墙放行结果删去其一即可。
-  若 11924 最终仍不通，新客户端需在「设置→更新服务器」改为 :8181，后续版本应把
-  编译默认地址改为实际端口。
+- 端口与切换（2026-12-31 用户确定）：新栈直接接管对外端口 8180，不使用 11924/8181。
+  顺序是“先并行、后切换、再清理”：先在旧栈运行时启动新栈（回环 127.0.0.1:18081），
+  验证通过后把旧 kylinlist.conf 移出 conf.d、装入本包的 kylinmemo.conf（listen 8180
+  回源 18081）并 reload，此时 8180 即切到新栈（秒级，容器无需重启）。新栈验证成功
+  后，停止旧 kylinlist compose 栈并删除旧部署目录 /opt/kylinlist（及服务器本地旧
+  kylinlist-deploy 目录）。删除后不可恢复：旧统计 SQLite、冻结的 v1 清单和旧安装包
+  随之删除，G 盘 kylinlist-deploy/ 与两个 backup 目录保留作离线留存。
+- 客户端地址后果：切换后，1.3.1 客户端编译默认地址仍是 http://<主机>:11924
+  （Settings.cpp:151），新装 1.3.1 客户端须在「设置→更新服务器」手动改为
+  http://<服务器>:8180，后续版本应把编译默认改为 8180 再出包。此前手填过 :8180 的
+  旧 KylinList 客户端，在 8180 切到新栈后请求 /updates/v1/ 会收到 404（新栈只服务
+  v2 与 files，不混发旧 v1 清单，也不会让旧客户端误装新包）。
 - GitHub：更名前各 v* 标签的 Release 资产保留旧名 kylinlist_*，不替换、不删除。
 
 ----------------------------------------
@@ -148,8 +151,7 @@ KylinMemo 可信内网生产部署
    容器内无法探测 git 远端。未设置或留空时 docker compose 在解析阶段就报错，
    整个服务栈都不会启动，而不是启动后才拒绝发布；格式非法时 publisher 拒绝发布）。
    新栈不得与旧栈共用端口或数据目录；若修改回源端口，也同步修改 host_nginx.conf
-   的 proxy_pass，并按第零节决定宿主 nginx 如何同时承载两栈（本包默认双监听
-   11924/8181、无路径切分）。
+   的 proxy_pass（本包固定回环 18081、宿主 nginx 对外 8180，见第零节）。
    docker compose --env-file .env.prod -f docker-compose-prod.yml up -d
    curl http://127.0.0.1:<新栈端口>/healthz
    curl http://127.0.0.1:<新栈端口>/api/v1/stats/healthz
@@ -157,19 +159,7 @@ KylinMemo 可信内网生产部署
    publisher 随 Compose 常驻；首次启动时自动消费已就绪的 incoming。
    生产容器只绑定 127.0.0.1，不对外直接开放。
 
-5) 接入宿主 nginx（真实客户端 IP 由此写入）：
-
-   安装前确认监听端口未被其他服务占用：ss -ltn | grep -E ':(11924|8181|18081)\b'
-   sudo cp host_nginx.conf /etc/nginx/conf.d/kylinmemo.conf
-   sudo nginx -t && sudo systemctl reload nginx
-   curl http://127.0.0.1:11924/healthz
-   curl http://127.0.0.1:8181/healthz
-
-   生产防火墙只允许可信内网访问 TCP 11924 与 8181（按最终保留的监听）。
-   以上命令只是模板：切换宿主 nginx 会影响正在服务的旧栈，必须在单独授权后执行。
-   reload 后从一台内网机器实测两个入口端口；两者都不通先查防火墙，不要改回 18080。
-
-服务端镜像升级：只复制新 images 和本次变更的 Compose/nginx 配置，
+5) 切换宿主 nginx 到 8180（须先通过第 4 步回环验证，并经用户授权）：\n\n   旧栈此时仍在跑并监听 8180，回环 18081 已就绪。一个端口只能由一个 server 监听，\n   因此先把旧 kylinlist.conf 移出 conf.d（不是删，先移到 conf.d 之外留作回滚），\n   再装入本包的 kylinmemo.conf（listen 8180 -> 127.0.0.1:18081）：\n\n   sudo mkdir -p /etc/nginx/retired-kylinlist\n   sudo mv /etc/nginx/conf.d/kylinlist.conf /etc/nginx/retired-kylinlist/kylinlist.conf\n   sudo cp host_nginx.conf /etc/nginx/conf.d/kylinmemo.conf\n   sudo nginx -t && sudo systemctl reload nginx\n   curl http://127.0.0.1:8180/healthz\n   curl http://127.0.0.1:8180/updates/v2/stable/manifest.json\n   curl -o /dev/null -s -w '%{http_code}\n' http://127.0.0.1:8180/updates/v1/stable/manifest.json   # 预期 404\n\n   防火墙 8180 此前已对内网放行（2026-12-28 现场验证可达），仍应从一台内网机器实测\n   http://<服务器>:8180/ 与 v2 清单可访问。\n   若 8180 切后异常且旧栈尚未删除，立即回切：删掉 conf.d/kylinmemo.conf，把\n   /etc/nginx/retired-kylinlist/kylinlist.conf 移回 conf.d/，再 nginx -t + reload，\n   旧栈（仍在回环 18080 运行）即恢复对外服务。\n\n6) 新栈部署成功后：停止并清理旧 kylinlist（不可逆，须在用户确认新栈成功后执行）：\n\n   前提：新栈在 8180 的回环与内网机器访问均验证通过。\n   a) 停止旧栈三容器并删除其网络（在旧数据根目录内执行，不动 kylinmemo）：\n        cd /opt/kylinlist\n        docker compose --env-file .env.prod -f docker-compose-prod.yml down\n        docker ps -a --filter 'name=kylinlist' --format '{{.Names}} {{.Status}}'   # 期望无运行中旧容器\n   b) 删除旧部署/数据目录与服务器本地旧部署目录（删除后不可恢复；如需服务器本地再留一份\n      压缩包，先打包到 /opt/kylinlist-retired-YYYYMMDD.tar.gz 并确认 G 盘备份仍在）：\n        sudo rm -rf /opt/kylinlist\n        rm -rf ~/Documents/GitHub/kylinlist-deploy\n   c) G 盘上的 kylinlist-deploy/、两个 kylinlist-deploy-backup-* 目录与 8180 切换前\n      移出的 /etc/nginx/retired-kylinlist/kylinlist.conf 备份是否保留由用户决定；\n      建议至少保留到 KylinMemo 真机验收完成后。\n\n服务端镜像升级：只复制新 images 和本次变更的 Compose/nginx 配置，
 保留生产 data/public、data/stats、data/branding、data/logs 与 .env.prod；
 导入新 tar，修改 .env.prod 的镜像版本后 up -d。不需要重新投递客户端安装包。
 
