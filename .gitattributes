@@ -3,6 +3,8 @@
 
 # 这些文件必须保持 LF（Linux 下使用）
 *.sh   text eol=lf
+# 生产 .env.prod 由 .env.example 复制而来；CRLF 会让 --env-file 读到带  的值
+*.env.example text eol=lf
 *.desktop text eol=lf
 *.conf text eol=lf
 *.control text eol=lf
