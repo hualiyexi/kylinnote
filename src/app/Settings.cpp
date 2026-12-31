@@ -148,7 +148,7 @@ bool Settings::setViewPreferences(const QJsonObject& preferences) {
     return m_store.status() == QSettings::NoError;
 }
 QString Settings::defaultUpdateBaseUrl() {
-    return QStringLiteral("http://143.147.10.31:11924");
+    return QStringLiteral("http://143.147.10.31:8180");
 }
 QString Settings::updateBaseUrl() const {
     // 只有键不存在时才回退默认服务器；显式保存的空串仍表示禁用。

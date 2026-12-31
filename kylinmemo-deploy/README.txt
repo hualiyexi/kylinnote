@@ -40,9 +40,9 @@ KylinMemo 可信内网生产部署
   后，停止旧 kylinlist compose 栈并删除旧部署目录 /opt/kylinlist（及服务器本地旧
   kylinlist-deploy 目录）。删除后不可恢复：旧统计 SQLite、冻结的 v1 清单和旧安装包
   随之删除，G 盘 kylinlist-deploy/ 与两个 backup 目录保留作离线留存。
-- 客户端地址后果：切换后，1.3.1 客户端编译默认地址仍是 http://<主机>:11924
-  （Settings.cpp:151），新装 1.3.1 客户端须在「设置→更新服务器」手动改为
-  http://<服务器>:8180，后续版本应把编译默认改为 8180 再出包。此前手填过 :8180 的
+- 客户端地址：自客户端 1.3.2 起编译默认更新地址已是 http://<主机>:8180
+  （Settings.cpp 的 defaultUpdateBaseUrl），新装用户无需手填；1.3.1 及更早客户端
+  默认仍是 :11924，须手动改为 http://<服务器>:8180。此前手填过 :8180 的
   旧 KylinList 客户端，在 8180 切到新栈后请求 /updates/v1/ 会收到 404（新栈只服务
   v2 与 files，不混发旧 v1 清单，也不会让旧客户端误装新包）。
 - GitHub：更名前各 v* 标签的 Release 资产保留旧名 kylinlist_*，不替换、不删除。

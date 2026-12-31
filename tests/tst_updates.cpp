@@ -895,7 +895,7 @@ void UpdatesTest::verifyInstallerFileChecks()
 void UpdatesTest::settingsUpdateDefaults()
 {
     Settings& settings = Settings::instance();
-    QCOMPARE(Settings::defaultUpdateBaseUrl(), QStringLiteral("http://143.147.10.31:11924"));
+    QCOMPARE(Settings::defaultUpdateBaseUrl(), QStringLiteral("http://143.147.10.31:8180"));
     // 全新安装（键不存在）：默认服务器。
     QCOMPARE(settings.updateBaseUrl(), Settings::defaultUpdateBaseUrl());
     // 显式保存空串仍表示禁用。
