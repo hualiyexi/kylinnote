@@ -29,7 +29,7 @@ export function fixture() {
   const preferences = Object.create(null)
   const presentSnapshot = () => ({ ...snapshot, tasks: tasks.map(presentTask), dropVersion: dropVersion(snapshot) })
   const settings = { autostart: false, autostartWritable: true, showCompleted: false, showDetails: false, sidebarHidden: false, calendarWeeks: 5, avatarChoice: 'custom' }
-  const avatarChoices = ['custom', 'black', 'white', 'cinnabar']
+  const avatarChoices = ['custom', 'black', 'white', 'cinnabar', 'transparent']
   let avatar = null
   const calls = []
   const respond = (value, status = 200) => new Response(JSON.stringify(value), {

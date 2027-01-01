@@ -157,6 +157,7 @@ dialog .error { margin-top: 10px; font-size: 13px; }
 .avatar-choice-swatch img { display: block; width: 28px; height: 28px; object-fit: contain; }
 .avatar-choice-swatch.swatch-light { background: #e9ecf0; }
 .avatar-choice-swatch.swatch-dark { background: #34373c; border-color: rgba(255, 255, 255, .18); }
+.avatar-choice-swatch.swatch-none { background: transparent; }
 .avatar-choice-swatch.custom-swatch { background: var(--quick); }
 .avatar-choice-swatch.custom-swatch img { width: 100%; height: 100%; border-radius: 9px; object-fit: cover; }
 .avatar-choice:hover:not(:disabled) .avatar-choice-swatch { border-color: var(--muted); }

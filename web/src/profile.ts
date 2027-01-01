@@ -10,7 +10,7 @@ export type BuiltInAvatarChoice = Exclude<AvatarChoice, 'custom'>
 export interface AvatarVariant {
   id: BuiltInAvatarChoice
   label: string
-  tone: 'light' | 'dark'
+  tone: 'light' | 'dark' | 'none'
   src: string
 }
 
@@ -20,9 +20,10 @@ export const avatarVariants: readonly AvatarVariant[] = [
   { id: 'black', label: '黑色', tone: 'light', src: new URL('./assets/avatars/qilin-memo-black.svg', import.meta.url).href },
   { id: 'white', label: '白色', tone: 'dark', src: new URL('./assets/avatars/qilin-memo-white.svg', import.meta.url).href },
   { id: 'cinnabar', label: '朱砂红', tone: 'light', src: new URL('./assets/avatars/qilin-memo-cinnabar.svg', import.meta.url).href },
+  { id: 'transparent', label: '无背景', tone: 'none', src: new URL('./assets/avatars/qilin-memo-transparent.svg', import.meta.url).href },
 ]
 
-const avatarChoices: readonly AvatarChoice[] = ['custom', 'black', 'white', 'cinnabar']
+const avatarChoices: readonly AvatarChoice[] = ['custom', 'black', 'white', 'cinnabar', 'transparent']
 
 export function readAvatarChoice(value: unknown): AvatarChoice {
   return avatarChoices.includes(value as AvatarChoice) ? value as AvatarChoice : 'custom'
@@ -50,7 +51,7 @@ export function useLocalProfile(api: () => ReturnType<typeof createApi>) {
       'custom-avatar': avatarIsCustom.value,
       'default-avatar': avatarIsDefault.value,
       'builtin-avatar': !!variant,
-      'swatch-light': variant ? variant.tone === 'light' : avatarIsDefault.value,
+      'swatch-light': !!variant && variant.tone === 'light',
       'swatch-dark': !!variant && variant.tone === 'dark',
     }
   })

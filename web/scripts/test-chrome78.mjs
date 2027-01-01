@@ -518,7 +518,7 @@ export function startGateServer(distDir) {
           }
           for (const [k, v] of Object.entries(body)) {
             if (k === 'avatarChoice') {
-              if (!['custom', 'black', 'white', 'cinnabar'].includes(v)) { sendJson(res, 400, { error: '头像选项无效。' }); return }
+              if (!['custom', 'black', 'white', 'cinnabar', 'transparent'].includes(v)) { sendJson(res, 400, { error: '头像选项无效。' }); return }
             } else if (k === 'calendarWeeks') {
               if (!Number.isInteger(v) || ![4, 5, 6].includes(v)) { sendJson(res, 400, { error: '日历显示周数必须为 4、5 或 6。' }); return }
             } else if (typeof v !== 'boolean') {
@@ -5451,7 +5451,7 @@ export async function runChrome78Gate(options = {}) {
       const image = document.querySelector('nav.rail .profile-avatar');
       const icon = document.querySelector('link[rel=icon]');
       return image.naturalWidth > 0 && !image.src.startsWith('blob:') && image.classList.contains('default-avatar') &&
-        getComputedStyle(image).backgroundColor === 'rgb(233, 236, 240)' && /\\.png$/.test(icon.href) && document.title === '麒麟备忘录';
+        getComputedStyle(image).backgroundColor === 'rgba(0, 0, 0, 0)' && /\\.png$/.test(icon.href) && document.title === '麒麟备忘录';
     })()`)
     await realClick('.avatar-trigger', 'Open avatar settings from the rail')
     await until('The avatar settings dialog takes focus', `document.activeElement.textContent === '更换头像'`)
@@ -5459,7 +5459,7 @@ export async function runChrome78Gate(options = {}) {
       'Avatar settings show only the app button, not the native Choose File input')
     await until('Built-in avatar swatches load their local SVGs', `(() => {
       const buttons = Array.from(document.querySelectorAll('.avatar-choices .avatar-choice'));
-      return buttons.length === 3 && buttons.every(b => {
+      return buttons.length === 4 && buttons.every(b => {
         const img = b.querySelector('.avatar-choice-swatch img');
         return img && img.naturalWidth > 0 && img.src.includes('/assets/qilin-memo-');
       });
@@ -5476,13 +5476,15 @@ export async function runChrome78Gate(options = {}) {
       }
       return result;
     })()`)
-    record(swatches.black && swatches.white && swatches.cinnabar && !swatches.custom &&
+    record(swatches.black && swatches.white && swatches.cinnabar && swatches.transparent && !swatches.custom &&
       swatches.black.background === 'rgb(233, 236, 240)' &&
       swatches.white.background === 'rgb(52, 55, 60)' &&
       swatches.cinnabar.background === 'rgb(233, 236, 240)' &&
+      swatches.transparent.background === 'rgba(0, 0, 0, 0)' &&
       swatches.black.label === '黑色' && swatches.white.label === '白色' && swatches.cinnabar.label === '朱砂红' &&
-      [swatches.black, swatches.white, swatches.cinnabar].every(s => s.naturalWidth > 0 && s.pressed === 'false'),
-      'Built-in avatar choices load local SVGs with light/dark contrast swatches', JSON.stringify(swatches))
+      swatches.transparent.label === '无背景' &&
+      [swatches.black, swatches.white, swatches.cinnabar, swatches.transparent].every(s => s.naturalWidth > 0 && s.pressed === 'false'),
+      'Built-in avatar choices load local SVGs with light/dark swatches plus a background-free transparent choice', JSON.stringify(swatches))
 
     const settingsPuts = () => server.apiLog.filter(e => e.method === 'PUT' && e.path === '/api/v1/settings')
     let putsBefore = settingsPuts().length
@@ -5526,13 +5528,25 @@ export async function runChrome78Gate(options = {}) {
     record(await evaluate(`!document.querySelector('.avatar-choice[data-choice="custom"]')`),
       'Uploaded avatar choice is hidden until a custom avatar exists')
 
+    await realClick('.avatar-choice[data-choice="transparent"]', 'Select the background-free transparent avatar')
+    await until('Transparent avatar renders without a swatch background in both locations', `(() => {
+      const images = Array.from(document.querySelectorAll('.profile-avatar'));
+      const button = document.querySelector('.avatar-choice[data-choice="transparent"]');
+      return images.length === 2 && images.every(i => i.src.includes('qilin-memo-transparent') && i.naturalWidth > 0 &&
+          getComputedStyle(i).backgroundColor === 'rgba(0, 0, 0, 0)') &&
+        button && button.getAttribute('aria-pressed') === 'true' && button.classList.contains('selected');
+    })()`)
+    record(server.state.settings.avatarChoice === 'transparent',
+      'Selecting the transparent option persists avatarChoice=transparent')
+    await screenshotRegion('.avatar-settings', 'avatar-variant-transparent')
+
     const avatarDeletes = () => server.apiLog.filter(e => e.method === 'DELETE' && e.path === '/api/v1/profile/avatar')
     const deletesBefore = avatarDeletes().length
     await realClick('.avatar-setting-actions .text-action', 'Restore the product logo from a built-in choice')
     await until('Reset from a built-in choice shows the product logo again', `(() => {
       const image = document.querySelector('nav.rail .profile-avatar');
       return image && image.naturalWidth > 0 && !image.src.startsWith('blob:') && !image.src.includes('qilin-memo-') &&
-        image.classList.contains('default-avatar') && getComputedStyle(image).backgroundColor === 'rgb(233, 236, 240)';
+        image.classList.contains('default-avatar') && getComputedStyle(image).backgroundColor === 'rgba(0, 0, 0, 0)';
     })()`)
     record(server.state.settings.avatarChoice === 'custom' && server.state.avatar === null &&
       avatarDeletes().length === deletesBefore + 1 && !(await evaluate(`!!document.querySelector('.avatar-choice[data-choice="custom"]')`)),

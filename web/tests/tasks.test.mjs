@@ -441,8 +441,10 @@ test('avatar built-in choices persist, preview local art, and custom upload or r
   assert.equal(store.avatarChoice, 'custom')
   assert.equal(store.avatarIsDefault, true)
   assert.equal(store.canResetAvatar, false)
-  assert.equal(store.avatarVariants.length, 3)
-  assert.deepEqual(store.avatarVariants.map(variant => variant.id), ['black', 'white', 'cinnabar'])
+  assert.equal(store.avatarClasses['default-avatar'], true)
+  assert.equal(store.avatarClasses['swatch-light'], false)
+  assert.equal(store.avatarVariants.length, 4)
+  assert.deepEqual(store.avatarVariants.map(variant => variant.id), ['black', 'white', 'cinnabar', 'transparent'])
   assert.ok(store.avatarVariants.every(variant => variant.src.endsWith(`qilin-memo-${variant.id}.svg`)))
 
   assert.ok(await store.changeAvatarChoice('white'))
@@ -491,6 +493,17 @@ test('avatar built-in choices persist, preview local art, and custom upload or r
   assert.equal(store.canResetAvatar, false)
   assert.equal(calls.at(-1).path, '/api/v1/profile/avatar')
   assert.equal(calls.at(-1).method, 'DELETE')
+
+  assert.ok(await store.changeAvatarChoice('transparent'))
+  assert.equal(store.avatarChoice, 'transparent')
+  assert.equal(store.avatarIsDefault, false)
+  assert.ok(store.avatarUrl.endsWith('qilin-memo-transparent.svg'))
+  assert.equal(store.avatarClasses['builtin-avatar'], true)
+  assert.equal(store.avatarClasses['swatch-light'], false)
+  assert.equal(store.avatarClasses['swatch-dark'], false)
+  assert.equal(store.avatarAlt, '无背景头像')
+  assert.deepEqual(calls.at(-1).body, { avatarChoice: 'transparent' })
+  assert.equal(calls.at(-1).path, '/api/v1/settings')
 })
 
 test('avatar choice rejects an invalid server response without dropping the current avatar', async t => {

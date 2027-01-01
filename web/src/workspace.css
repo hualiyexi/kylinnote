@@ -12,7 +12,8 @@
 .rail, .sidebar, .tasks, .detail { display: flex; flex-direction: column; min-width: 0; }
 .rail { width: var(--rail); flex: none; background: var(--rail-bg); align-items: center; padding-top: 16px; }
 .profile-avatar { display: block; object-fit: cover; flex: none; }
-.profile-avatar.custom-avatar, .profile-avatar.default-avatar, .profile-avatar.builtin-avatar { border-radius: 50%; }
+.profile-avatar.custom-avatar, .profile-avatar.builtin-avatar { border-radius: 50%; }
+.profile-avatar.default-avatar { border-radius: 25%; }
 .profile-avatar.swatch-light { background: #e9ecf0; }
 .profile-avatar.swatch-dark { background: #34373c; }
 .rail button {

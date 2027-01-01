@@ -41,13 +41,14 @@ constexpr qint64 kMaxStoredBytes = 512 * 1024;      // sanity cap for a 256x256 
 
 inline QString apiPath() { return QStringLiteral("/api/v1/profile/avatar"); }
 
-// 本机头像偏好：custom 表示已上传头像优先、否则回退产品 Logo；其余为内置变体。
+// 本机头像偏好：custom 表示已上传头像优先、否则回退产品 Logo；其余为内置变体（black/white/cinnabar/transparent）。
 // 只保存稳定标识，拒绝未知值，避免把任意外部字符串写入设置。
 inline QString defaultChoice() { return QStringLiteral("custom"); }
 inline bool isValidChoice(const QString &choice)
 {
     return choice == QLatin1String("custom") || choice == QLatin1String("black")
-        || choice == QLatin1String("white") || choice == QLatin1String("cinnabar");
+        || choice == QLatin1String("white") || choice == QLatin1String("cinnabar")
+        || choice == QLatin1String("transparent");
 }
 
 } // namespace profileavatar

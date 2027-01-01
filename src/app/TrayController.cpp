@@ -198,7 +198,7 @@ void TrayController::notifyReminder(QString entityId, const QString& title) {
         m_tray->showMessage(QStringLiteral("待办提醒"), title, QSystemTrayIcon::Information, 15000);
 }
 QIcon TrayController::trayIcon() {
-    // 应用窗口与提醒弹窗图标：白标自定义图标优先；未配置或失效时回退内置「角勾」朱砂红品牌图标
+    // 应用窗口与提醒弹窗图标：白标自定义图标优先；未配置或失效时回退内置「折纸对勾」蓝底品牌图标
     // （多尺寸、不依赖 qsvgicon）。原生托盘自身的黑白单色选择不改变这里的窗口图标。
     return Branding::effectiveAppIcon();
 }

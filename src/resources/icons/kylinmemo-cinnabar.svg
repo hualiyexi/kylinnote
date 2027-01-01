@@ -1,0 +1,8 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!-- 麒麟备忘录朱砂红单色版「折纸对勾」：#D93829，完全透明背景，与默认母版同一折纸几何（短臂 68% 不透明度）。 -->
+<svg xmlns="http://www.w3.org/2000/svg" width="64" height="64" viewBox="0 0 64 64">
+  <g stroke="none" fill="#D93829">
+    <path d="M7 31 17 21 28 32v21z" opacity=".68"/>
+    <path d="M28 32 48 10l10 10-30 33z"/>
+  </g>
+</svg>

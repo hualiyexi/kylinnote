@@ -120,7 +120,7 @@ export interface DropIntent {
   version: string
 }
 
-export type AvatarChoice = 'custom' | 'black' | 'white' | 'cinnabar'
+export type AvatarChoice = 'custom' | 'black' | 'white' | 'cinnabar' | 'transparent'
 
 export interface AppSettings {
   autostart: boolean
@@ -190,7 +190,7 @@ function isSettings(value: unknown): value is AppSettings {
   return isRecord(value) && typeof value.autostart === 'boolean' && typeof value.autostartWritable === 'boolean' &&
     typeof value.showCompleted === 'boolean' && typeof value.showDetails === 'boolean' && typeof value.sidebarHidden === 'boolean' &&
     typeof value.calendarWeeks === 'number' && Number.isInteger(value.calendarWeeks) && value.calendarWeeks >= 4 && value.calendarWeeks <= 6 &&
-    ['custom', 'black', 'white', 'cinnabar'].includes(String(value.avatarChoice))
+    ['custom', 'black', 'white', 'cinnabar', 'transparent'].includes(String(value.avatarChoice))
 }
 
 function isFolder(value: unknown): value is Folder {

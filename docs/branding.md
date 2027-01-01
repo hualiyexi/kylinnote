@@ -6,7 +6,7 @@
 
 ### 配置查找顺序
 
-启动时按以下顺序找 `branding.json`，第一个存在该文件的目录生效；都没有则使用默认品牌「麒麟备忘录」和「角勾」朱砂红品牌图标（`#D93829` 单色角勾，见下文“默认品牌图标”）：
+启动时按以下顺序找 `branding.json`，第一个存在该文件的目录生效；都没有则使用默认品牌「麒麟备忘录」和「折纸对勾」品牌图标（`#155AEF` 蓝底圆角方 + 白色双折面折纸对勾，见下文“默认品牌图标”）：
 
 1. 环境变量 `KYLINMEMO_BRANDING_DIR` 指定的目录；
 2. 数据目录下的 `branding/`（Linux 为 `~/.local/share/kylinmemo/branding/`，Windows 为本机应用数据目录下的 `branding/`）；
@@ -28,7 +28,7 @@
 - `logo`：图片文件路径；相对路径相对配置目录解析，也允许绝对路径。图标要求能被 QIcon 真实解码（png/svg/ico 等），文件缺失或损坏时回退默认 Logo。
 - 两个键各自独立覆盖：只写 `displayName` 就只换名字，Logo 保持默认；单键无效只影响该键。
 
-`displayName` 生效的位置：应用显示名与命令行帮助、离线 WebUI 页签、便签/提醒弹窗标题、托盘提示与通知标题、“导出/导入备份”的文件名过滤器、Linux 自启项的显示名称。WebUI 的本机头像默认显示当前品牌 Logo；设置中可选内置头像“黑色”“白色”“朱砂红”，或“更换头像”上传本机图片（已有上传时出现“已上传”选项），并用“恢复默认”回到默认品牌 Logo；头像只保存在本机，不改变托盘、菜单、网站品牌，也不写入任务库或备份。
+`displayName` 生效的位置：应用显示名与命令行帮助、离线 WebUI 页签、便签/提醒弹窗标题、托盘提示与通知标题、“导出/导入备份”的文件名过滤器、Linux 自启项的显示名称。WebUI 的本机头像默认显示当前品牌 Logo（蓝底圆角方图标，无额外灰底圆块）；设置中可选内置单色头像“黑色”“白色”“朱砂红”（为衬托对比度分别放在浅灰/深灰色板底上），或选“无背景”头像（品牌蓝折纸对勾、完全透明背景、无底色块），也可“更换头像”上传本机图片（已有上传时出现“已上传”选项），并用“恢复默认”回到默认品牌 Logo；头像只保存在本机，不改变托盘、菜单、网站品牌，也不写入任务库或备份。
 
 ### 部署示例
 
@@ -98,23 +98,31 @@ sudo update-desktop-database /usr/local/share/applications
 
 ## 默认品牌图标（素材来源、母版与再生成）
 
-默认 Logo 使用用户提供的本地原创图标素材包 `qilin-memo-logo.zip`（纯几何「角勾」母题：对勾短臂为几何切面，长臂延伸为麒麟弯角），不包含文字、外部素材或外链依赖。图标来源与派生过程全部在本地完成，不调用图像生成服务或外网。
+默认 Logo 自 1.3.2（图标更新）起采用兄弟项目 Taskfold 的「折纸对勾」标识：短臂折面（68% 不透明度）与长臂主面构成折纸切面感，不包含文字、外部素材或外链依赖。图标来源与派生过程全部在本地完成，不调用图像生成服务或外网。1.3.1 的“角勾”几何已不再使用。
 
-- **主图标母版**：`src/resources/icons/kylinmemo.svg` 取素材包朱砂红版（`#D93829`）。选朱砂红而非纯黑/纯白作为全平台默认，是因为单色黑在深色任务栏上消失、纯白在浅色任务栏上消失，而朱砂红在浅/深背景上都有足够对比度，也是产品品牌色。
-- **画布归一**：保留素材包原始路径与圆几何完全不变，仅把居中方 `viewBox` 收紧为 `146.8 94.9 740 740`（原 `1024x1024` 留白过大且图形略偏上），使 16–256px 各尺寸下视觉重心居中、轮廓占满画布。仅用 presentation 属性（`fill`），Qt 5.5 / 5.12 QtSvg 与 Chrome 78 均可渲染，不用 CSS、滤镜、遮罩、外部引用、`<text>` 或 `currentColor`。
-- **生成脚本**：`python tools/brand/generate_brand_assets.py`，可用 `--qmake` / `--cxx` 指定 Qt 5.12 与匹配的 MinGW；脚本只用 Python 标准库 + 本地 Qt 编译一次临时 `QSvgRenderer` 光栅化程序（`tools/brand/svg_render.cpp`），不联网、不安装工具、不引入 Node 图像库。
+- **主图标母版（带背景版）**：`src/resources/icons/kylinmemo.svg` 为 `#155AEF` 蓝底圆角方（`rx=16`）+ 白色折纸对勾（短臂 68% 不透明度，在蓝底上呈浅蓝折面）。蓝底在浅/深任务栏与菜单上都有足够对比度。
+- **三色单色母版（对齐原有黑 / 白 / 朱砂红三色）**：
+  - 黑色：`src/resources/icons/kylinmemo-tray-black.svg`（`#000000`）
+  - 白色：`src/resources/icons/kylinmemo-tray-white.svg`（`#FFFFFF`）
+  - 朱砂红：`src/resources/icons/kylinmemo-cinnabar.svg`（`#D93829`）
+  三者均为同一折纸几何、完全透明背景，可用于白标 `branding.json` 的 `logo` 或需要单色图标的场合。
+- **无背景版（新增）**：`src/resources/icons/kylinmemo-transparent.svg` 为去掉蓝底方块的 `#155AEF` 品牌蓝折纸对勾，画布完全透明（无矩形底、无圆形底色），在浅色背景上直接显示双折面；配套 `src/resources/icons/kylinmemo-transparent.png`（256×256 RGBA，透明背景）供无 `qsvgicon` 插件的环境或桌面快捷方式直接选用。单位白标可直接在 `branding.json` 中写 `"logo": "kylinmemo-transparent.png"`（文件放在同一 `branding/` 目录）。
+- **画布与兼容性**：全部母版统一 `viewBox="0 0 64 64"`、`width="64" height="64"`，折纸路径为 `M7 31 17 21 28 32v21z`（`opacity=".68"`）和 `M28 32 48 10l10 10-30 33z`。仅用 presentation 属性（`rect/path/g`、`fill`、`opacity`、`stroke`），Qt 5.5 / 5.12 QtSvg 与 Chrome 78 均可渲染，不用 CSS、滤镜、遮罩、外部引用、`<text>` 或 `currentColor`。
+- **生成脚本**：`python tools/brand/generate_brand_assets.py`，可用 `--qmake` / `--cxx` 指定 Qt 5.12 与匹配的 MinGW（Windows 下需把 MinGW `bin` 加入 `PATH`）；脚本只用 Python 标准库 + 本地 Qt 编译一次临时 `QSvgRenderer` 光栅化程序（`tools/brand/svg_render.cpp`），不联网、不安装工具、不引入 Node 图像库。修改任一母版后重跑该脚本即可同步全部派生文件。
 - **派生产物**（全部入库，构建期不需要 Python 或 QtSvg）：
-  - `web/src/logo.svg`、`server/site/assets/kylinmemo.svg`：逐字节同母版；前者供 WebUI 默认头像与当前产品图使用，后者供官网页头/主图使用；
+  - `web/src/logo.svg`、`server/site/assets/kylinmemo.svg`：逐字节同主图标母版；前者供 WebUI 默认头像与当前产品图使用，后者供官网页头/主图使用；
   - `src/resources/icons/hicolor/<N>x<N>/apps/kylinmemo.png`：16/22/24/32/48/64/128/256，供没有 qsvgicon 的麒麟菜单/桌面兜底；`CMake` 另安装母版到 `share/icons/hicolor/scalable/apps/kylinmemo.svg`，`packaging/KylinMemo.desktop` 保持 `Icon=kylinmemo`；
   - `web/src/favicon.png`、`server/site/assets/favicon-32.png`：32px PNG favicon（Chromium 78 对 SVG favicon 支持不稳定）；
   - `packaging/windows/kylinmemo.ico`：16/24/32/48/64/128/256 多尺寸 ICO，由 `kylinmemo.rc` 与 Inno `SetupIconFile` 共用；
   - `src/app/BrandingLogoData.h`：Qt 内嵌多尺寸 PNG，默认应用图标（`Branding::defaultAppIcon()`）；
-  - `src/app/TrayIconData.h`：从同几何的黑/白显式填充 SVG（`kylinmemo-tray-black.svg` / `kylinmemo-tray-white.svg`）生成的 16/24/32/48/64 PNG 数据，仅用于原生托盘黑白变体。
+  - `src/app/TrayIconData.h`：从黑/白单色母版生成的 16/24/32/48/64 PNG 数据，仅用于原生托盘黑白变体；
+  - `src/resources/icons/kylinmemo-transparent.png`：无背景版 256×256 PNG（透明背景）；
+  - `web/src/assets/avatars/qilin-memo--{black,white,cinnabar,transparent}.svg`：分别与黑、白、朱砂红、无背景版母版逐字节一致，供 WebUI 四个内置头像选项引用。
 - **优先级不变**：
-  - 应用窗口图标（`main.cpp` / 提醒弹窗调用的 `TrayController::trayIcon()`）、默认托盘图标与白标 `Branding::effectiveAppIcon()` 一致：白标 `logo` 优先，未配置或失效时用默认角勾图标；
+  - 应用窗口图标（`main.cpp` / 提醒弹窗调用的 `TrayController::trayIcon()`）、默认托盘图标与白标 `Branding::effectiveAppIcon()` 一致：白标 `logo` 优先，未配置或失效时用默认折纸对勾图标；
   - WebUI 本机自定义头像与品牌 `logoPng` 覆盖优先于 `web/src/logo.svg` 默认产品图；网站 `local/config.json` 的 `logo` 覆盖逻辑不变；
   - 产品名、技术标识、包名与 Linux `Icon=kylinmemo` 图标名不随图标变化。
-- **WebUI 内置头像候选素材**：`web/src/assets/avatars/qilin-memo-black.svg`、`qilin-memo-white.svg`、`qilin-memo-cinnabar.svg` 是素材包 `svg/` 下同名三个文件的逐字节原样副本（保留原 `1024x1024` viewBox 与留白，`width`/`height` 为 1024，各约 4.4 KB）。入库前已用 XML 解析器审计：仅含 `svg/g/path/circle` 标签，无脚本、`on*` 事件、`href`/`src`、`<use>`、`<image>`、`<font>`、`<style>`、`url()`、`data:` 或外部引用，填充分别为 `#000000`、`#FFFFFF`、`#D93829`。纯黑候选需配浅色背景、纯白候选需配深色/彩色背景。头像候选的选择与偏好持久化由头像功能自身负责，与本文件的托盘偏好互不影响。
+- **WebUI 内置头像候选与持久化**：`black`（黑色）、`white`（白色）、`cinnabar`（朱砂红）、`transparent`（无背景）四个稳定 ID。前三个保留浅灰/深灰圆形对比底色板以衬托纯黑或纯白折面；`transparent` 不设任何底色（`background-color: transparent`），默认头像 `default-avatar` 也直接显示自带圆角的蓝方图标、不垫灰底。SVG 仅含 `svg/g/rect/path` 与 presentation 属性，无脚本、`on*` 事件、`href`/`src`、`<use>`、`<image>`、`<font>`、`<style>`、`url()`、`data:` 或外部引用。头像偏好保存在本机 `avatarChoice` 设置，已有 `custom/black/white/cinnabar` 值继续有效，未知值回退 `custom`，与本文件的托盘偏好互不影响。
 
 ## 原生托盘图标黑白选择（本机 opt-in 偏好）
 
@@ -122,7 +130,7 @@ sudo update-desktop-database /usr/local/share/applications
 
 | 菜单项文字 | 稳定 ID | 偏好类/对象名 | 生效图标 |
 | --- | --- | --- | --- |
-| 默认品牌图标 | `default` | `TrayIconDefault` | `Branding::effectiveAppIcon()`（白标自定义 logo 优先，否则默认角勾图标） |
+| 默认品牌图标 | `default` | `TrayIconDefault` | `Branding::effectiveAppIcon()`（白标自定义 logo 优先，否则默认折纸对勾图标） |
 | 黑色单色（浅色任务栏） | `black` | `TrayIconBlack` | 内嵌 `#000000` 多尺寸 PNG（适合浅色面板） |
 | 白色单色（深色任务栏） | `white` | `TrayIconWhite` | 内嵌 `#FFFFFF` 多尺寸 PNG（适合深色面板） |
 
@@ -132,6 +140,7 @@ sudo update-desktop-database /usr/local/share/applications
 
 ## 测试
 
-- `tests/tst_branding.cpp`：查找顺序（env 优先、数据目录兜底）、displayName/logo 独立覆盖、JSON 损坏/字段非法/图片缺失逐项回退、重复 load 状态刷新、内部身份不随 displayName 改变；默认朱砂红角勾图标像素特征；托盘偏好稳定 ID、默认值、未知值回退、持久化读写、黑白单色像素特征与白标优先级（`QSettings::setPath` 隔离到临时目录）；系统菜单覆盖还测试 managed 文件保护、桌面字符串转义、原子刷新、图标扩展名切换和卸载清理。全部通过 `KYLINMEMO_BRANDING_DIR` / `KYLINMEMO_DATA_DIR` / `KYLINMEMO_DESKTOP_BRANDING_ROOT` 隔离在临时目录，不接触真实配置或 `/usr/local`。
+- `tests/tst_branding.cpp`：查找顺序（env 优先、数据目录兜底）、displayName/logo 独立覆盖、JSON 损坏/字段非法/图片缺失逐项回退、重复 load 状态刷新、内部身份不随 displayName 改变；默认蓝底折纸对勾像素特征（蓝底、白色主面、圆角外透明）；托盘偏好稳定 ID、默认值、未知值回退、持久化读写、黑白折纸对勾单色像素特征与透明外角、白标优先级（`QSettings::setPath` 隔离到临时目录）；系统菜单覆盖还测试 managed 文件保护、桌面字符串转义、原子刷新、图标扩展名切换和卸载清理。全部通过 `KYLINMEMO_BRANDING_DIR` / `KYLINMEMO_DATA_DIR` / `KYLINMEMO_DESKTOP_BRANDING_ROOT` 隔离在临时目录，不接触真实配置或 `/usr/local`。
+- `tests/tst_webtaskapi.cpp` 与 `web/tests/tasks.test.mjs` 覆盖 `transparent` 头像选项的接口校验、持久化与无底色样式；`web/scripts/test-chrome78.mjs` 在 Chromium 78 实测四个内置色板、无背景选项点击与默认头像无灰底。
 - `tests/tst_webdesktop.cpp`：托盘根菜单既有文字与几何/主题/HiDPI 契约（含新增“托盘图标”子菜单行），以及黑白单色选择的立即 `setIcon`、勾选互斥、持久化稳定 ID、窗口图标不变和键盘方向键/回车切换。
 - 网站端覆盖属静态文件行为，用浏览器本地验证（基线 Chrome 78）：改 `server/data/branding/site/config.json` 后刷新首页与 `/s/` 核对名称、标题、描述与 Logo 回退。

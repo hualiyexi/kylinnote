@@ -1,0 +1,11 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!--
+  麒麟备忘录无背景版「折纸对勾」：去掉蓝底圆角方，只保留 Taskfold 品牌蓝 #155AEF 双折面折纸对勾。
+  画布完全透明（无矩形底、无圆形底色），适合直接放在浅色界面、白标 branding.json 或 WebUI 无背景头像中。
+-->
+<svg xmlns="http://www.w3.org/2000/svg" width="64" height="64" viewBox="0 0 64 64">
+  <g stroke="none" fill="#155AEF">
+    <path d="M7 31 17 21 28 32v21z" opacity=".68"/>
+    <path d="M28 32 48 10l10 10-30 33z"/>
+  </g>
+</svg>

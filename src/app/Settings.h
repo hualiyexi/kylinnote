@@ -42,7 +42,7 @@ public:
     void setDetailWidth(int width);
     int calendarWeeks() const;
     void setCalendarWeeks(int weeks);
-    // 本机头像偏好：custom（已上传优先，否则产品 Logo）或 black/white/cinnabar。
+    // 本机头像偏好：custom（已上传优先，否则产品 Logo）或 black/white/cinnabar/transparent。
     QString avatarChoice() const;
     bool setAvatarChoice(const QString& choice);
     QJsonObject viewPreferences() const;

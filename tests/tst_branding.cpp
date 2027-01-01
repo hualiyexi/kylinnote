@@ -123,8 +123,8 @@ private slots:
     void identityDoesNotFollowDisplayName();
     void brandingLogoPathTracksManifest();
 
-    // 默认「角勾」图标与原生托盘黑白单色 opt-in 偏好。
-    void defaultBrandIconIsCinnabarHorn();
+    // 默认「折纸对勾」图标与原生托盘黑白单色 opt-in 偏好。
+    void defaultBrandIconIsFoldCheck();
     void trayIconPreferenceDefaultsAndIds();
     void trayIconPreferencePersistsAndBuildsMonochrome();
     void trayIconPreferenceInvalidValueFallsBack();
@@ -827,15 +827,10 @@ int countMatchingPixels(const QIcon &icon, int size, bool (*predicate)(const QCo
     return count;
 }
 
-bool isCinnabarInk(const QColor &c)
+bool isBrandBlueTile(const QColor &c)
 {
-    return c.alpha() > 200 && qAbs(c.red() - 0xD9) < 32 && qAbs(c.green() - 0x38) < 32
-        && qAbs(c.blue() - 0x29) < 32;
-}
-
-bool isCreamNote(const QColor &c)
-{
-    return c.alpha() > 200 && c.red() > 245 && c.green() > 230 && c.blue() > 215;
+    return c.alpha() > 200 && qAbs(c.red() - 0x15) < 32 && qAbs(c.green() - 0x5A) < 32
+        && qAbs(c.blue() - 0xEF) < 32;
 }
 
 bool isOpaqueBlackInk(const QColor &c)
@@ -857,16 +852,18 @@ QByteArray readStoredTrayKey()
 
 } // namespace
 
-void BrandingTest::defaultBrandIconIsCinnabarHorn()
+void BrandingTest::defaultBrandIconIsFoldCheck()
 {
     Branding::load();
     const QIcon icon = Branding::defaultAppIcon();
     QVERIFY(!icon.isNull());
     for (int size : {16, 24, 32, 48, 64, 128, 256})
         QVERIFY(icon.availableSizes().contains(QSize(size, size)));
-    // 新「角勾」朱砂红主图标，不再是旧珊瑚红底 + 米白便签笑脸。
-    QVERIFY(countMatchingPixels(icon, 32, isCinnabarInk) > 60);
-    QCOMPARE(countMatchingPixels(icon, 32, isCreamNote), 0);
+    // 默认图标为 Taskfold 蓝底圆角方（#155AEF）+ 白色折纸对勾；圆角外保持透明。
+    QVERIFY(countMatchingPixels(icon, 32, isBrandBlueTile) > 200);
+    QVERIFY(countMatchingPixels(icon, 32, isOpaqueWhiteInk) > 40);
+    const QImage rendered = icon.pixmap(QSize(32, 32)).toImage().convertToFormat(QImage::Format_ARGB32);
+    QVERIFY(kl::pixelColor(rendered, 0, 0).alpha() == 0);
     // 无自定义白标 logo 时 WebUI 仍返回空 logoPng，由前端使用打包的 logo.svg 默认产品图。
     const QJsonObject profile = Branding::webProfile();
     QCOMPARE(profile.value(QStringLiteral("logoPng")).toString(), QString());
@@ -900,6 +897,8 @@ void BrandingTest::trayIconPreferencePersistsAndBuildsMonochrome()
     for (int size : {16, 24, 32, 48, 64})
         QVERIFY(blackIcon.availableSizes().contains(QSize(size, size)));
     QVERIFY(countMatchingPixels(blackIcon, 32, isOpaqueBlackInk) > 60);
+    const QImage blackRendered = blackIcon.pixmap(QSize(32, 32)).toImage().convertToFormat(QImage::Format_ARGB32);
+    QVERIFY(kl::pixelColor(blackRendered, 0, 0).alpha() == 0);
 
     QVERIFY(TrayIconPreference::setVariant(TrayIconPreference::Variant::White));
     QCOMPARE(readStoredTrayKey(), QByteArray("white"));
@@ -907,6 +906,8 @@ void BrandingTest::trayIconPreferencePersistsAndBuildsMonochrome()
     const QIcon whiteIcon = TrayIconPreference::icon();
     QVERIFY(!whiteIcon.isNull());
     QVERIFY(countMatchingPixels(whiteIcon, 32, isOpaqueWhiteInk) > 60);
+    const QImage whiteRendered = whiteIcon.pixmap(QSize(32, 32)).toImage().convertToFormat(QImage::Format_ARGB32);
+    QVERIFY(kl::pixelColor(whiteRendered, 0, 0).alpha() == 0);
     QVERIFY(blackIcon.cacheKey() != whiteIcon.cacheKey());
 
     // 模拟重新读取持久化值：直接新建 QSettings 核对落盘 ID。

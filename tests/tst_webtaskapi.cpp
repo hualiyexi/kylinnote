@@ -1080,17 +1080,18 @@ void WebTaskApiTests::avatarChoiceSettingsValidation()
     QCOMPARE(calls, 0);
     QCOMPARE(persisted, QStringLiteral("custom"));
     for (const QString &choice : {QStringLiteral("black"), QStringLiteral("white"),
-                                  QStringLiteral("cinnabar"), QStringLiteral("custom")}) {
+                                  QStringLiteral("cinnabar"), QStringLiteral("transparent"),
+                                  QStringLiteral("custom")}) {
         const auto reply = request("PUT", path, {{"avatarChoice", choice}});
         QCOMPARE(m_status, 200);
         QCOMPARE(reply.value("settings").toObject().value("avatarChoice").toString(), choice);
         QCOMPARE(persisted, choice);
     }
-    QCOMPARE(calls, 4);
+    QCOMPARE(calls, 5);
     const auto initial = request("GET", path);
     QCOMPARE(m_status, 200);
     QCOMPARE(initial.value("settings").toObject().value("avatarChoice").toString(), QStringLiteral("custom"));
-    QCOMPARE(calls, 5);
+    QCOMPARE(calls, 6);
 }
 
 void WebTaskApiTests::dropSortsAtomically()
